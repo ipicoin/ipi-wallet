@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { base58, bech32 } from '@scure/base';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import qr from 'qrcode';
 
 const dist = resolve(import.meta.dirname, "../dist");
@@ -24,6 +25,23 @@ const usdc = catalog.tokens.find(row=>row.chainId===137 && row.symbol==='USDC');
 assert.ok(usdc);
 const customContract = '0x'+'34'.repeat(20);
 const solanaAddress = base58.encode(Buffer.alloc(32,7));
+const splTokens = [
+  {mint:base58.encode(Buffer.alloc(32,8)),program:'SPL',decimals:6,balance:'1000001'},
+  {mint:base58.encode(Buffer.alloc(32,9)),program:'Token-2022',decimals:9,balance:'9007199254740993'},
+];
+const { nativeAddress } = await import('../dist-electron/native-assets.js');
+const native = {
+  xrp:{profile:'ethereum',symbol:'XRP',fee:'12',cost:'0.000012',total:'1.000012'},
+  tron:{profile:'ethereum',symbol:'TRX',fee:'267000',cost:'0.267',total:'1.267'},
+  litecoin:{profile:'ethereum',symbol:'LTC',fee:'1410',cost:'0.0000141',total:'1.0000141'},
+  dogecoin:{profile:'bitcoin',symbol:'DOGE',fee:'1000000',cost:'0.01',total:'1.01'},
+};
+for (const [id,coin] of Object.entries(native)) {
+  const account = factor => nativeAddress(id,coin.profile,secp256k1.Point.BASE.multiply(factor).toBytes(true));
+  coin.address = account(coin.profile==='ethereum'?31n:32n);
+  coin.recipient = account(45n);
+  coin.unit = id==='xrp' || id==='tron'?'1000000':'100000000';
+}
 const hash = '1234567890ABCDEF'.repeat(4);
 const recipient = 'ipi1qvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcr9f78gm';
 const one = '0.000000000000000001';
@@ -65,8 +83,8 @@ const chunks = encoded.match(/.{1,600}/g);
 const parts = chunks.map((s,i)=>'IPIQR3:'+checksum+':'+(i+1)+'/'+chunks.length+':'+s);
 const ipiUri='ipi:'+recipient+'?chain=ipi-testnet-1&amount='+one;
 const png = async (value,i) => ({name:'part-'+i+'.png',mimeType:'image/png',buffer:await qr.toBuffer(value,{scale:7,margin:4})});
-await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encoded,hash,catalog,usdc,customContract,solanaAddress})=>{
-  const stats = window.paymentStats = {pages:[],saves:0,removes:0,previews:[],assetReads:[],mainnetSends:0,ipiSends:0,reviews:0,signs:0,checks:0,errors:[]};
+await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encoded,hash,catalog,usdc,customContract,solanaAddress,splTokens,native})=>{
+  const stats = window.paymentStats = {pages:[],saves:0,removes:0,previews:[],assetReads:[],nativeReads:[],mainnetSends:0,ipiSends:0,reviews:0,signs:0,checks:0,errors:[]};
   const guard = (ok,msg) => {if(!ok){stats.errors.push(msg); throw new Error(msg);}};
   const security={supported:true,state:'locked',triesRemaining:10,retryLimit:10,recoverySupported:true,recoveryTriesRemaining:10,recoveryRetryLimit:10};
   const account={exists:true,installed:true,cardConnected:true,address:sender,publicKey:'03'+'12'.repeat(32),reader:'Simulator',profile:'secure-v3',credentialSalt:'10'.repeat(16),security,unlocked:false};
@@ -122,6 +140,16 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
     assets:{
       catalog:async()=>structuredClone(catalog),
+      nativeAddresses:async owner=>{
+        guard(owner===sender,'wrong native address owner');
+        return Object.fromEntries(Object.entries(native).map(([id,coin])=>[id,coin.address]));
+      },
+      solanaTokens:async(owner,address)=>{
+        guard(owner===sender && address===solanaAddress,'wrong Solana token owner');
+        stats.assetReads.push('SPL');
+        if(!window.finishTokens) return new Promise(resolve=>{window.finishTokens=()=>resolve(structuredClone(splTokens));});
+        return structuredClone(splTokens);
+      },
       evmBalance:async(owner,address,target)=>{
         guard(owner===sender && address===chains.ethereum.address && target.chainId===137,'wrong EVM account');
         const base={...currency,address,contract:target.contract};
@@ -138,6 +166,11 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
         return {...base,...usdc,known:true,balance:'12500001'};
       },
       watchBalance:async(owner,id,address)=>{
+        if(Object.hasOwn(native,id)){
+          guard(owner===sender && address===native[id].address,'wrong card-derived address');
+          stats.nativeReads.push(id);
+          return {id,address,balance:String(BigInt(native[id].unit)*3n+1n)};
+        }
         guard(owner===sender && id==='solana' && address===solanaAddress,'wrong watch address or network');
         stats.assetReads.push(id);
         return {id,address,balance:'2000000001'};
@@ -167,6 +200,15 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       executeMainnet:async()=>{stats.mainnetSends++;guard(false,'attempted to sign in preview mode');},
       reviewMainnet:async(chain,to,amount,target)=>{
         const isEth=chain==='ethereum';
+        if(target?.native){
+          const id=target.native, coin=native[id];
+          guard(coin && coin.profile===chain && to===coin.recipient && amount==='1','wrong native preview');
+          guard(id==='xrp'?target.tag===0:!Object.hasOwn(target,'tag'),'wrong destination tag');
+          stats.previews.push(id);
+          return {reviewId:crypto.randomUUID(),expiresAt:new Date(Date.now()+60000).toISOString(),
+            chain,coin:structuredClone(target),sender:coin.address,recipient:to,amount:coin.unit,fee:coin.fee,
+            total:String(BigInt(coin.unit)+BigInt(coin.fee)),details:[]};
+        }
         if(target){
           guard(isEth && isUsdc(target) && to===eth && amount==='1.000001','wrong token preview');
           stats.previews.push('polygon-usdc');
@@ -197,7 +239,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       },
     },
   };
-},{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),checkout,encoded,hash,catalog,usdc,customContract,solanaAddress});
+},{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),checkout,encoded,hash,catalog,usdc,customContract,solanaAddress,splTokens,native});
 const $=s=>page.locator(s);
 const nav=view=>$('[data-view="'+view+'"]').click();
 const click=(s,label)=>$(s).getByRole('button',{name:label,exact:true}).click();
@@ -440,6 +482,81 @@ try {
   await show('#network-search');
   assert.equal(await $('#assets [data-check]').count(),0);
   assert.deepEqual((await stats()).assetReads,['custom','POL','USDC','solana']);
+  stage('SPL and Token-2022 checks by mint, changing address while waiting');
+  await page.setViewportSize({width:1440,height:960});
+  await $('#network-search').fill('SOL');
+  await $('[data-network=solana]').click();
+  await $('#watch-address').fill(solanaAddress);
+  assert.deepEqual((await stats()).assetReads,['custom','POL','USDC','solana']);
+  await $('#solana-tokens').click();
+  await page.waitForFunction(()=>typeof window.finishTokens==='function');
+  await $('#watch-address').fill(splTokens[0].mint);
+  await page.evaluate(()=>window.finishTokens());
+  assert.equal(await $('#asset-balance').textContent(),'');
+  await $('#watch-address').fill(solanaAddress);
+  await $('#solana-tokens').click();
+  for(const detail of ['SPL','Token-2022',splTokens[0].mint,splTokens[1].mint,'1.000001','9007199.254740993']){
+    await checkText('#asset-balance',detail);
+  }
+  assert.equal(await $('#asset-transfer').count(),0);
+  await take('assets-solana-tokens','[data-network-details]');
+  await $('#watch-address').fill('');
+  assert.equal(await $('#asset-balance').textContent(),'');
+  stage('native card addresses, external watch mode and transfer previews');
+  const nativeReads=[];
+  for(const [id,coin] of Object.entries(native)){
+    await $('#network-search').fill(coin.symbol);
+    await $('[data-network="'+id+'"]').click();
+    await checkText('#native-address',coin.address);
+    const cardMode=await $('#native-mode').inputValue();
+    assert.notEqual(cardMode,'watch');
+    await $('#native-mode').selectOption('watch');
+    await $('#watch-address').fill(coin.recipient);
+    assert.equal(await $('#asset-transfer, #native-address, #solana-tokens').count(),0);
+    await $('#native-mode').selectOption(cardMode);
+    await checkText('#native-address',coin.address);
+    assert.equal(await $('#watch-address').count(),0);
+    assert.deepEqual((await stats()).nativeReads,nativeReads);
+    await $('#asset-check').click();
+    const precise=coin.unit==='1000000'?'3.000001':'3.00000001';
+    await checkText('#asset-balance',precise+' '+coin.symbol);
+    nativeReads.push(id);
+    assert.deepEqual((await stats()).nativeReads,nativeReads);
+    if(id==='xrp') await take('assets-xrp','[data-network-details]');
+    await $('#asset-transfer').click();
+    await checkText('#mainnet [data-mode]','Preview only');
+    assert.deepEqual(await page.evaluate(()=>window.previewTarget),{native:id});
+    assert.deepEqual(await page.evaluate(()=>window.historyTarget),{chain:coin.profile,target:{native:id}});
+    await $('#send-recipient').fill(coin.recipient);
+    await $('#mainnet-form [name=amount]').fill('1');
+    const review=()=>click('#mainnet-form','Review '+coin.symbol+' transfer');
+    if(id==='xrp'){
+      const before=(await stats()).previews;
+      for(const value of ['4294967296','10000000000']){
+        await $('#send-tag').fill(value);
+        await review();
+        await checkText('#mainnet-form [role=alert]','4294967295');
+        assert.deepEqual((await stats()).previews,before);
+      }
+      await $('#send-tag').fill('0');
+    }else{
+      assert.equal(await $('#send-tag').count(),0);
+    }
+    await review();
+    for(const detail of [coin.address,coin.recipient,coin.profile==='ethereum'?'Ethereum':'Bitcoin',
+      '1 '+coin.symbol,coin.cost+' '+coin.symbol,coin.total+' '+coin.symbol,
+      id==='tron'?'Estimated fee':'Maximum fee',id==='tron'?'Estimated total':'Total up to']){
+      await checkText('#mainnet .review',detail);
+    }
+    if(id==='xrp'){
+      const tag=$('#mainnet .review span').filter({hasText:'Destination tag'});
+      assert.equal(await tag.evaluate(node=>node.nextElementSibling.textContent),'0');
+    }
+    assert.equal(await $('#mainnet input[type=password], #mainnet .authorize-payment').count(),0);
+    assert.equal((await stats()).mainnetSends,0);
+    await take('assets-'+id+'-preview','#mainnet .review');
+    await $('#assets-back').click();
+  }
   stage('multipart checkout images, explicit authorization and settlement');
   await page.setViewportSize({width:1040,height:700});
   await nav('checkout');
@@ -469,8 +586,8 @@ try {
   await checkText('[data-recovery] summary','recovery is off');
   assert.deepEqual(await page.evaluate(()=>window.recoveryChoices),[true,false]);
   const final=await stats();
-  assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin','polygon-usdc'],
-    assetReads:['custom','POL','USDC','solana'],mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});
+  assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin','polygon-usdc',...Object.keys(native)],
+    assetReads:['custom','POL','USDC','solana','SPL','SPL'],nativeReads:Object.keys(native),mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});
   assert.deepEqual(failures,[]);
   console.log('Offline Chromium payments smoke passed', final);
 } catch(error) {
