@@ -1,3 +1,4 @@
+import { NATIVE_COINS, nativeCoin } from "../electron/native-coins";
 import type { EvmCurrency } from "../electron/evm-types";
 import type { MainnetReview } from "../electron/mainnet-types";
 import { describe, expect, it } from "vitest";
@@ -90,5 +91,43 @@ describe("mainnet review display", () => {
     expect(output).toContain("Bitcoin Mainnet");
     expect(output).toContain("0.0000021 BTC");
     expect(output).toContain("0.0100021 BTC");
+  });
+});
+
+describe("native payments", () => {
+  const xrp = nativeCoin("xrp");
+  const account = { chain: xrp.profile, address: "rSender" };
+  const payment: MainnetReview = {
+    sender: "rSender", chain: "ethereum", recipient: "rShop", reviewId: "test",
+    expiresAt: new Date(Date.now() + 90_000).toISOString(), amount: "1234567", fee: "12",
+    total: "1234579", coin: { native: "xrp", tag: 0 }, details: [],
+  };
+  it("distinguishes a zero tag and an omitted tag, with XRP amounts in drops", () => {
+    const display = mainnetReview(payment, account, "rShop", "1.234567", xrp, 0);
+    expect(display).toContain("1.234567 XRP");
+    expect(display).toContain("1.234579 XRP");
+    expect(display).toContain("Destination tag</span><strong>0");
+    for (const tag of [undefined, 1]) {
+      expect(() => mainnetReview(payment, account, "rShop", "1.234567", xrp, tag)).toThrow("match");
+    }
+    expect(mainnetReview({ ...payment, coin: { native: "xrp" } }, account, "rShop", "1.234567", xrp))
+      .toContain("Destination tag</span><strong>None");
+  });
+  it("never substitutes a native review for the underlying card network", () => {
+    expect(() => mainnetReview(payment, account, "rShop", "1.234567", undefined, 0)).toThrow();
+    expect(() => mainnetReview(payment, account, "rshop", "1.234567", xrp, 0)).toThrow();
+    expect(() => mainnetReview(payment, account, "rShop", "1.234567", nativeCoin("tron"), 0)).toThrow();
+    expect(() => mainnetReview({ ...payment, chain: "bitcoin" }, { ...account, chain: "bitcoin" },
+      "rShop", "1.234567", xrp, 0)).toThrow();
+  });
+  it("uses the ledger's units and distinguishes bandwidth estimates from maximum fees", () => {
+    for (const coin of NATIVE_COINS) {
+      const row = { ...payment, chain: coin.profile, coin: { native: coin.id } };
+      const amount = coin.decimals === 6 ? "1.234567" : "0.01234567";
+      const result = mainnetReview(row, { ...account, chain: coin.profile }, "rShop", amount, coin);
+      expect(result).toContain(amount + " " + coin.symbol);
+      expect(result).toContain(coin.id === "tron" ? "Estimated fee" : "Maximum fee");
+      expect(mainnetPanel(coin.profile, true, coin).includes('id="send-tag"')).toBe(coin.id === "xrp");
+    }
   });
 });
