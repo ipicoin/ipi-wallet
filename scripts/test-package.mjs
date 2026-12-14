@@ -39,10 +39,19 @@ try {
     ];
   });
   assert.deepEqual(gates, [false, false, "function", "function"]);
-  for (const id of ["contacts", "checkout", "send-card", "assets"]) {
+  for (const id of ["contacts", "checkout", "send-card"]) {
     await page.locator('[data-view="' + id + '"]').click({ timeout: 4000 });
     assert.match(await page.locator("#view-root").innerText(), /Card/i);
   }
+  await page.locator('[data-view="assets"]').click();
+  await page.waitForSelector("#asset-card", { timeout: 5000 });
+  assert.equal(await page.locator("#asset-check").isDisabled(), true);
+  assert.equal(await page.locator("#asset-transfer").count(), 0);
+  await page.locator('[data-network="solana"]').click();
+  await page.locator("#watch-address").fill("1".repeat(32));
+  assert.equal(await page.locator("#asset-check").isDisabled(), true);
+  await page.locator("#asset-card").click();
+  assert.match(await page.locator("#view-root").innerText(), /Three isolated keys/);
   console.log("Offline package test passed. Verified Debian checksum, wallet origin, IPC and mainnet signing gate.");
 } finally {
   await browser.close();

@@ -30,7 +30,9 @@ function assetPicker(network: CardNetwork, tokens: Token[], selected: string) {
     </select></label>`;
 }
 
-export async function bindAssets(root: HTMLElement, owner: string, profile: ChainAccountStatus, connected: boolean) {
+export async function bindAssets(
+  root: HTMLElement, owner: string | null, profile: ChainAccountStatus, connected: boolean, openCard: () => void,
+) {
   const api = window.ipiDesktop.assets;
   let catalog: AssetCatalog;
   try {
@@ -42,7 +44,7 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
   }
   if (!root.isConnected) return;
   const networks: Network[] = [...catalog.evm, ...catalog.watch];
-  const address = profile.initialized ? profile.address : null;
+  const address = owner && profile.initialized ? profile.address : null;
   let chosen: Network = catalog.evm[0];
   let selected = "native";
   let filter = "all";
@@ -50,6 +52,7 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
   let snapshots: Snapshot[] = [];
 
   function openTransfer(asset: EvmCurrency) {
+    if (!owner || !address) return;
     root.innerHTML = `<button type="button" class="text-button" id="assets-back">← Networks &amp; tokens</button>
       ${mainnetPanel("ethereum", connected && !!address, asset)}`;
     root.querySelector<HTMLButtonElement>("#assets-back")!.onclick = () => explore();
@@ -105,13 +108,19 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
         <label>Public address<input id="watch-address" spellcheck="false" placeholder="${html(network.exampleHint)}" maxlength="128" required></label>
         <p class="asset-caution">Only paste a public address. Never enter private keys or recovery words.</p>`}
       <div id="asset-balance" role="status"></div>
+      ${!owner || (evm && !address) ? `<p>${evm
+        ? "Open an initialized IPI Card or set up all three profiles. One Ethereum key provides your address across EVM networks."
+        : "Connect an initialized IPI Card to check external balances."}</p>` : ""}
       <div class="asset-actions">
-        <button id="asset-check" class="button primary" ${evm && !address ? "disabled" : ""}>Check balance</button>
+        <button id="asset-check" class="button primary" ${!owner || (evm && !address) ? "disabled" : ""}>Check balance</button>
+        ${!owner || (evm && !address) ? '<button type="button" class="button secondary" id="asset-card">Open IPI Card →</button>' : ""}
         ${payable && address ? '<button type="button" id="asset-transfer" class="button secondary">Transfer details →</button>' : ""}
       </div>
       <p class="asset-privacy">Checking shares this public address with the selected network provider.</p>
       </form>`;
     const form = panel.querySelector("form")!;
+    const setup = form.querySelector<HTMLButtonElement>("#asset-card");
+    if (setup) setup.onclick = openCard;
     const field = form.querySelector("input");
     const result = form.querySelector<HTMLElement>("#asset-balance")!;
     const check = form.querySelector<HTMLButtonElement>("#asset-check")!;
@@ -145,13 +154,13 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
       field.oninput = () => {
         version++;
         result.textContent = "";
-        check.disabled = evm && !address;
+        check.disabled = !owner || (evm && !address);
       };
     }
 
     form.onsubmit = async event => {
       event.preventDefault();
-      if (check.disabled) return;
+      if (check.disabled || !owner) return;
       const request = ++version;
       const raw = field?.value.trim() ?? "";
       const active = () => form.isConnected && request === version;

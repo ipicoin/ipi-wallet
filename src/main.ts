@@ -375,12 +375,9 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
       <div class="portfolio-grid"><div class="asset-list">${assetRow("ipi")}${assetRow("ethereum")}${assetRow("bitcoin")}<button class="text-button" id="open-assets">Browse networks &amp; tokens →</button></div><article class="network-summary"><div><span>Network</span><strong>${escapeHtml(active.network)}</strong></div><div><span>Chain</span><strong>${escapeHtml(active.chain)}</strong></div><div><span>Custody</span><strong>Dedicated card applet</strong></div>${selectedAsset === "ipi" ? `<div><span>Latest block</span><strong id="cosmos-height">—</strong></div><div><span>EVM head</span><strong id="evm-height">—</strong></div><button data-external="explorer">Open explorer ↗</button>` : ""}</article></div>
       ${selectedAsset === "ipi" && account.exists ? historySection : ""}`;
   } else if (view === "assets") {
-    if (account.address) {
-      viewRoot.innerHTML = '<div id="assets">Loading networks…</div>';
-      void bindAssets(viewRoot.firstElementChild as HTMLElement, account.address, chainAccounts.ethereum, account.cardConnected);
-    } else {
-      viewRoot.innerHTML = notice("Open your wallet first", "Connect an initialized IPI Card to check balances.");
-    }
+    viewRoot.innerHTML = '<div id="assets">Loading networks…</div>';
+    void bindAssets(viewRoot.firstElementChild as HTMLElement, account.address, chainAccounts.ethereum,
+      account.cardConnected, () => renderView("hardware"));
   } else if (view === "send-card") {
     const active = assetDetails();
     const panel = !account.exists ? notice("Connect your IPI Card first", "An initialized IPI Card is required to send funds.")
