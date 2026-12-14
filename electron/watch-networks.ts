@@ -223,10 +223,10 @@ function utxo(id: string, name: string, symbol: string, exampleHint: string, ...
 }
 
 function cosmos(
-  id: string, name: string, symbol: string, chain: string, prefix: string, denom: string, decimals = 6, service = id + "-rest",
+  id: string, name: string, symbol: string, chain: string, prefix: string, denom: string, decimals = 6, host = id + "-rest.publicnode.com",
 ): Adapter {
   return {
-    id, name, symbol, decimals, exampleHint: prefix + "1…", origin: "https://" + service + ".publicnode.com",
+    id, name, symbol, decimals, exampleHint: prefix + "1…", origin: "https://" + host,
     parse(input) {
       check(decodeBech32(input, prefix).length === 20);
       return input.toLowerCase();
@@ -250,20 +250,32 @@ const adapters: readonly Adapter[] = [
   cosmos("cosmos", "Cosmos Hub", "ATOM", "cosmoshub-4", "cosmos", "uatom"),
   cosmos("osmosis", "Osmosis", "OSMO", "osmosis-1", "osmo", "uosmo"),
   cosmos("akash", "Akash", "AKT", "akashnet-2", "akash", "uakt"),
+  cosmos("atomone", "AtomOne", "ATONE", "atomone-1", "atone", "uatone"),
   cosmos("axelar", "Axelar", "AXL", "axelar-dojo-1", "axelar", "uaxl"),
+  cosmos("babylon", "Babylon Genesis", "BABY", "bbn-1", "bbn", "ubbn"),
   cosmos("celestia", "Celestia", "TIA", "celestia", "celestia", "utia"),
-  cosmos("dymension", "Dymension", "DYM", "dymension_1100-1", "dym", "adym", 18),
-  cosmos("juno", "Juno", "JUNO", "juno-1", "juno", "ujuno"),
-  cosmos("stride", "Stride", "STRD", "stride-1", "stride", "ustrd"),
-  cosmos("neutron", "Neutron", "NTRN", "neutron-1", "neutron", "untrn"),
-  cosmos("injective", "Injective", "INJ", "injective-1", "inj", "inj", 18),
-  cosmos("kava", "Kava", "KAVA", "kava_2222-10", "kava", "ukava"),
-  cosmos("terra-classic", "Terra Classic", "LUNC", "columbus-5", "terra", "uluna", 6, "terra-classic-lcd"),
-  cosmos("terra", "Terra", "LUNA", "phoenix-1", "terra", "uluna"),
-  cosmos("fetch", "Fetch.ai", "FET", "fetchhub-4", "fetch", "afet", 18),
-  cosmos("persistence", "Persistence", "XPRT", "core-1", "persistence", "uxprt"),
+  cosmos("cheqd", "Cheqd", "CHEQ", "cheqd-mainnet-1", "cheqd", "ncheq", 9),
+  cosmos("chihuahua", "Chihuahua", "HUAHUA", "chihuahua-1", "chihuahua", "uhuahua", 6, "api.chihuahua.validatus.com"),
+  cosmos("xpla", "CONX", "XPLA", "dimension_37-1", "xpla", "axpla", 18),
+  cosmos("cro-chain", "Cronos POS Chain", "CRO", "crypto-org-chain-mainnet-1", "cro", "basecro", 8),
+  cosmos("dora", "Dora Vota", "DORA", "vota-ash", "dora", "peaka", 18),
   cosmos("dydx", "dYdX", "DYDX", "dydx-mainnet-1", "dydx", "adydx", 18),
+  cosmos("dymension", "Dymension", "DYM", "dymension_1100-1", "dym", "adym", 18, "api.dymension.nodestake.org"),
+  cosmos("fetch", "Fetch.ai", "FET", "fetchhub-4", "fetch", "afet", 18),
+  cosmos("haqq", "Haqq Network", "ISLM", "haqq_11235-1", "haqq", "aISLM", 18),
+  cosmos("injective", "Injective", "INJ", "injective-1", "inj", "inj", 18),
+  cosmos("juno", "Juno", "JUNO", "juno-1", "juno", "ujuno"),
+  cosmos("kava", "Kava", "KAVA", "kava_2222-10", "kava", "ukava"),
+  cosmos("nibiru", "Nibiru", "NIBI", "cataclysm-1", "nibi", "unibi", 6, "lcd.nibiru.fi"),
+  cosmos("oraichain", "Oraichain", "ORAI", "Oraichain", "orai", "orai"),
+  cosmos("persistence", "Persistence", "XPRT", "core-1", "persistence", "uxprt", 6, "api.persistence.validatus.com"),
   cosmos("saga", "Saga", "SAGA", "ssc-1", "saga", "usaga"),
+  cosmos("sei", "Sei", "SEI", "pacific-1", "sei", "usei"),
+  cosmos("sentinel", "Sentinel", "P2P", "sentinelhub-2", "sent", "udvpn"),
+  cosmos("shentu", "Shentu", "CTK", "shentu-2.2", "shentu", "uctk", 6, "rest.shentu.org"),
+  cosmos("terra", "Terra", "LUNA", "phoenix-1", "terra", "uluna"),
+  cosmos("terra-classic", "Terra Classic", "LUNC", "columbus-5", "terra", "uluna", 6, "terra-classic-lcd.publicnode.com"),
+  cosmos("coreum", "TX", "TX", "coreum-mainnet-1", "core", "ucore"),
 ];
 
 export const WATCH_NETWORKS: readonly WatchNetwork[] = Object.freeze(adapters.map(

@@ -159,6 +159,48 @@ describe("read-only balance requests", () => {
     },
   );
 
+  it.each([
+    ["cosmos", "cosmoshub-4", "cosmos", "uatom", 6],
+    ["osmosis", "osmosis-1", "osmo", "uosmo", 6],
+    ["akash", "akashnet-2", "akash", "uakt", 6],
+    ["atomone", "atomone-1", "atone", "uatone", 6],
+    ["axelar", "axelar-dojo-1", "axelar", "uaxl", 6],
+    ["babylon", "bbn-1", "bbn", "ubbn", 6],
+    ["celestia", "celestia", "celestia", "utia", 6],
+    ["cheqd", "cheqd-mainnet-1", "cheqd", "ncheq", 9],
+    ["chihuahua", "chihuahua-1", "chihuahua", "uhuahua", 6],
+    ["xpla", "dimension_37-1", "xpla", "axpla", 18],
+    ["cro-chain", "crypto-org-chain-mainnet-1", "cro", "basecro", 8],
+    ["dora", "vota-ash", "dora", "peaka", 18],
+    ["dydx", "dydx-mainnet-1", "dydx", "adydx", 18],
+    ["dymension", "dymension_1100-1", "dym", "adym", 18],
+    ["fetch", "fetchhub-4", "fetch", "afet", 18],
+    ["haqq", "haqq_11235-1", "haqq", "aISLM", 18],
+    ["injective", "injective-1", "inj", "inj", 18],
+    ["juno", "juno-1", "juno", "ujuno", 6],
+    ["kava", "kava_2222-10", "kava", "ukava", 6],
+    ["nibiru", "cataclysm-1", "nibi", "unibi", 6],
+    ["oraichain", "Oraichain", "orai", "orai", 6],
+    ["persistence", "core-1", "persistence", "uxprt", 6],
+    ["saga", "ssc-1", "saga", "usaga", 6],
+    ["sei", "pacific-1", "sei", "usei", 6],
+    ["sentinel", "sentinelhub-2", "sent", "udvpn", 6],
+    ["shentu", "shentu-2.2", "shentu", "uctk", 6],
+    ["terra", "phoenix-1", "terra", "uluna", 6],
+    ["terra-classic", "columbus-5", "terra", "uluna", 6],
+    ["coreum", "coreum-mainnet-1", "core", "ucore", 6],
+  ] as const)("checks %s by chain ID and base denomination", async (id, chain, prefix, denom, decimals) => {
+    const address = account(prefix);
+    const entry = WATCH_NETWORKS.find(network => network.id === id);
+    expect(entry?.decimals).toBe(decimals);
+    json.mockResolvedValueOnce({ default_node_info: { network: chain } })
+      .mockResolvedValueOnce({ balance: { denom, amount: large } });
+    expect(await watchBalance(id, address)).toBe(large);
+    const url = new URL(json.mock.calls[0][0]);
+    expect(WATCH_ORIGINS).toContain(url.origin);
+    expect(json.mock.calls[1][0]).toBe(url.origin + "/cosmos/bank/v1beta1/balances/" + address + "/by_denom?denom=" + denom);
+  });
+
   it("requires the matching Cosmos chain and exact denomination, including shared Terra prefixes", async () => {
     const address = account("cosmos");
     json.mockResolvedValueOnce({ default_node_info: { network: "cosmoshub-4" } })
