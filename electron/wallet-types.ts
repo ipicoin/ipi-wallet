@@ -1,4 +1,4 @@
-import type { EvmTarget } from "./evm-types.js";
+import type { PaymentTarget } from "./mainnet-types.js";
 
 export type Asset = "ipi" | "ethereum" | "bitcoin";
 export type Contact = { id: string; name: string; asset: Asset; address: string };
@@ -34,10 +34,10 @@ export interface PaymentBridge {
   contacts(owner: string): Promise<Contact[]>;
   saveContact(owner: string, contact: NewContact): Promise<Contact[]>;
   removeContact(owner: string, id: string): Promise<Contact[]>;
-  mainnetEnabled(target?: EvmTarget): Promise<boolean>;
-  reviewMainnet(chain: Exclude<Asset, "ipi">, recipient: string, amount: string, target?: EvmTarget): Promise<import("./mainnet-types.js").MainnetReview>;
-  executeMainnet(chain: Exclude<Asset, "ipi">, id: string, credential: string, salt: string, target?: EvmTarget): Promise<import("./mainnet-types.js").MainnetResult>;
-  mainnetHistory(chain: Exclude<Asset, "ipi">, target?: EvmTarget): Promise<import("./mainnet-types.js").MainnetResult[]>;
+  mainnetEnabled(target?: PaymentTarget): Promise<boolean>;
+  reviewMainnet(chain: Exclude<Asset, "ipi">, recipient: string, amount: string, target?: PaymentTarget): Promise<import("./mainnet-types.js").MainnetReview>;
+  executeMainnet(chain: Exclude<Asset, "ipi">, id: string, credential: string, salt: string, target?: PaymentTarget): Promise<import("./mainnet-types.js").MainnetResult>;
+  mainnetHistory(chain: Exclude<Asset, "ipi">, target?: PaymentTarget): Promise<import("./mainnet-types.js").MainnetResult[]>;
   reviewCheckout(raw: string): Promise<CheckoutReview>;
   executeCheckout(id: string, credential: string, salt: string): Promise<CheckoutOutcome>;
   checkCheckout(owner: string, id: string): Promise<CheckoutOutcome>;

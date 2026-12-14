@@ -23,7 +23,7 @@ if (!window.ipiDesktop) {
   if (!previewAllowed) throw new Error("The secure IPI Wallet desktop bridge is unavailable");
   const desktopOnly = async (): Promise<never> => { throw new Error("Open IPI Wallet on Linux to use this feature"); };
   window.ipiDesktop = {
-    assets: { catalog: desktopOnly, evmBalance: desktopOnly, watchBalance: desktopOnly },
+    assets: { catalog: desktopOnly, nativeAddresses: desktopOnly, evmBalance: desktopOnly, watchBalance: desktopOnly },
     payments: {
       recovery: desktopOnly, setRecovery: desktopOnly,
       incoming: desktopOnly, contacts: desktopOnly, saveContact: desktopOnly, removeContact: desktopOnly,

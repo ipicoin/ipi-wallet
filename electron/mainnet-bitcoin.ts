@@ -112,7 +112,7 @@ export async function prepareBitcoin(
   const digest = tx.preimageWitnessV0(0, p2pkh(key).script, SigHash.ALL, input.value);
   const outpoint = `${input.txid}:${input.vout}`;
   return {
-    recipient, fee, digest, spendKey: `bitcoin:${outpoint}`,
+    recipient, fee, digest, spendKey: `utxo:${outpoint}`,
     details: [
       `P2WPKH · ${rate} sat/vB · Budget ${size} vB`,
       `Input ${outpoint} · ${input.value} sat`,

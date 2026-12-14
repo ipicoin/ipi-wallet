@@ -4,7 +4,7 @@ import { WATCH_NETWORKS } from "./watch-networks.js";
 
 it("maps four native ledgers to existing profiles and watch precisions", () => {
   expect(NATIVE_COINS.map(c => [c.id, c.profile])).toEqual([
-    ["xrp", "ethereum"], ["tron", "ethereum"], ["litecoin", "bitcoin"], ["dogecoin", "bitcoin"],
+    ["xrp", "ethereum"], ["tron", "ethereum"], ["litecoin", "ethereum"], ["dogecoin", "bitcoin"],
   ]);
   for (const { id, symbol, decimals } of NATIVE_COINS) {
     expect(WATCH_NETWORKS.find(n => n.id === id)).toMatchObject({ symbol, decimals });

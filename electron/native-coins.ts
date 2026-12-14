@@ -18,7 +18,7 @@ export const NATIVE_COINS: readonly Readonly<NativeCoin>[] = Object.freeze([
     instructions: "Use a funded classic account. Check whether the recipient requires a destination tag." },
   { id: "tron", profile: "ethereum", symbol: "TRX", name: "TRON", decimals: 6, hint: "T…",
     instructions: "Send native TRX to an active personal account. Bandwidth costs may change before inclusion." },
-  { id: "litecoin", profile: "bitcoin", symbol: "LTC", name: "Litecoin", decimals: 8, hint: "ltc1q…",
+  { id: "litecoin", profile: "ethereum", symbol: "LTC", name: "Litecoin", decimals: 8, hint: "ltc1q…",
     instructions: "Use native SegWit (ltc1q). One confirmed input must cover the amount and fee." },
   { id: "dogecoin", profile: "bitcoin", symbol: "DOGE", name: "Dogecoin", decimals: 8, hint: "D…",
     instructions: "Use a standard Dogecoin address starting with D. One confirmed input must cover the amount and fee." },

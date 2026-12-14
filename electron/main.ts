@@ -28,7 +28,11 @@ import { TOKEN_PRESETS } from "./erc20.js";
 import { evmBalance, evmTarget, sameTarget, transferCurrency } from "./evm-assets.js";
 import { supportsTransfers } from "./evm-fees.js";
 import { EVM_NETWORKS } from "./evm-networks.js";
-import type { AssetCatalog, EvmTarget } from "./evm-types.js";
+import type { AssetCatalog } from "./evm-types.js";
+import type { PaymentTarget } from "./mainnet-types.js";
+import { isNative, nativeAddress, samePaymentTarget } from "./native-assets.js";
+import { NATIVE_COINS, nativeCoin, nativeTarget, type NativeAddresses } from "./native-coins.js";
+import { utxoBroadcastReady } from "./native-utxo.js";
 import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
@@ -124,6 +128,7 @@ const publicWalletSession = new PublicWalletSession();
 let cardTransfers = new CardTransfers();
 const mainnetEnabled = process.env.IPI_WALLET_MAINNET_SEND === "1";
 const multichainEnabled = process.env.IPI_WALLET_MULTICHAIN_SEND === "1";
+const nativeEnabled = process.env.IPI_WALLET_NATIVE_SEND === "1";
 const mainnetTransfers = new MainnetTransfers();
 const mainnetHistory: MainnetResult[] = [];
 let authorizationGeneration = 0;
@@ -181,7 +186,7 @@ function requireCurrentSession(session: CardTransfers): void {
 
 function hardenedPythonEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env };
-  for (const name of ["PYTHONHOME", "PYTHONPATH", "PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONUSERBASE"]) {
+  for (const name of ["IPI_WALLET_BLOCKCYPHER_TOKEN", "PYTHONHOME", "PYTHONPATH", "PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONUSERBASE"]) {
     delete environment[name];
   }
   environment.PYTHONDONTWRITEBYTECODE = "1";
@@ -1153,6 +1158,22 @@ handleIpc("assets:catalog", (): AssetCatalog => ({
   watch: [...WATCH_NETWORKS],
 }));
 
+function cardAddresses(): NativeAddresses {
+  const result: NativeAddresses = {};
+  for (const { id, profile } of NATIVE_COINS) {
+    const active = publicWalletSession.chain(profile);
+    if (active?.initialized && active.publicKey && active.address) {
+      result[id] = nativeAddress(id, profile, Buffer.from(active.publicKey, "hex"));
+    }
+  }
+  return result;
+}
+
+handleIpc("assets:native-addresses", (_, owner) => {
+  ownerAddress(owner);
+  return cardAddresses();
+});
+
 function walletEvmAddress(owner: unknown, expected: unknown): string {
   ownerAddress(owner);
   const account = publicWalletSession.chain("ethereum");
@@ -1180,25 +1201,36 @@ handleIpc("assets:watch-balance", async (_, owner, id, raw) => {
   return { id, address, balance };
 });
 
-function paymentTarget(chain: ChainSelector, raw: unknown): EvmTarget | undefined {
+function paymentTarget(chain: ChainSelector | undefined, raw: unknown): PaymentTarget | undefined {
   if (raw === undefined) return;
-  if (chain !== "ethereum") throw new Error("Unexpected network selection for Bitcoin");
+  if (raw && typeof raw === "object" && "native" in raw) {
+    const coin = nativeTarget(raw);
+    if (chain && nativeCoin(coin.native).profile !== chain) throw new Error("Wrong card profile for this network");
+    return coin;
+  }
+  if (chain === "bitcoin") throw new Error("Unexpected network selection for Bitcoin");
   const target = evmTarget(raw);
   transferCurrency(target);
   return target;
 }
 
-// The original BTC/ETH opt-in never authorizes other coins or tokens on its own.
-function signingEnabled(target?: EvmTarget): boolean {
-  return mainnetEnabled && (sameTarget(target) || multichainEnabled);
+// Existing ETH, BTC and EVM permissions never authorize the new ledgers.
+function signingEnabled(target?: PaymentTarget): boolean {
+  if (!mainnetEnabled) return false;
+  if (isNative(target)) {
+    const utxo = target.native === "dogecoin" || target.native === "litecoin";
+    return nativeEnabled && (!utxo || utxoBroadcastReady());
+  }
+  return sameTarget(target) || multichainEnabled;
 }
 
-handleIpc("mainnet:enabled", (_, raw) => signingEnabled(paymentTarget("ethereum", raw)));
+handleIpc("mainnet:enabled", (_, raw) => signingEnabled(paymentTarget(undefined, raw)));
 handleIpc("mainnet:history", (_, rawChain, rawTarget) => {
   const chain = validateChainSelector(rawChain);
   const target = paymentTarget(chain, rawTarget);
-  const active = publicWalletSession.chain(chain);
-  return mainnetHistory.filter(item => item.chain === chain && item.sender === active?.address && sameTarget(item.asset, target));
+  const sender = isNative(target) ? cardAddresses()[target.native] : publicWalletSession.chain(chain)?.address;
+  return mainnetHistory.filter(item => item.chain === chain && item.sender === sender &&
+    (isNative(target) ? item.coin?.native === target.native : !item.coin && sameTarget(item.asset, target)));
 });
 handleIpc("mainnet:review", async (_, rawChain, recipient, amount, rawTarget) => {
   const generation = authorizationGeneration;
@@ -1209,7 +1241,8 @@ handleIpc("mainnet:review", async (_, rawChain, recipient, amount, rawTarget) =>
   if (generation !== authorizationGeneration) throw new Error("Card changed. Review the transfer again.");
   const review = await mainnetTransfers.review(identity, recipient, amount);
   const uncertain = mainnetHistory.find(item => item.state === "unknown" && item.chain === identity.chain &&
-    sameTarget(item.asset, target) && item.sender === identity.address && item.recipient === review.recipient && item.amount === review.amount);
+    samePaymentTarget(item.coin ?? item.asset, target) && item.sender === review.sender &&
+    item.recipient === review.recipient && item.amount === review.amount);
   if (uncertain) {
     review.details.unshift("An earlier payment of this amount to the same address may have succeeded. Check " + uncertain.txHash + " before sending again.");
   }
