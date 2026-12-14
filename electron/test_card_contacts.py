@@ -152,9 +152,9 @@ class CardContactsTests(unittest.TestCase):
     def test_info_state_and_owner_binding(self):
         for state, data, tries, rev in (("factory", FACTORY, 10, 0), ("active", metadata(), 10, 7),
                                         ("blocked", metadata(state=2, tries=0), 0, 7)):
-            reader = Reader((INFO, data), atr=bytes.fromhex("3b8a800150564a43"))
+            reader = Reader((INFO, data))
             self.assertEqual(self.invoke("info", AUTH[:1], reader), {
-                "state": state, "salt": SALT.hex(), "revision": rev, "tries": tries, "contactless": True,
+                "state": state, "salt": SALT.hex(), "revision": rev, "tries": tries, "contactless": False,
             })
         for data in (metadata()[:-1], metadata() + b"\0", metadata(version=2), metadata(state=3),
                      metadata(tries=0), metadata(tries=11), metadata(state=2), metadata(owner=bytes(32)),
@@ -200,12 +200,15 @@ class CardContactsTests(unittest.TestCase):
             self.rejected("delete", AUTH + ["7", "199"], reader)
             self.assertEqual(reader.log[-1][1], INFO)
 
-    def test_contactless_only_allows_info_even_with_valid_inputs(self):
+    def test_contactless_never_reads_contacts_metadata_even_with_valid_inputs(self):
+        reader = Reader(atr=bytes.fromhex("3b8a800150564a43"))
+        self.assertEqual(self.invoke("info", AUTH[:1], reader), {"state": "contactless", "contactless": True})
+        self.assertEqual([a for _, a in reader.log], [SELECT_IPI, GET_KEY, SELECT_CONTACTS])
         for action, args in (("init", AUTH), ("list", AUTH), ("put", AUTH + ["7", "199", BLOB.hex()]),
                              ("delete", AUTH + ["7", "199"])):
             reader = Reader((INFO, FACTORY if action == "init" else metadata()), atr=bytes.fromhex("3b8a8001"))
             self.assertIn("contact interface", self.rejected(action, args, reader))
-            self.assertEqual([a for _, a in reader.log], [SELECT_IPI, GET_KEY, SELECT_CONTACTS, INFO])
+            self.assertEqual([a for _, a in reader.log], [SELECT_IPI, GET_KEY, SELECT_CONTACTS])
 
     def test_mutations_require_authenticated_revision_and_occupancy(self):
         for ins, action, slots, args in ((0x41, "put", [0, 7, 8, 199], AUTH + ["7", "199", BLOB.hex()]),

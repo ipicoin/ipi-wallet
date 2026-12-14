@@ -3,6 +3,7 @@ import type { PaymentTarget } from "./mainnet-types.js";
 export type Asset = "ipi" | "ethereum" | "bitcoin";
 export type CardContactsInfo =
   | { state: "missing" }
+  | { state: "contactless"; contactless: true }
   | { state: "factory" | "active" | "blocked"; salt: string; tries: number; revision: number; contactless: boolean };
 export type CardBook = { session: string; rows: Contact[] };
 export interface CardContactsBridge {

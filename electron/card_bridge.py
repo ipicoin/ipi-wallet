@@ -387,12 +387,14 @@ def authenticated_contacts(connection, action, args, info, owner, key):
 
 def contacts_exchange(connection, action, arguments, contactless):
     """Run on a selected contacts applet after checking the IPI public key."""
+    if contactless:
+        if action == "contacts-info":
+            return {"state": "contactless", "contactless": True}
+        raise ContactsError("Use a contact interface to access card contacts")
     owner = hashlib.sha256(bytes.fromhex(arguments[0])).digest()
     info = contacts_info(connection, owner, contactless)
     if action == "contacts-info":
         return info
-    if contactless:
-        raise ContactsError("Use a contact interface to access card contacts")
     if info["salt"] != arguments[1]:
         raise ContactsError("Card contacts salt changed")
     if action == "contacts-init":
