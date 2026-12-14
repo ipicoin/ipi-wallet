@@ -1,0 +1,134 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { base58, bech32, createBase58check } from "@scure/base";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchJson, fetchText } from "./network.js";
+import { WATCH_NETWORKS, WATCH_ORIGINS, watchAddress, watchBalance } from "./watch-networks.js";
+
+vi.mock("./network.js", () => ({ fetchJson: vi.fn(), fetchText: vi.fn() }));
+const json = vi.mocked(fetchJson);
+const text = vi.mocked(fetchText);
+beforeEach(() => { vi.resetAllMocks(); });
+
+const sol = base58.encode(Buffer.alloc(32, 7));
+const genesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const classic = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
+const legacy = (prefix: number) => createBase58check(sha256).encode(Uint8Array.of(prefix, ...Buffer.alloc(20, 2)));
+const tron = legacy(0x41);
+const account = (prefix: string, length = 20) => bech32.encode(prefix, bech32.toWords(Buffer.alloc(length, 1)));
+const request = (init?: RequestInit) => JSON.parse(String(init?.body));
+const large = "9007199254740993";
+const mutate = (address: string) => address.slice(0, -1) + (address.endsWith("a") ? "b" : "a");
+
+describe("watch-only public account input", () => {
+  it("only exposes network labels to IPC and unique HTTPS origins to the main process", () => {
+    expect(new Set(WATCH_NETWORKS.map(network => network.id)).size).toBe(WATCH_NETWORKS.length);
+    for (const network of WATCH_NETWORKS) {
+      expect(Object.keys(network)).toEqual(["id", "name", "symbol", "decimals", "exampleHint"]);
+    }
+    for (const url of WATCH_ORIGINS) {
+      expect(new URL(url).origin).toBe(url);
+      expect(url.startsWith("https://")).toBe(true);
+    }
+    expect(new Set(WATCH_ORIGINS).size).toEqual(WATCH_ORIGINS.length);
+  });
+
+  it("rejects malformed, wrong-network and secret-sized inputs before any request", async () => {
+    for (const [id, input] of [
+      ["solana", base58.encode(Buffer.alloc(64))], ["solana", sol + "0"], ["solana", "a".repeat(129)],
+      ["xrp", mutate(classic)], ["xrp", tron], ["tron", mutate(tron)], ["dogecoin", legacy(48)],
+      ["litecoin", legacy(5)], ["dash", mutate(legacy(76))], ["cosmos", account("osmo")],
+      ["osmosis", account("osmo", 32)], ["cosmos", account("cosmos") + "/.."],
+      ["__proto__", sol], [undefined, sol], ["https://example.com", sol], ["solana", [sol]],
+    ]) await expect(watchBalance(id, input)).rejects.toThrow();
+    expect(json).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it("accepts Litecoin SegWit v0 and distinct mainnet P2SH prefixes", () => {
+    const ltc = bech32.encode("ltc", [0, ...bech32.toWords(Buffer.alloc(20, 1))]);
+    expect(watchAddress("litecoin", ltc.toUpperCase())).toBe(ltc);
+    expect(() => watchAddress("litecoin", mutate(ltc))).toThrow();
+    for (const [id, prefix] of [["litecoin", 50], ["dogecoin", 22], ["dash", 16]] as const) {
+      expect(watchAddress(id, legacy(prefix))).toBe(legacy(prefix));
+    }
+  });
+});
+
+describe("read-only balance requests", () => {
+  it("checks Solana genesis before sending an address and reads finalized uint64 lamports exactly", async () => {
+    json.mockImplementation(async (_url, init) => ({ id: request(init).id, jsonrpc: "2.0", result: genesis }));
+    text.mockImplementation(async (_url, init) =>
+      `{"jsonrpc":"2.0","id":${request(init).id},"result":{"context":{"slot":123},"value":${large}}}`);
+    expect(await watchBalance("solana", " " + sol)).toBe(large);
+    expect(request(json.mock.calls[0][1])).toMatchObject({ method: "getGenesisHash", params: [] });
+    expect(request(text.mock.calls[0][1])).toMatchObject({ method: "getBalance", params: [sol, { commitment: "finalized" }] });
+    for (const bad of ["-1", "1.5", "1e2", "18446744073709551616", '"1"', "null"]) {
+      text.mockImplementationOnce(async (_url, init) =>
+        `{"jsonrpc":"2.0","id":${request(init).id},"result":{"context":{"slot":1},"value":${bad}}}`);
+      await expect(watchBalance("solana", sol)).rejects.toThrow();
+    }
+  });
+
+  it("rejects wrong genesis, mismatched RPC IDs, errors and unvalidated ledgers", async () => {
+    json.mockImplementationOnce(async (_url, init) => ({ id: request(init).id, jsonrpc: "2.0", result: "testnet" }))
+      .mockResolvedValueOnce({ id: -1, jsonrpc: "2.0", result: genesis })
+      .mockImplementationOnce(async (_url, init) => ({ id: request(init).id, jsonrpc: "2.0", result: genesis, error: {} }));
+    for (let i = 0; i < 3; i++) await expect(watchBalance("solana", sol)).rejects.toThrow();
+    expect(text).not.toHaveBeenCalled();
+    json.mockResolvedValueOnce({ result: { status: "success", info: { network_id: 1 } } });
+    await expect(watchBalance("xrp", classic)).rejects.toThrow(/network/);
+    expect(json).toHaveBeenCalledTimes(4);
+  });
+
+  it("matches the classic XRPL account and validated ledger before displaying drops", async () => {
+    for (const [address, validated] of [[classic, false], ["another", true], [classic, true]] as const) {
+      json.mockResolvedValueOnce({ result: { status: "success", info: { network_id: 0 } } })
+        .mockResolvedValueOnce({ result: { status: "success", validated, account_data: { Account: address, Balance: large } } });
+      const result = watchBalance("xrp", classic);
+      if (address === classic && validated) expect(await result).toBe(large);
+      else await expect(result).rejects.toThrow();
+    }
+    expect(request(json.mock.calls[1][1])).toMatchObject({ method: "account_info",
+      params: [{ account: classic, ledger_index: "validated" }] });
+  });
+
+  it("converts a checked TRON address to the 20-byte JSON-RPC account and keeps sun", async () => {
+    json.mockImplementation(async (_url, init) => {
+      const { id, method } = request(init);
+      return { jsonrpc: "2.0", id, result: method === "eth_chainId" ? "0x2b6653dc" : "0x20000000000001" };
+    });
+    expect(await watchBalance("tron", tron)).toBe(large);
+    expect(request(json.mock.calls[1][1])).toMatchObject({ method: "eth_getBalance", params: ["0x" + "02".repeat(20), "latest"] });
+  });
+
+  it.each([["dogecoin", "DOGE", 30], ["litecoin", "LTC", 48], ["dash", "DASH", 76]] as const)(
+    "matches %s chain and address and ignores unconfirmed value", async (id, symbol, prefix) => {
+      const address = legacy(prefix);
+      const url = "https://api.blockcypher.com/v1/" + symbol.toLowerCase() + "/main";
+      json.mockResolvedValue({ name: symbol + ".main" });
+      text.mockResolvedValueOnce(`{"address":"${address}","balance":${large},"final_balance":5}`)
+        .mockResolvedValueOnce('{"address":"wrong","balance":1}');
+      expect(await watchBalance(id, address)).toBe(large);
+      expect(text.mock.calls[0][0]).toBe(url + "/addrs/" + address + "/balance");
+      await expect(watchBalance(id, address)).rejects.toThrow();
+    },
+  );
+
+  it("requires the matching Cosmos chain and exact denomination, including shared Terra prefixes", async () => {
+    const address = account("cosmos");
+    json.mockResolvedValueOnce({ default_node_info: { network: "cosmoshub-4" } })
+      .mockResolvedValueOnce({ balance: { denom: "uatom", amount: large } });
+    expect(await watchBalance("cosmos", address.toUpperCase())).toBe(large);
+    expect(json.mock.calls.map(([url]) => url)).toEqual([
+      "https://cosmos-rest.publicnode.com/cosmos/base/tendermint/v1beta1/node_info",
+      "https://cosmos-rest.publicnode.com/cosmos/bank/v1beta1/balances/" + address + "/by_denom?denom=uatom",
+    ]);
+    json.mockResolvedValueOnce({ default_node_info: { network: "phoenix-1" } });
+    await expect(watchBalance("terra-classic", account("terra"))).rejects.toThrow(/network/);
+    expect(json).toHaveBeenCalledTimes(3);
+    for (const bad of [{ denom: "uatom", amount: "1" }, { denom: "uosmo", amount: 1 }, { denom: "uosmo", amount: "-1" }]) {
+      json.mockResolvedValueOnce({ default_node_info: { network: "osmosis-1" } }).mockResolvedValueOnce({ balance: bad });
+      await expect(watchBalance("osmosis", account("osmo"))).rejects.toThrow();
+    }
+  });
+});
