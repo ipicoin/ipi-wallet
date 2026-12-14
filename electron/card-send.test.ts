@@ -141,7 +141,8 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   card.publicKey = original;
   expect(await invoke("security:lock")).toMatchObject({ unlocked: false });
   expect(await invoke("payments:recovery", sender)).toBe("on");
-  expect(await invoke("send:history", sender)).toEqual([pending]);
+  const recovered = await invoke("send:history", sender);
+  expect(recovered).toEqual([pending]);
   await expect(invoke("send:execute", review.reviewId)).rejects.toThrow();
   const duplicate = await invoke("send:review", recipient, "00.000000000000000001");
   expect(duplicate).toMatchObject({ hasPendingMatch: true });
@@ -174,4 +175,7 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   if (output) {
     writeFileSync(output, JSON.stringify({ txHash, txBytes: bytes.toString("base64") }), { flag: "wx", mode: 0o600 });
   }
+  // Pass the actual row restored from encrypted storage to the offline receipt checks.
+  const history = process.env.IPI_TEST_PENDING_TRANSFER;
+  if (history) writeFileSync(history, JSON.stringify(recovered), { flag: "wx", mode: 0o600 });
 });
