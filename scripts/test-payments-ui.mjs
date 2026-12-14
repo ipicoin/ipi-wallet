@@ -107,7 +107,71 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
   const isUsdc=target=>target?.chainId===137 && target.contract===usdc.contract;
   const node={online:true,height:12345,error:null};
   const book=[{id:'one',name:'Demo shop',asset:'ipi',address:recipient},{id:'two',name:'BTC example',asset:'bitcoin',address:btcTo}];
-  const contacts = async owner=>{guard(owner===sender,'wrong contact owner');return structuredClone(book);};
+  const bookMock=window.bookMock={
+    state:'missing',contactless:false,tries:10,rows:[],localReads:0,initializations:0,unlocks:0,
+    locks:0,writes:0,removals:0,session:null,sequence:0,delay:false,
+  };
+  const contactSalt='3a'.repeat(16);
+  let contactCredential;
+  const snapshot=()=>{
+    bookMock.session='mock-session-'+(++bookMock.sequence);
+    return {session:bookMock.session,rows:structuredClone(bookMock.rows)};
+  };
+  const checkSession=(owner,session)=>{
+    guard(owner===sender && session && session===bookMock.session,'stale contacts session');
+  };
+  const checkCredential=(owner,salt,credential)=>{
+    guard(owner===sender && salt===contactSalt && /^[0-9a-f]{64}$/.test(credential),'wrong contacts credential format or scope');
+  };
+  const cardContacts={
+    info:async owner=>{
+      guard(owner===sender,'wrong card contacts owner');
+      if(bookMock.state==='error') throw new Error('Offline reader');
+      const {state,contactless,tries}=bookMock;
+      return state==='missing'?{state}:{state,salt:contactSalt,contactless,tries,revision:0};
+    },
+    initialize:async(owner,salt,credential,ipi,ipiSalt)=>{
+      checkCredential(owner,salt,credential);
+      guard(ipiSalt===account.credentialSalt && /^[0-9a-f]{64}$/.test(ipi) && ipi!==credential,'missing separate card verification');
+      guard(bookMock.state==='factory' && !bookMock.contactless,'wrong activation state');
+      bookMock.initializations++;
+      bookMock.state='active';
+      contactCredential=credential;
+      return snapshot();
+    },
+    unlock:async(owner,salt,credential)=>{
+      checkCredential(owner,salt,credential);
+      guard(bookMock.state==='active' && !bookMock.contactless,'wrong unlock state');
+      bookMock.unlocks++;
+      if(credential!==contactCredential){
+        bookMock.tries--;
+        throw new Error('Incorrect Contacts Password');
+      }
+      const result=snapshot();
+      if(bookMock.delay) await new Promise(resolve=>{window.finishBookUnlock=resolve;});
+      return result;
+    },
+    save:async(owner,session,item)=>{
+      checkSession(owner,session);
+      bookMock.writes++;
+      if(item.id) Object.assign(bookMock.rows.find(row=>row.id===item.id),item);
+      else {
+        guard(bookMock.rows.length<200,'contacts capacity exceeded');
+        bookMock.rows.push({...item,id:'card-'+bookMock.writes});
+      }
+      return snapshot();
+    },
+    remove:async(owner,session,id)=>{
+      checkSession(owner,session);
+      bookMock.removals++;
+      guard(bookMock.rows.some(row=>row.id===id),'wrong on-card removal');
+      bookMock.rows=bookMock.rows.filter(row=>row.id!==id);
+      return snapshot();
+    },
+    lock:async()=>{bookMock.locks++;bookMock.session=null;},
+    onLocked:callback=>{window.expireBook=()=>{bookMock.session=null;callback();};return ()=>{};},
+  };
+  const contacts = async owner=>{guard(owner===sender,'wrong contact owner');bookMock.localReads++;return structuredClone(book);};
   const outgoing = Array.from({length:21},(_,i)=>({
     sender,recipient,createdAt:Date.now()-i*60000,txHash:(i+1).toString(16).padStart(64,'0').toUpperCase(),
     amount:String(i+1),fee:'300000000000000',state:'pending',height:null,code:null,
@@ -118,6 +182,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
   let recovery = 'off';
   window.recoveryChoices = [];
   window.ipiDesktop={
+    cardContacts,
     onCardChanged:callback=>{window.changeCard=callback;return ()=>{};},
     onSecurityLocked:callback=>{window.lockSession=callback;return ()=>{};},
     getNetworkStatus:async()=>({checkedAt:new Date().toISOString(),cosmos:node,evm:node}),
@@ -448,8 +513,134 @@ try {
   assert.equal(await $('#send-amount').inputValue(),one);
   assert.equal((await stats()).reviews,0);
   await take('qr-prefill','#send-form');
-  stage('contacts, editing, search, send prefill');
+  stage('card contacts availability, setup and password isolation');
+  const storage=tab=>$('#book-'+tab).click();
+  const configureBook=async(state,contactless=false)=>{
+    await page.evaluate(({state,contactless})=>{Object.assign(window.bookMock,{state,contactless});},{state,contactless});
+    await nav('contacts');
+  };
+  const localStart=await page.evaluate(()=>window.bookMock.localReads);
+  for(const [state,contactless,label] of [
+    ['missing',false,'Contacts applet unavailable'],['error',false,'Card contacts unavailable'],
+    ['active',true,'Insert your card'],['blocked',false,'Contacts blocked'],
+  ]){
+    await configureBook(state,contactless);
+    await checkText('#contacts-panel',label);
+    assert.equal(await $('#book-card').getAttribute('aria-selected'),'true');
+    assert.equal(await $('#book-list,#card-contact-auth,#edit-contact').count(),0);
+  }
+  await configureBook('factory');
+  await checkText('#contacts-panel','No password recovery');
+  await checkText('#contacts-panel','trusted contact reader');
+  await take('card-contacts-setup','#card-contact-auth');
+  const contactPassword='Offline demo address book';
+  const setupBook=async(verify,repeat=contactPassword)=>{
+    await $('#book-verify').fill(verify);
+    await $('#book-password').fill(contactPassword);
+    await $('#book-repeat').fill(repeat);
+    await click('#card-contact-auth','Set up contacts');
+  };
+  await setupBook('Dummy offline demo','Different offline demo');
+  await checkText('#card-contact-auth [role=alert]','do not match');
+  await setupBook(contactPassword);
+  await checkText('#card-contact-auth [role=alert]','different');
+  assert.equal(await page.evaluate(()=>window.bookMock.initializations),0);
+  assert.deepEqual(await $('#card-contact-auth input').evaluateAll(nodes=>nodes.map(el=>el.value)),['','','']);
+  await setupBook('Dummy offline demo');
+  await checkText('#book-count','0 / 200');
+  assert.equal(await page.evaluate(()=>window.bookMock.initializations),1);
+  assert.equal(await $('#contacts-panel input[type=password]').count(),0);
+  stage('encrypted recipients, search, editing and removal');
+  const saveCardRecipient=async(name,address)=>{
+    await $('#edit-contact [name=name]').fill(name);
+    await $('#edit-contact [name=address]').fill(address);
+    await click('#edit-contact','Save recipient');
+    await checkText('#book-list',name);
+  };
+  await saveCardRecipient('On-card <shop>',recipient);
+  await checkText('#book-count','1 / 200');
+  assert.equal(await $('#book-list shop').count(),0);
+  await $('[data-id="card-1"] [data-action=edit]').click();
+  await saveCardRecipient('Hardware shop',recipient);
+  await saveCardRecipient('Demo colleague',sender);
+  await $('#find-contact').fill('Hardware');
+  assert.equal(await $('#book-list article').count(),1);
+  await $('#find-contact').clear();
+  await $('[data-id="card-3"] [data-action=ask]').click();
+  await $('[data-id="card-3"] [data-action=keep]').click();
+  assert.equal(await page.evaluate(()=>window.bookMock.removals),0);
+  await $('[data-id="card-3"] [data-action=ask]').click();
+  await $('[data-id="card-3"] [data-action=remove]').click();
+  await checkText('#book-count','1 / 200');
+  await take('card-contacts','#book-list');
+  assert.equal(await page.evaluate(()=>window.bookMock.localReads),localStart);
+  assert.equal((await stats()).saves,0);
+  assert.equal((await stats()).removes,0);
+  await $('#book-lock').click();
+  const unlockBook=async(value=contactPassword)=>{
+    await $('#book-password').fill(value);
+    await click('#card-contact-auth','Unlock contacts');
+  };
+  await $('#card-contact-auth').waitFor();
+  assert.equal(await $('#card-contact-auth input[type=password]').count(),1);
+  assert.equal(await $('#book-list').count(),0);
+  assert.equal(await page.evaluate(()=>window.bookMock.session),null);
+  await unlockBook('Wrong dummy password');
+  await checkText('#card-contact-auth [role=alert]','Incorrect Contacts Password');
+  await checkText('#card-contact-auth','9 attempts remaining');
+  await unlockBook();
+  await checkText('#book-list','Hardware shop');
+  await $('[data-id="card-1"] [data-action=send]').click();
+  await $('#send-recipient').waitFor();
+  assert.equal(await $('#send-recipient').inputValue(),recipient);
+  assert.equal(await page.evaluate(()=>window.bookMock.session),null);
+  assert.equal(await $('select[aria-label="Saved recipients"] option').filter({hasText:'Hardware shop'}).count(),0);
+  stage('card contact capacity, auto-lock and stale replies');
+  await page.evaluate(()=>{
+    const mock=window.bookMock;
+    for(let i=1;i<200;i++) mock.rows.push({name:'Other '+i,id:'filler-'+i,address:'0x'+String(i).padStart(40,'a'),asset:'ethereum'});
+  });
   await nav('contacts');
+  await unlockBook();
+  await checkText('#book-count','200 / 200');
+  assert.equal(await $('#edit-contact button.primary').isDisabled(),true);
+  await $('[data-id="card-1"] [data-action=edit]').click();
+  assert.equal(await $('#edit-contact button.primary').isEnabled(),true);
+  await page.evaluate(()=>window.expireBook());
+  await $('#book-password').waitFor();
+  assert.equal(await $('#book-list,#edit-contact').count(),0);
+  const previousUnlocks=await page.evaluate(()=>{
+    const form=document.querySelector('#card-contact-auth');
+    form.querySelector('#book-password').value='Offline demo address book';
+    form.requestSubmit();
+    window.expireBook();
+    return window.bookMock.unlocks;
+  });
+  await $('#book-password').waitFor();
+  assert.equal(await $('#book-password').inputValue(),'');
+  await page.evaluate(()=>{window.bookMock.delay=true;});
+  await unlockBook();
+  await page.waitForFunction(()=>window.finishBookUnlock);
+  assert.equal(await page.evaluate(()=>window.bookMock.unlocks),previousUnlocks+1);
+  await storage('local');
+  await checkText('#book-list','Demo shop');
+  await page.evaluate(()=>window.finishBookUnlock());
+  assert.equal(await page.evaluate(()=>window.bookMock.session),null);
+  assert.equal(await $('#book-list').filter({hasText:'Hardware shop'}).count(),0);
+  assert.equal(await $('#book-local').getAttribute('aria-selected'),'true');
+  await checkText('#contacts-panel','saved unencrypted');
+  assert.equal(await page.evaluate(()=>Object.values(localStorage).some(text=>text.includes('Hardware shop'))),false);
+  stage('legacy desktop bridge with local contacts only');
+  await page.evaluate(()=>{
+    window.savedBookBridge=window.ipiDesktop.cardContacts;
+    delete window.ipiDesktop.cardContacts;
+  });
+  await nav('contacts');
+  await checkText('#book-list','Demo shop');
+  assert.equal(await $('#book-card').isVisible(),false);
+  assert.equal(await $('#book-local').getAttribute('aria-selected'),'true');
+  await page.evaluate(()=>{window.ipiDesktop.cardContacts=window.savedBookBridge;});
+  stage('local contacts, editing, search, send prefill');
   await checkText('#book-list','Demo shop');
   await $('#edit-contact [name=name]').fill('Demo ETH');
   await $('#edit-contact select').selectOption('ethereum');
@@ -486,6 +677,7 @@ try {
   await $('[data-asset-switch="ethereum"]').click();
   await checkText('#mainnet','Ethereum Mainnet');
   await nav('contacts');
+  await storage('local');
   await $('[data-id="three"] [data-action=ask]').click();
   await $('[data-id="three"] [data-action=remove]').click();
   await checkText('#edit-contact [role=status]','Recipient removed.');
