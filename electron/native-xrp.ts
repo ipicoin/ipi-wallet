@@ -15,6 +15,11 @@ const requireTag = 0x00020000;
 const disallowXrp = 0x00080000;
 const disableMaster = 0x00100000;
 const depositAuth = 0x01000000;
+// The two protocol placeholders, genesis account and two published sink addresses.
+const specialAccounts = new Set([
+  "rrrrrrrrrrrrrrrrrrrrrhoLvTp", "rrrrrrrrrrrrrrrrrrrrBZbvji",
+  "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", "rrrrrrrrrrrrrrrrrNAMEtxvNvQ", "rrrrrrrrrrrrrrrrrrrn5RM1rHd",
+]);
 
 export function xrpAddress(key: Uint8Array): string {
   if (key.length !== 33 || !secp256k1.utils.isValidPublicKey(key)) throw new Error("Invalid XRP card key");
@@ -95,7 +100,8 @@ async function accountInfo(account: string, ledger: Ledger, current = false) {
   const data = object(result.account_data);
   check(data.Account === account && data.LedgerEntryType === "AccountRoot" &&
     !("AMMID" in data || "VaultID" in data || "LoanBrokerID" in data), "Unexpected XRP account");
-  if (current && ("Sponsor" in data || "SponsoringAccountCount" in data || "SponsoringOwnerCount" in data)) {
+  if ("Sponsor" in data || "SponsoredOwnerCount" in data ||
+      "SponsoringAccountCount" in data || "SponsoringOwnerCount" in data) {
     throw new Error("Sponsored XRP reserves are unsupported");
   }
   return {
@@ -149,7 +155,7 @@ export async function prepareXrp(
   const publicKey = Buffer.from(key);
   check(sender === xrpAddress(publicKey), "XRP sender does not match the card");
   const recipient = watchAddress("xrp", rawRecipient);
-  check(sender !== recipient && !recipient.startsWith("rrrrrrrrrrrrrrrrr"), "Unsupported XRP destination");
+  check(sender !== recipient && !specialAccounts.has(recipient), "Unsupported XRP destination");
   check(typeof amount === "bigint" && amount > 0n && amount <= maxDrops, "Invalid XRP amount");
   check(tag === undefined || (Number.isInteger(tag) && tag >= 0 && tag <= 0xffffffff), "Invalid XRP destination tag");
   const review = await spendState(sender, recipient, amount, tag);

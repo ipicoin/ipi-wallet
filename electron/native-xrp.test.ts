@@ -102,6 +102,7 @@ it.each([
 
 it("rejects malformed or special classic addresses, amounts, keys and tags locally", async () => {
   for (const address of [sender, "rrrrrrrrrrrrrrrrrrrrrhoLvTp", "rrrrrrrrrrrrrrrrrrrrBZbvji",
+    "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", "rrrrrrrrrrrrrrrrrNAMEtxvNvQ", "rrrrrrrrrrrrrrrrrrrn5RM1rHd",
     recipient.slice(0, -1) + "Q", null, 123, "X-address", "https://example.com", recipient + ":1"]) {
     await expect(prepareXrp(sender, key, address, 1n)).rejects.toThrow();
   }
@@ -174,6 +175,8 @@ it("invalidates expired, inconsistent, queued, disabled or repriced payments bef
     ({ ledger }) => { ledger.hash = "00".repeat(32); },
     ({ queue }) => { queue.txn_count = 1; },
     ({ pending }) => { pending.Sequence++; },
+    ({ valid }) => { Object.assign(valid, { SponsoringOwnerCount: 1 }); },
+    ({ pending }) => { Object.assign(pending, { SponsoredOwnerCount: 1 }); },
     ({ pending, valid }) => { pending.Sequence = ++valid.Sequence; },
     ({ pending, valid }) => { pending.Flags = valid.Flags = 0x100000; },
     ({ costs }) => { costs.open_ledger_fee = "100"; },
