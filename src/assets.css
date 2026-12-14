@@ -64,7 +64,6 @@
 [data-check] { font-size: 14px; border-bottom: 1px solid var(--line); }
 [data-check] span:last-child { max-width: 68%; text-align: right; }
 #assets-back { margin-bottom: 18px; padding: 0; color: var(--accent); font-size: 14px; font-weight: 650; }
-#open-assets { text-align: left; color: var(--accent); padding: 10px 14px; font-size: 14px; font-weight: 650; }
 @media (max-width: 1120px) {
   .network-layout { gap: 14px; }
   .network-layout .form-panel { padding: 16px; }

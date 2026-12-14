@@ -1,5 +1,5 @@
 import "./styles.css";
-import { icon } from "./icons";
+import { assetIcon, cardTraces, icon } from "./icons";
 import { bindWindowBar, windowBar } from "./window-bar";
 import { bindAssets } from "./assets";
 import { bindRecovery } from "./payment-recovery";
@@ -86,6 +86,7 @@ let chainAccounts: Record<"ethereum" | "bitcoin", ChainAccountStatus> = { ethere
 let chainBalances: Record<"ethereum" | "bitcoin", string> = { ethereum: "0", bitcoin: "0" };
 let selectedAsset: AssetSelector = "ipi";
 let balanceAmount: string | null = null;
+let lastNetwork: NetworkStatus | null = null;
 let pendingVaultAction: { fingerprint: string; review: VaultReview } | null = null;
 let vaultConfiguration: VaultConfiguration = { available: false, codeId: null, chainId: "ipi-testnet-1", relayAvailable: false, relayCodeId: null, relayCount: 5 };
 let vaultAddress = localStorage.getItem("ipi-card-vault-address");
@@ -279,8 +280,13 @@ function assetSwitcher(selected: AssetSelector): string {
 
 function assetRow(asset: AssetSelector): string {
   const details = assetDetails(asset);
-  const iconClass = asset === "ipi" ? "" : ` ${asset}`;
-  return `<button class="asset-row${selectedAsset === asset ? " selected" : ""}" data-asset="${asset}"><div class="asset-icon${iconClass}">${details.symbol.slice(0, 1)}</div><div><strong>${details.name}</strong><small>${details.network} · isolated key</small></div><div><strong id="asset-balance-${asset}">${escapeHtml(details.formattedBalance)}</strong><small>${details.initialized ? shortAddress(details.address) : details.installed ? "Ready to initialize" : "Applet unavailable"}</small></div></button>`;
+  const selected = selectedAsset === asset;
+  return `<button class="asset-row${selected ? " selected" : ""}" data-asset="${asset}" aria-pressed="${selected}">
+    ${assetIcon(asset)}
+    <div><strong>${details.name}</strong><small>${asset === "ipi" ? "IPI Public Testnet" : details.network}</small></div>
+    <div><strong id="asset-balance-${asset}">${escapeHtml(details.formattedBalance)}</strong>
+    <small>${details.initialized ? escapeHtml(shortAddress(details.address)) : details.installed ? "Ready to initialize" : account.cardConnected ? "Applet unavailable" : "Card disconnected"}</small></div>
+  </button>`;
 }
 
 function vaultMemberRows(status: VaultStatus): string {
@@ -377,20 +383,76 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
 
   if (view === "overview") {
     const active = assetDetails();
-    const fiat = selectedAsset === "ipi" && active.initialized ? balanceCaption() : "No fiat valuation";
-    const cardState = active.security.state === "blocked"
-      ? "● CARD BLOCKED"
-      : active.initialized && !account.cardConnected ? "○ SESSION ACTIVE · INSERT TO SIGN"
-        : active.initialized ? "● ISOLATED KEY READY" : "○ INITIALIZATION REQUIRED";
+    const ready = active.initialized && active.address;
+    const canInitialize = account.cardConnected && allWalletAppletsInstalled();
+    const blocked = active.security.state === "blocked";
+    const cardState = blocked ? "Card blocked" : !account.cardConnected ? "Insert card to sign"
+      : ready ? "Isolated key ready" : active.installed ? "Setup required" : "Applet unavailable";
     viewRoot.innerHTML = `
       ${signingCardNotice()}
-      <div class="portfolio-card">
-        <div class="portfolio-top"><div><span class="kicker">SELECTED NETWORK BALANCE</span><div class="portfolio-value" id="wallet-balance">${escapeHtml(active.formattedBalance)}</div><div class="portfolio-fiat" id="wallet-balance-usd">${escapeHtml(fiat)}</div><small>${selectedAsset === "ipi" ? "Declared testnet rate: 1 IPI = $2.00 USD" : "No fiat price is declared for this asset in IPI Wallet"}</small></div><label class="asset-picker">Asset<select id="asset-select" aria-label="Select asset"><option value="ipi" ${selectedAsset === "ipi" ? "selected" : ""}>IPI · Testnet</option><option value="ethereum" ${selectedAsset === "ethereum" ? "selected" : ""}>ETH · Mainnet</option><option value="bitcoin" ${selectedAsset === "bitcoin" ? "selected" : ""}>BTC · Mainnet</option></select></label></div>
-        <div class="portfolio-account"><div><span>${active.symbol} wallet address</span><code id="wallet-address">${escapeHtml(active.address ?? (active.installed ? "Profile not initialized" : "IPI Card or applet unavailable"))}</code></div><span class="card-state ${active.initialized && active.security.state !== "blocked" && account.cardConnected ? "online" : ""}">${cardState}</span></div>
-        <div class="portfolio-actions"><button class="button primary" id="portfolio-receive" ${active.initialized ? "" : "disabled"}>Receive ${active.symbol}</button><button class="button secondary" id="portfolio-send" ${active.initialized ? "" : "disabled"}>Send ${active.symbol}</button>${active.initialized ? "" : `<button class="button secondary" id="initialize-selected" ${account.cardConnected && allWalletAppletsInstalled() ? "" : "disabled"}>Initialize entire card</button>`}</div>
+      <div class="portfolio-card personal">
+        ${cardTraces}
+        <div class="portfolio-top">
+          <label class="asset-picker"><span class="sr-only">Select asset</span>
+            <select id="asset-select">
+              <option value="ipi" ${selectedAsset === "ipi" ? "selected" : ""}>IPI · Testnet</option>
+              <option value="ethereum" ${selectedAsset === "ethereum" ? "selected" : ""}>ETH · Mainnet</option>
+              <option value="bitcoin" ${selectedAsset === "bitcoin" ? "selected" : ""}>BTC · Mainnet</option>
+            </select>
+          </label>
+          ${ready ? `
+            <div class="portfolio-value" id="wallet-balance">${escapeHtml(active.formattedBalance)}</div>
+            ${selectedAsset === "ipi"
+              ? `<div class="valuation"><strong id="wallet-balance-usd">${escapeHtml(balanceCaption())}</strong><small>Testnet rate · 1 IPI = $2.00 USD</small></div>`
+              : "<small>No fiat valuation for this asset</small>"}
+          ` : `<h2>${!account.cardConnected ? "Connect your IPI Card" : canInitialize ? "Set up your card" : "Check your card"}</h2>
+            <p>${!account.cardConnected ? "Insert or tap your card to see your balance and wallet address."
+              : canInitialize ? "Initialize the remaining profiles to create your card addresses."
+              : "Open IPI Card to check which applets are available."}</p>`}
+          <div class="portfolio-actions">
+            ${ready ? "" : canInitialize
+              ? '<button class="button primary" id="initialize-selected">Initialize entire card</button>'
+              : `<button class="button primary" id="open-card">${icon("hardware")} Open IPI Card</button>`}
+            <button class="button ${ready ? "primary" : "secondary"}" id="portfolio-receive" ${ready ? "" : "disabled"}>
+              ${icon("receive-card")} Receive ${active.symbol}
+            </button>
+            <button class="button secondary" id="portfolio-send" ${ready ? "" : "disabled"}>
+              ${icon("send-card")} Send ${active.symbol}
+            </button>
+          </div>
+        </div>
+        ${ready ? `<div class="portfolio-account">
+          <div class="account-address"><span>${active.symbol} address</span>
+            <code id="wallet-address">${escapeHtml(active.address)}</code>
+            <button id="copy-wallet" class="text-button" title="Copy address" aria-live="polite">${icon("copy")}<span>Copy</span></button>
+          </div>
+          <span class="card-state ${blocked ? "blocked" : account.cardConnected ? "online" : ""}">${icon("security")}${cardState}</span>
+        </div>` : ""}
       </div>
-      <div class="portfolio-grid"><div class="asset-list">${assetRow("ipi")}${assetRow("ethereum")}${assetRow("bitcoin")}<button class="text-button" id="open-assets">Browse networks &amp; tokens →</button></div><article class="network-summary"><div><span>Network</span><strong>${escapeHtml(active.network)}</strong></div><div><span>Chain</span><strong>${escapeHtml(active.chain)}</strong></div><div><span>Custody</span><strong>Dedicated card applet</strong></div>${selectedAsset === "ipi" ? `<div><span>Latest block</span><strong id="cosmos-height">—</strong></div><div><span>EVM head</span><strong id="evm-height">—</strong></div><button data-external="explorer">Open explorer ↗</button>` : ""}</article></div>
+      <div class="portfolio-grid">
+        <section class="asset-list">
+          <h2>Card accounts</h2>
+          ${assetRow("ipi")}${assetRow("ethereum")}${assetRow("bitcoin")}
+          <button class="text-button" id="open-assets">Browse networks &amp; tokens ${icon("arrow")}</button>
+        </section>
+        <section class="network-summary">
+          <h2>Network details</h2>
+          <div><span>Network</span><strong>${escapeHtml(active.network)}</strong></div>
+          <div><span>Chain</span><strong>${escapeHtml(active.chain)}</strong></div>
+          <div><span>Custody</span><strong>Dedicated card applet</strong></div>
+          ${selectedAsset === "ipi" ? `
+            <div><span>Latest block</span><strong id="cosmos-height">${formatHeight(lastNetwork?.cosmos.height ?? null)}</strong></div>
+            <div><span>EVM head</span><strong id="evm-height">${formatHeight(lastNetwork?.evm.height ?? null)}</strong></div>
+            <button class="text-button" data-external="explorer">Open explorer ${icon("external")}</button>` : ""}
+        </section>
+      </div>
       ${selectedAsset === "ipi" && account.exists ? historySection : ""}`;
+    const copyWallet = document.querySelector<HTMLButtonElement>("#copy-wallet");
+    if (copyWallet && active.address) {
+      const address = active.address;
+      copyWallet.onclick = () => void copyAddressWithFeedback(address, copyWallet);
+    }
+    document.querySelector("#open-card")?.addEventListener("click", () => renderView("hardware"));
   } else if (view === "assets") {
     viewRoot.innerHTML = '<div id="assets">Loading networks…</div>';
     void bindAssets(viewRoot.firstElementChild as HTMLElement, account.address, chainAccounts,
@@ -438,7 +500,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     const readyKeys = [account.exists, chainAccounts.ethereum.initialized, chainAccounts.bitcoin.initialized].filter(Boolean).length;
     const ipiAppletState = account.exists && !account.cardConnected ? "Session active · card removed" : account.exists ? "Initialized · Testnet" : account.installed ? "Factory state · Testnet" : account.cardConnected ? "Not installed" : "Unavailable";
     const allInstalled = account.installed && chainAccounts.ethereum.installed && chainAccounts.bitcoin.installed;
-    viewRoot.innerHTML = `${signingCardNotice()}<div class="hardware-card"><div class="physical-card"><img src="./ipi-logo.svg" alt="IPI"><strong>I PROVE IT</strong><small>CARD-ONLY WALLET</small></div><div><span class="tag">${account.exists && !account.cardConnected ? "VIEW-ONLY SESSION" : "SEPARATE CARD PROFILES"}</span><h2>One card.<br>Three isolated keys.</h2><p>The IPI profile has its own key. The Ethereum key controls EVM, XRP, TRX and LTC accounts. The Bitcoin key also controls DOGE. Each key stays in a separate applet on the card.</p><dl><div><dt>Reader</dt><dd>${escapeHtml(account.cardConnected ? account.reader : "Card removed")}</dd></div><div><dt>IPI applet</dt><dd>${ipiAppletState}</dd></div><div><dt>Ethereum applet</dt><dd>${chainAccounts.ethereum.initialized ? "Initialized · Mainnet" : chainAccounts.ethereum.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Bitcoin applet</dt><dd>${chainAccounts.bitcoin.initialized ? "Initialized · Mainnet" : chainAccounts.bitcoin.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Keys ready</dt><dd>${readyKeys} / 3</dd></div><div><dt>Signing</dt><dd>${account.cardConnected ? "Physical card available" : "Blocked until card returns"}</dd></div><div><dt>Private keys</dt><dd>Card only · no backup</dd></div></dl>${allInstalled && readyKeys < 3 && account.cardConnected ? `<button class="button primary wide" id="initialize-all">Initialize card · create ${3 - readyKeys} remaining ${3 - readyKeys === 1 ? "key" : "keys"}</button>` : ""}</div></div>`;
+    viewRoot.innerHTML = `${signingCardNotice()}<div class="hardware-card"><div class="physical-card">${cardTraces}<span class="contact-chip" aria-hidden="true"></span><strong>I PROVE IT</strong><small>CARD-ONLY WALLET</small></div><div><span class="tag">${account.exists && !account.cardConnected ? "VIEW-ONLY SESSION" : "SEPARATE CARD PROFILES"}</span><h2>One card.<br>Three isolated keys.</h2><p>The IPI profile has its own key. The Ethereum key controls EVM, Cosmos SDK, XRP, TRX, LTC and DASH accounts. The Bitcoin key also controls DOGE. Each key stays in a separate applet on the card.</p><dl><div><dt>Reader</dt><dd>${escapeHtml(account.cardConnected ? account.reader : "Card removed")}</dd></div><div><dt>IPI applet</dt><dd>${ipiAppletState}</dd></div><div><dt>Ethereum applet</dt><dd>${chainAccounts.ethereum.initialized ? "Initialized · Mainnet" : chainAccounts.ethereum.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Bitcoin applet</dt><dd>${chainAccounts.bitcoin.initialized ? "Initialized · Mainnet" : chainAccounts.bitcoin.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Keys ready</dt><dd>${readyKeys} / 3</dd></div><div><dt>Signing</dt><dd>${account.cardConnected ? "Physical card available" : "Blocked until card returns"}</dd></div><div><dt>Private keys</dt><dd>Card only · no backup</dd></div></dl>${allInstalled && readyKeys < 3 && account.cardConnected ? `<button class="button primary wide" id="initialize-all">Initialize card · create ${3 - readyKeys} remaining ${3 - readyKeys === 1 ? "key" : "keys"}</button>` : ""}</div></div>`;
   } else if (view === "security") {
     const profiles = (["ipi", "ethereum", "bitcoin"] as AssetSelector[]).map((asset) => assetDetails(asset));
     const initializedProfiles = profiles.filter((profile) => profile.initialized);
@@ -450,7 +512,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     else if (blockedProfiles.length > 0) viewRoot.innerHTML = `${notice("CARD BLOCKED", "Normal unlock is disabled. Enter the Recovery Password to set one new Card Password for every initialized profile; all addresses and private keys remain unchanged.")}<div class="form-panel settings">${statusRows}<h3>Recover card access</h3><form id="recovery-form"><label>Recovery Password<input id="recovery-password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required autofocus></label><label>New Card Password<input id="recovery-new-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat new Card Password<input id="recovery-new-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="dialog-error" id="security-error"></div><button class="button primary wide">Recover all card profiles</button></form></div>`;
     else viewRoot.innerHTML = `${securityToast ? `<div class="security-toast" role="status"><span>✓</span>${escapeHtml(securityToast)}</div>` : ""}<div class="form-panel settings"><h3>Card access</h3>${statusRows}${account.exists ? account.unlocked ? `<button class="button secondary" id="security-lock">Lock IPI now</button>` : `<form id="unlock-form"><label>Card Password<input id="unlock-password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required></label><button class="button secondary wide">Unlock IPI for one signing attempt</button></form>` : ""}<h3>Change the Card Password</h3><p>One password protects every initialized IPI, ETH and BTC profile.</p><form id="change-password-form"><label>Current Card Password<input id="current-password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required></label><label>New Card Password<input id="new-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat new Card Password<input id="new-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="dialog-error" id="security-error"></div><button class="button primary wide">Change password on all profiles</button></form></div>`;
   } else {
-    viewRoot.innerHTML = `<div class="form-panel settings"><h3>Networks</h3><div class="setting-row"><div><strong>IPI Public Testnet</strong><span>Cosmos ipi-testnet-1 · EVM 42424</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Ethereum Mainnet</strong><span>Chain ID 1 · Native ETH</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Bitcoin Mainnet</strong><span>Native SegWit · P2WPKH</span></div><span class="tag green">ACTIVE</span></div><button class="text-button" id="open-assets">Browse networks &amp; tokens →</button><h3>Security mode</h3><div class="setting-row"><div><strong>Fail closed</strong><span>Unavailable or unverified operations cannot be signed.</span></div><span class="toggle on"></span></div><h3>Developer</h3><div class="setting-row"><div><strong>Endpoint details</strong><span>Ethereum and Bitcoin endpoints can be configured at launch.</span></div><button class="text-button" data-external="webWallet">View public config ↗</button></div></div>`;
+    viewRoot.innerHTML = `<div class="form-panel settings"><h3>Networks</h3><div class="setting-row"><div><strong>IPI Public Testnet</strong><span>Cosmos ipi-testnet-1 · EVM 42424</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Ethereum Mainnet</strong><span>Chain ID 1 · Native ETH</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Bitcoin Mainnet</strong><span>Native SegWit · P2WPKH</span></div><span class="tag green">ACTIVE</span></div><button class="text-button" id="open-assets">Browse networks &amp; tokens →</button><h3>Security mode</h3><div class="setting-row"><div><strong>Fail closed</strong><span>Unavailable or unverified operations cannot be signed.</span></div><span class="tag green">ACTIVE</span></div><h3>Developer</h3><div class="setting-row"><div><strong>Endpoint details</strong><span>Ethereum and Bitcoin endpoints can be configured at launch.</span></div><button class="text-button" data-external="webWallet">View public config ↗</button></div></div>`;
   }
   bindDynamicActions();
   const value = document.querySelector(".portfolio-value");
@@ -489,15 +551,18 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
   document.querySelector<HTMLSelectElement>("#asset-select")?.addEventListener("change", (event) => {
     selectedAsset = (event.currentTarget as HTMLSelectElement).value as AssetSelector;
     renderView("overview");
+    document.querySelector<HTMLElement>("#asset-select")?.focus({ preventScroll: true });
   });
   document.querySelectorAll<HTMLElement>("[data-asset]").forEach((button) => button.addEventListener("click", () => {
     selectedAsset = button.dataset.asset as AssetSelector;
     renderView("overview");
+    document.querySelector<HTMLElement>(`[data-asset="${selectedAsset}"]`)?.focus({ preventScroll: true });
   }));
   document.querySelectorAll<HTMLElement>("[data-asset-switch]").forEach((button) => button.addEventListener("click", () => {
     const asset = button.dataset.assetSwitch as AssetSelector;
     selectedAsset = asset;
     renderView(view);
+    document.querySelector<HTMLElement>(`[data-asset-switch="${selectedAsset}"]`)?.focus({ preventScroll: true });
   }));
   const sendForm = document.querySelector<HTMLFormElement>("#send-form");
   if (sendForm) {
@@ -793,15 +858,19 @@ function usableVaultReview(fingerprint: string): VaultReview | null {
 }
 
 async function copyAddressWithFeedback(address: string, button: HTMLButtonElement): Promise<void> {
-  const originalLabel = button.textContent ?? "Copy address";
+  const label = button.querySelector("span") ?? button;
+  const originalLabel = label.textContent;
+  button.disabled = true;
   try {
     await window.ipiDesktop.copyAddress(address);
-    button.textContent = "Copied";
+    label.textContent = "Copied";
   } catch {
-    button.textContent = "Copy failed";
+    label.textContent = "Copy failed";
   }
   window.setTimeout(() => {
-    if (button.isConnected) button.textContent = originalLabel;
+    if (!button.isConnected) return;
+    label.textContent = originalLabel;
+    button.disabled = false;
   }, 1_500);
 }
 
@@ -1242,6 +1311,7 @@ async function refreshNetwork(): Promise<void> {
   refresh.classList.add("spinning");
   try {
     const status = await window.ipiDesktop.getNetworkStatus();
+    lastNetwork = status;
     const online = status.cosmos.online && status.evm.online;
     document.querySelector("#network-label")!.textContent = online ? "Network operational" : "Network degraded";
     document.querySelector("#network-dot")!.classList.toggle("offline", !online);
@@ -1250,6 +1320,8 @@ async function refreshNetwork(): Promise<void> {
     if (cosmos) cosmos.textContent = formatHeight(status.cosmos.height);
     if (evm) evm.textContent = formatHeight(status.evm.height);
   } catch {
+    lastNetwork = null;
+    document.querySelectorAll("#cosmos-height, #evm-height").forEach(row => row.textContent = "Unavailable");
     document.querySelector("#network-label")!.textContent = "Network unavailable";
     document.querySelector("#network-dot")!.classList.add("offline");
   } finally {
