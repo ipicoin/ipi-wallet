@@ -19,6 +19,18 @@ Use Linux, Node.js 24 or later, npm and Python 3.11 or later. Card operations
 require PC/SC (`pcscd`), a compatible reader and an IPI Card provisioned
 with the three Wallet applets by the private `ipi-pokedex` project.
 
+On Debian or Ubuntu, install the build dependencies for
+[`pyscard`](https://pypi.org/project/pyscard/2.3.1/) before using pip.
+Use development headers matching the Python interpreter in your virtual
+environment.
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential pkg-config swig libpcsclite-dev python3-dev python3-venv pcscd
+```
+
+From the repository root, create the Python environment and start Wallet.
+
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate

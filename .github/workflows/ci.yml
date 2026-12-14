@@ -21,6 +21,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - name: Install Linux build dependencies for pyscard
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config swig libpcsclite-dev
       - run: python -m pip install -r requirements.txt
       - run: npm ci
       - run: npm audit --audit-level=high
