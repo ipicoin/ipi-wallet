@@ -46,9 +46,14 @@ stalls with OpenSC and a card inserted, see the [reversible browser guard](docs/
 
 ## Set up a card
 
-Wallet starts with no account selected. You can browse **Networks & tokens**
-immediately. The top bar switches between light and dark themes. Insert or
-tap an initialized card to open its session.
+Drag the title bar to move the window. The sun or moon switches between
+light and dark themes. The purple wallet icon in the upper right returns
+to **Overview**. You can browse **Networks & tokens** before connecting a card.
+
+Insert or tap an initialized card to open its session. In **Overview**, select
+IPI, ETH or BTC to see the full address, copy it or open **Receive** for a QR
+code. Check the network label first. IPI uses Testnet, while ETH and BTC
+use Mainnet. A dash in place of a balance means no amount is available yet.
 
 1. For a newly provisioned card, open **IPI Card** and choose **Initialize
    card**. Wallet initializes the IPI, Ethereum and Bitcoin profiles together.
@@ -70,9 +75,10 @@ gives the remaining profiles a different recovery password. Stop if unsure.
 
 Removing the card leaves the account, balances and history visible in a
 view-only session. Signing requires the same physical card. A different
-initialized card switches accounts. **Logout** clears the session and closes
-the app. Wallet clears IPI access and cancels a pending unlock when you
-lock the wallet, switch focus to another window or suspend the system.
+initialized card switches accounts. Wallet hides the previous addresses and
+QR codes while checking the card. **Log out** clears the session and closes
+the app. Wallet clears IPI access and cancels a pending unlock when you lock
+the wallet, minimize it, switch focus to another window or suspend the system.
 
 ## Pay and receive on IPI Testnet
 

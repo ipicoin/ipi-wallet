@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Integrate window controls, card status and the Wallet icon into the title bar.
+  Add light and dark violet themes, matching scrollbars and token menus.
+- Switch card accounts and copy addresses from Overview. Hide previous addresses
+  during card changes and discard late balance replies. Lock IPI when minimized.
+
 - Select Bitcoin, 18 EVM networks, 44 Cosmos SDK mainnets, XRP, TRX,
   LTC, DOGE and DASH from **Card**. Copy a local address, show a QR code,
   review a payment and check the signing status. See [profile sharing
