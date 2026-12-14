@@ -4,6 +4,8 @@
 import hashlib
 import hmac
 import json
+import re
+import secrets
 import signal
 import sys
 import threading
@@ -264,10 +266,204 @@ def authentication_tag(credential, profile, action, challenge, payload=b""):
     return bytearray(hmac.new(credential, domains[action] + challenge + payload, hashlib.sha256).digest())
 
 
+# The address book is a separate, optional applet. It never uses an IPI
+# password, wallet authentication challenge or signing APDU.
+CONTACTS_AID = bytes.fromhex("f0495049410101")
+CONTACTS_ACTIONS = {
+    "contacts-info": 1,
+    "contacts-init": 3,
+    "contacts-list": 3,
+    "contacts-put": 6,
+    "contacts-delete": 5,
+}
+CONTACTS_INS = {"contacts-list": 0x40, "contacts-put": 0x41, "contacts-delete": 0x42}
+CONTACTS_CAPACITY = 200
+CONTACTS_BLOB_SIZE = 208
+
+
+class ContactsError(RuntimeError):
+    """Only fixed, non-sensitive contact diagnostics can cross the bridge."""
+
+
+def validate_contacts_arguments(action, args):
+    invalid = "Invalid card contacts request"
+    if len(args) != CONTACTS_ACTIONS[action]:
+        raise ContactsError(invalid)
+    if not re.fullmatch(r"04[0-9a-f]{128}", args[0]):
+        raise ContactsError(invalid)
+    if action == "contacts-info":
+        return
+    if not re.fullmatch(r"[0-9a-f]{32}", args[1]) or not re.fullmatch(r"[0-9a-f]{64}", args[2]):
+        raise ContactsError(invalid)
+    if action in ("contacts-put", "contacts-delete"):
+        if not re.fullmatch(r"0|[1-9][0-9]{0,9}", args[3]) or int(args[3]) >= 0xFFFFFFFF:
+            raise ContactsError("Invalid or exhausted card contacts revision")
+        if not re.fullmatch(r"0|[1-9][0-9]{0,2}", args[4]) or int(args[4]) >= CONTACTS_CAPACITY:
+            raise ContactsError("Invalid card contacts slot")
+        if action == "contacts-put" and (
+            len(args[5]) != 2 * CONTACTS_BLOB_SIZE or not re.fullmatch(r"[0-9a-f]+", args[5])
+        ):
+            raise ContactsError(invalid)
+
+
+def contacts_apdu(connection, ins, response_size, slot=0, payload=b""):
+    apdu = [0x80, ins, slot, 0x00]
+    if payload:
+        apdu.append(len(payload))
+        apdu.extend(payload)
+    if response_size:
+        apdu.append(0x00)
+    try:
+        reply, sw = transmit(connection, apdu)
+    finally:
+        # INIT is the only command carrying the authentication key itself.
+        if ins == 0x10:
+            apdu[5:] = [0] * (len(apdu) - 5)
+    if (sw & 0xFFF0) == 0x63C0:
+        raise ContactsError(f"Card contacts authentication failed ({sw & 15} attempts remaining)")
+    if sw != 0x9000 or len(reply) != response_size:
+        raise ContactsError("Card contacts command failed or returned an invalid response")
+    return bytes(reply)
+
+
+def contacts_info(connection, owner, contactless):
+    raw = contacts_apdu(connection, 0x20, 55)
+    version, state, tries = raw[:3]
+    revision = int.from_bytes(raw[51:], "big")
+    if version != 1 or state > 2 or tries > 10 or (tries == 0) != (state == 2):
+        raise ContactsError("Invalid card contacts state")
+    if state == 0 and (tries != 10 or revision != 0):
+        raise ContactsError("Invalid factory contacts state")
+    if not hmac.compare_digest(raw[19:51], owner if state else bytes(32)):
+        raise ContactsError("Card contacts owner mismatch")
+    return {
+        "state": ("factory", "active", "blocked")[state],
+        "salt": raw[3:19].hex(),
+        "tries": tries,
+        "revision": revision,
+        "contactless": contactless,
+    }
+
+
+def authenticated_contacts(connection, action, args, info, owner, key):
+    ins = CONTACTS_INS[action]
+    revision = info["revision"]
+    slot = 0 if ins == 0x40 else int(args[4])
+    if ins != 0x40 and int(args[3]) != revision:
+        raise ContactsError("Card contacts revision changed. Refresh the list.")
+    blob = bytes.fromhex(args[5]) if ins == 0x41 else b""
+    challenge = contacts_apdu(connection, 0x32, 32)
+    nonce = secrets.token_bytes(12)
+    context = challenge + nonce
+    command = bytes([ins, slot])
+    request = (b"\x01" + command + bytes.fromhex(info["salt"]) + owner
+               + revision.to_bytes(4, "big") + context + blob)
+    tag = hmac.digest(key, request, "sha256")
+    # Challenges are one-use. A transport failure may follow a committed
+    # mutation, so never retry or switch readers after sending the command.
+    result = contacts_apdu(connection, ins, 61, slot, nonce + blob + tag)
+    expected = hmac.digest(key, b"\x02" + command + context + result[:29], "sha256")
+    if not hmac.compare_digest(result[29:], expected):
+        raise ContactsError("Invalid card contacts response authentication")
+    new_revision = int.from_bytes(result[:4], "big")
+    if new_revision != (revision if ins == 0x40 else revision + 1):
+        raise ContactsError("Unexpected card contacts revision")
+    slots = [i for i in range(CONTACTS_CAPACITY) if result[4 + i // 8] & (1 << (i % 8))]
+    if ins != 0x40:
+        if (slot in slots) != (ins == 0x41):
+            raise ContactsError("Unexpected card contacts occupancy")
+        return {"revision": new_revision, "slots": slots}
+
+    rows = []
+    for index in slots:
+        record = contacts_apdu(connection, 0x43, CONTACTS_BLOB_SIZE + 32, index)
+        blob = record[:CONTACTS_BLOB_SIZE]
+        expected = hmac.digest(key, bytes([0x03, index]) + context + blob, "sha256")
+        if not hmac.compare_digest(record[CONTACTS_BLOB_SIZE:], expected):
+            raise ContactsError("Invalid card contact record authentication")
+        rows.append({"slot": index, "blob": blob.hex()})
+    return {"revision": revision, "rows": rows}
+
+
+def contacts_exchange(connection, action, arguments, contactless):
+    """Run on a selected contacts applet after checking the IPI public key."""
+    owner = hashlib.sha256(bytes.fromhex(arguments[0])).digest()
+    info = contacts_info(connection, owner, contactless)
+    if action == "contacts-info":
+        return info
+    if contactless:
+        raise ContactsError("Use a contact interface to access card contacts")
+    if info["salt"] != arguments[1]:
+        raise ContactsError("Card contacts salt changed")
+    if action == "contacts-init":
+        if info["state"] != "factory":
+            raise ContactsError("Card contacts initialization requires an unused applet")
+    elif info["state"] != "active":
+        raise ContactsError("Card contacts are not active")
+    key = bytearray.fromhex(arguments[2])
+    try:
+        if action == "contacts-init":
+            init = bytearray(owner)
+            init.extend(key)
+            try:
+                contacts_apdu(connection, 0x10, 0, payload=init)
+            finally:
+                init[:] = bytes(len(init))
+            initialized = contacts_info(connection, owner, contactless)
+            if (initialized["state"] != "active" or initialized["salt"] != info["salt"]
+                    or initialized["tries"] != 10 or initialized["revision"] != 0):
+                raise ContactsError("Cannot confirm card contacts initialization")
+            return initialized
+        return authenticated_contacts(connection, action, arguments, info, owner, key)
+    finally:
+        key[:] = bytes(len(key))
+
+
+def card_contacts(action, arguments):
+    validate_contacts_arguments(action, arguments)
+    present, _ = present_interfaces(list(readers()))
+    if action in ("contacts-init", "contacts-put", "contacts-delete") and len(present) != 1:
+        raise ContactsError("Present exactly one card to change card contacts")
+    secure_aid = dict(APPLETS)["secure"]
+    for reader, _ in present:
+        connection = reader.createConnection()
+        try:
+            connection.connect()
+            _, sw = transmit(connection, [0x00, 0xA4, 0x04, 0x00, len(secure_aid), *secure_aid, 0x00])
+            if sw == 0x6A82:
+                continue
+            if sw != 0x9000:
+                raise ContactsError("Cannot select the secure IPI applet")
+            if public_key(connection, "secure") != arguments[0]:
+                continue
+            atr = connection.getATR()
+            if len(atr) < 2 or atr[0] not in (0x3B, 0x3F):
+                raise ContactsError("Cannot determine the card interface")
+            _, sw = transmit(connection, [0x00, 0xA4, 0x04, 0x00, len(CONTACTS_AID), *CONTACTS_AID, 0x00])
+            if sw == 0x6A82 and action == "contacts-info":
+                return {"state": "missing"}
+            if sw != 0x9000:
+                raise ContactsError("Cannot select the card contacts applet")
+            return contacts_exchange(connection, action, arguments, is_contactless_atr(atr))
+        finally:
+            connection.disconnect()
+    raise ContactsError("The expected IPI Card is unavailable")
+
+
 def main():
     if len(sys.argv) < 2:
         raise RuntimeError("Card bridge action is required")
     action = sys.argv[1]
+    if action in CONTACTS_ACTIONS:
+        try:
+            result = card_contacts(action, read_arguments())
+        except ContactsError:
+            raise
+        except Exception:
+            # Driver errors can contain reader identifiers or entire APDUs.
+            raise ContactsError("Card contacts request failed") from None
+        print(json.dumps(result, separators=(",", ":")))
+        return
     if action == "watch":
         stop = threading.Event()
 
