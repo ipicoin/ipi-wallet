@@ -1,4 +1,5 @@
 import { createPackage } from "@electron/asar";
+import electronPath from "electron";
 import { flipFuses, FuseV1Options, FuseVersion } from "@electron/fuses";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -20,7 +21,12 @@ for (const target of [appRoot, bundleRoot, debRoot]) {
 mkdirSync(outRoot, { recursive: true });
 
 const electronDist = join(projectRoot, "node_modules/electron/dist");
-if (!existsSync(join(electronDist, "electron"))) throw new Error("Electron Linux distribution is not installed");
+// Electron 44 resolves the pinned binary on first import after a clean npm ci.
+const expectedElectron = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")).devDependencies.electron;
+if (electronPath !== join(electronDist, "electron") || !existsSync(electronPath)
+    || readFileSync(join(electronDist, "version"), "utf8").trim() !== expectedElectron) {
+  throw new Error("Expected the pinned Electron Linux distribution");
+}
 cpSync(electronDist, appRoot, { recursive: true, preserveTimestamps: true });
 renameSync(join(appRoot, "electron"), join(appRoot, "ipi-wallet"));
 

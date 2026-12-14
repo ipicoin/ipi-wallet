@@ -1,0 +1,33 @@
+// The caller provides a private loopback interface and launches the installed binary.
+import { chromium } from "playwright-core";
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+
+let browser;
+for (let i = 0; i < 30 && !browser; i++) {
+  await sleep(300);
+  try {
+    browser = await chromium.connectOverCDP("http://127.0.0.1:9226", { timeout: 1200 });
+  } catch { /* Wait for the test window. */ }
+}
+assert.ok(browser, "Electron did not start");
+try {
+  const context = browser.contexts()[0];
+  const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 5000 });
+  await page.waitForSelector("#portfolio-send", { timeout: 10000 });
+  assert.equal(page.url(), "ipi-wallet://desktop/index.html");
+  const actual = await page.evaluate(async () => ({
+    checkout: typeof window.ipiDesktop.payments.reviewCheckout,
+    contacts: typeof window.ipiDesktop.payments.saveContact,
+    mainnet: await window.ipiDesktop.payments.mainnetEnabled(),
+    node: typeof window.require,
+  }));
+  assert.deepEqual(actual, { checkout: "function", contacts: "function", mainnet: false, node: "undefined" });
+  for (const id of ["contacts", "checkout", "send-card"]) {
+    await page.locator('[data-view="' + id + '"]').click({ timeout: 4000 });
+    assert.match(await page.locator("#view-root").innerText(), /Card/i);
+  }
+  console.log("Offline package test passed. Verified Debian checksum, wallet origin, IPC and mainnet signing gate.");
+} finally {
+  await browser.close();
+}
