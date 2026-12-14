@@ -22,6 +22,7 @@ if (!window.ipiDesktop) {
   const desktopOnly = async (): Promise<never> => { throw new Error("Open IPI Wallet on Linux to use this feature"); };
   window.ipiDesktop = {
     payments: {
+      recovery: desktopOnly, setRecovery: desktopOnly,
       incoming: desktopOnly, contacts: desktopOnly, saveContact: desktopOnly, removeContact: desktopOnly,
       mainnetEnabled: async () => false, reviewMainnet: desktopOnly, executeMainnet: desktopOnly, mainnetHistory: async () => [],
       reviewCheckout: desktopOnly, executeCheckout: desktopOnly, checkCheckout: desktopOnly, checkoutHistory: async () => [],

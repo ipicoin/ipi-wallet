@@ -26,6 +26,8 @@ export type CheckoutOutcome = {
 };
 
 export interface PaymentBridge {
+  recovery(owner: string): Promise<import("./transfer-types.js").RecoveryMode>;
+  setRecovery(owner: string, enabled: boolean): Promise<import("./transfer-types.js").RecoveryMode>;
   incoming(owner: string, page: number): Promise<IncomingPage>;
   contacts(owner: string): Promise<Contact[]>;
   saveContact(owner: string, contact: NewContact): Promise<Contact[]>;

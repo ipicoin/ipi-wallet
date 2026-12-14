@@ -16,6 +16,8 @@ export type VaultInvitation = { address: string };
 export type VaultStatus = { contractAddress: string; codeId: string; balance: string; memberCount: number; currentMember: VaultMember | null; currentInvitation: VaultInvitation | null; members: VaultMember[]; invitations: VaultInvitation[] };
 
 const payments: PaymentBridge = {
+  recovery: owner => ipcRenderer.invoke("payments:recovery", owner),
+  setRecovery: (owner, enabled) => ipcRenderer.invoke("payments:set-recovery", owner, enabled),
   incoming: (owner, page) => ipcRenderer.invoke("payments:incoming", owner, page),
   contacts: owner => ipcRenderer.invoke("contacts:list", owner),
   saveContact: (owner, value) => ipcRenderer.invoke("contacts:save", owner, value),

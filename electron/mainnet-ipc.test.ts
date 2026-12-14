@@ -1,8 +1,12 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { testKeyring } from "./fixtures/keyring.js";
 import { PassThrough } from "node:stream";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { computeAddress, hexlify, keccak256, Transaction } from "ethers";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import type { MainnetReview } from "./mainnet-types.js";
 import { ENDPOINTS } from "./config.js";
 
@@ -17,8 +21,12 @@ it.each([false, true])("gates Mainnet execute IPC and signs one reviewed ETH tra
   const frame = { url: "http://127.0.0.1:5173/" };
   const invoke = async (name: string, ...args: unknown[]) =>
     handlers.get(name)!({ senderFrame: frame, sender: { mainFrame: frame } }, ...args);
+  const profile = mkdtempSync(join(tmpdir(), "wallet-ipc-"));
+  onTestFinished(() => rmSync(profile, { recursive: true, force: true }));
+  const safeStorage = testKeyring();
   vi.doMock("electron", () => ({
-    app: { isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
+    safeStorage,
+    app: { getPath: () => profile, isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
     ipcMain: { handle: handlers.set.bind(handlers) },
   }));
 

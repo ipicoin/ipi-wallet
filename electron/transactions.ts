@@ -99,7 +99,7 @@ export class CardTransfers {
   #entries: CardTransfer[] = [];
   #checks = new Map<CardTransfer, Promise<CardTransfer>>();
 
-  constructor(saved: CardTransfer[] = [], private readonly persist?: (pending: CardTransfer[]) => void) {
+  constructor(saved: CardTransfer[] = [], private readonly persist?: (pending: CardTransfer[], beforePost: boolean) => void) {
     this.#entries = saved.map(row => ({ ...row }));
   }
 
@@ -137,7 +137,7 @@ export class CardTransfers {
       entry.code = receipt.code;
       entry.height = receipt.height;
       entry.state = receipt.code === 0 ? "confirmed" : "failed";
-      this.persist?.(this.pending());
+      this.persist?.(this.pending(), false);
     }
     return { ...entry };
   }
@@ -177,7 +177,7 @@ export class CardTransfers {
       createdAt: Date.now(), state: "pending", height: null, code: null,
     };
     // The durable checkpoint must finish before the only call to POST.
-    this.persist?.([{ ...entry }, ...this.pending()]);
+    this.persist?.([{ ...entry }, ...this.pending()], true);
     this.#entries.unshift(entry);
     if (this.#entries.length > historyLimit) {
       // Prefer keeping unresolved hashes available for read-only checks.
@@ -191,7 +191,7 @@ export class CardTransfers {
     if (code !== 0) {
       entry.state = "rejected";
       entry.code = code;
-      this.persist?.(this.pending());
+      this.persist?.(this.pending(), false);
       return { ...entry };
     }
     const receipt = await waitForReceipt(txHash, () => this.#entries.includes(entry) && entry.state === "pending");

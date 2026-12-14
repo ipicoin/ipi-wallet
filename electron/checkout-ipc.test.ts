@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { testKeyring } from "./fixtures/keyring.js";
 import { PassThrough } from "node:stream";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bech32 } from "@scure/base";
 import { AuthInfo, SignDoc, TxBody, TxRaw } from "cosmjs-types/cosmos/tx/v1beta1/tx";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { checkoutMessage } from "./checkout.js";
 import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
@@ -21,8 +25,12 @@ it("binds Checkout V2 IPC to the reviewed sequence, live owner and deadline befo
   const frame = { url: "http://127.0.0.1:5173/" };
   const invoke = async (name: string, ...args: unknown[]) =>
     handlers.get(name)!({ senderFrame: frame, sender: { mainFrame: frame } }, ...args);
+  const profile = mkdtempSync(join(tmpdir(), "wallet-ipc-"));
+  onTestFinished(() => rmSync(profile, { recursive: true, force: true }));
+  const safeStorage = testKeyring();
   vi.doMock("electron", () => ({
-    app: { isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
+    safeStorage,
+    app: { getPath: () => profile, isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
     ipcMain: { handle: handlers.set.bind(handlers) },
   }));
 
@@ -127,6 +135,7 @@ it("binds Checkout V2 IPC to the reviewed sequence, live owner and deadline befo
   vi.setSystemTime(now + 100);
   const fresh = await review();
   expect(fresh).toMatchObject({ fee: CHAIN.feeBase, total: (BigInt(CHAIN.feeBase) + 1n).toString() });
+  expect(await invoke("payments:set-recovery", buyer, true)).toBe("on");
   const outcome = await execute(fresh);
   expect(outcome).toMatchObject({ state: "pending", txHash, checkoutId: "sale" });
   const { bodyBytes, authInfoBytes, signatures } = TxRaw.decode(bytes);
@@ -139,6 +148,14 @@ it("binds Checkout V2 IPC to the reviewed sequence, live owner and deadline befo
   expect(signatures).toHaveLength(1);
   expect(secp256k1.verify(signatures[0], digest, publicKey, { prehash: false, lowS: true, format: "compact" })).toBe(true);
   await expect(review()).rejects.toThrow(/already submitted/);
+  handlers.clear();
+  vi.resetModules();
+  await import("./main.js");
+  vi.setSystemTime(body.expires_at_ms + 100);
+  expect(await invoke("checkout:history")).toEqual([]);
+  expect(await invoke("security:lock")).toMatchObject({ unlocked: false });
+  expect(await invoke("checkout:history")).toEqual([outcome]);
+  await expect(execute(fresh)).rejects.toThrow(/Review/);
   const confirmed = await invoke("checkout:check", "sale");
   expect(confirmed).toMatchObject({ state: "settled", txHash, height: "65", code: 0 });
   expect(await invoke("checkout:history")).toEqual([confirmed]);

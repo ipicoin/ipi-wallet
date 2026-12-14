@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, powerMonitor, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, powerMonitor, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ import { AddressBook } from "./contacts.js";
 import { incomingPayments } from "./incoming.js";
 import { MainnetTransfers, type MainnetIdentity, type MainnetResult } from "./mainnet.js";
 import { checkoutMessage, decodeCheckout, verifyCheckout } from "./checkout.js";
+import { expirePayments, PaymentRecovery } from "./payment-recovery.js";
 import { Settlements } from "./settlement.js";
 import type { CheckoutRequest } from "./checkout-types.js";
 import type { CheckoutReview } from "./wallet-types.js";
@@ -121,10 +122,46 @@ let authorizationGeneration = 0;
 let settlements = new Settlements();
 let pendingCheckout: { review: CheckoutReview; publicKey: string; salt: string; signDoc: SignDoc } | null = null;
 
+let recovery: PaymentRecovery | null = null;
+let expiryTimer: NodeJS.Timeout | undefined;
+
+function sweepRecovery(): void {
+  clearTimeout(expiryTimer);
+  if (applicationQuitting) return;
+  let delay = 60_000;
+  try { delay = Math.max(1, expirePayments(app.getPath("userData")) - Date.now()); }
+  catch { /* Retry on the next sweep. Unreadable profiles block new submissions. */ }
+  expiryTimer = setTimeout(sweepRecovery, delay);
+  expiryTimer.unref();
+}
+
+function openPayments(address: string): void {
+  if (recovery) return;
+  const store = new PaymentRecovery(app.getPath("userData"), address, safeStorage);
+  const saved = store.open();
+  recovery = store;
+
+  function checkpoint(data: Parameters<PaymentRecovery["save"]>[0], beforePost: boolean): void {
+    if (recovery !== store || applicationQuitting) throw new Error("The wallet session changed");
+    try { store.save(data); } catch {
+      // Fail closed before POST. After a response, keep reporting the actual
+      // outcome. A failed cleanup blocks new sends until the file is repaired.
+      if (beforePost) throw new Error("Payment recovery could not be saved. Nothing was sent. Check the desktop keyring.");
+    }
+  }
+
+  cardTransfers = new CardTransfers(saved.transfers, (transfers, beforePost) =>
+    checkpoint({ transfers, checkouts: settlements.pending() }, beforePost));
+  settlements = new Settlements(saved.checkouts, (checkouts, beforePost) =>
+    checkpoint({ transfers: cardTransfers.pending(), checkouts }, beforePost));
+}
+
 function resetCardSession(): void {
   clearAllUnlocks();
   mainnetTransfers.reset();
   mainnetHistory.length = 0;
+  recovery = null;
+  settlements.reset();
   settlements = new Settlements();
   cardTransfers.reset();
   cardTransfers = new CardTransfers();
@@ -280,6 +317,7 @@ async function accountSummary() {
       resetCardSession();
       connected.unlocked = false;
     }
+    openPayments(connected.address);
     return connected;
   } catch {
     clearUnlockCredential();
@@ -1049,6 +1087,25 @@ function ownerAddress(expected: unknown): string {
   return account.address;
 }
 
+function paymentStore(owner: unknown): PaymentRecovery {
+  ownerAddress(owner);
+  if (!recovery) throw new Error("Open an initialized IPI Card first");
+  return recovery;
+}
+
+handleIpc("payments:recovery", (_, owner) => paymentStore(owner).mode);
+handleIpc("payments:set-recovery", async (_, owner, enable) => {
+  const store = paymentStore(owner);
+  if (typeof enable !== "boolean") throw new Error("Invalid payment recovery setting");
+  const account = await accountSummary();
+  if (sendInProgress || !account.cardConnected || store !== paymentStore(owner)) {
+    throw new Error("Connect the same card and wait for pending submissions to finish");
+  }
+  if (enable) store.enable({ transfers: cardTransfers.pending(), checkouts: settlements.pending() });
+  else store.disable();
+  return store.mode;
+});
+
 function addressBook(owner: unknown): AddressBook {
   return new AddressBook(app.getPath("userData"), ownerAddress(owner));
 }
@@ -1138,6 +1195,7 @@ handleIpc("mainnet:execute", async (_, rawChain, id, rawCredential, salt) => {
 });
 
 async function checkoutPlan(request: CheckoutRequest, buyer: string, key: string) {
+  paymentStore(buyer).assertReady();
   settlements.assertAvailable(request);
   const [balance, info, status] = await Promise.all([
     queryBalance(buyer), queryAccount(buyer), fetchJson(ENDPOINTS.comet + "/status"), verifyCheckout(request, buyer),
@@ -1233,6 +1291,7 @@ handleIpc("send:review", async (_event, rawRecipient: unknown, rawAmount: unknow
   const session = cardTransfers;
   if (!account.exists || !account.address || !account.publicKey) throw new Error("Insert an initialized IPI Card");
   if (!account.security.supported) throw new Error("The IPI signing profile does not provide password security");
+  paymentStore(account.address).assertReady();
   const recipient = validateIpiAddress(rawRecipient);
   if (recipient === account.address) throw new Error("Recipient must differ from sender");
   const amount = displayAmountToUint128(rawAmount, CHAIN.decimals);
@@ -1297,6 +1356,7 @@ handleIpc("send:execute", async (_event, rawReviewId: unknown) => {
     if (pendingReviews.get(reviewId) !== pending || pending.expiresAt <= Date.now()) {
       throw new Error("Review this transfer again before signing");
     }
+    paymentStore(account.address).assertReady();
     pendingReviews.delete(reviewId);
     const { txBytes, expectedHash } = await signReviewedTransaction(pending);
     requireCurrentSession(session);
@@ -1866,6 +1926,8 @@ app.whenReady().then(() => {
   if (app.isPackaged) protocol.handle("ipi-wallet", request => walletAsset(join(currentDir, "../dist"), request));
   session.defaultSession.setPermissionCheckHandler(() => false);
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+  sweepRecovery();
+  powerMonitor.on("resume", sweepRecovery);
   powerMonitor.on("lock-screen", clearAllUnlocks);
   powerMonitor.on("suspend", clearAllUnlocks);
   createWindow();
@@ -1880,6 +1942,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   applicationQuitting = true;
+  clearTimeout(expiryTimer);
   sendInProgress = false;
   resetCardSession();
   cardWatcher?.kill();

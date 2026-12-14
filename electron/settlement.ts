@@ -10,7 +10,7 @@ export type CheckoutEntry = { request: CheckoutEvidence; result: CheckoutOutcome
 export class Settlements {
   #entries = new Map<string, CheckoutEntry>();
 
-  constructor(saved: CheckoutEntry[] = [], private readonly persist?: (entries: CheckoutEntry[]) => void) {
+  constructor(saved: CheckoutEntry[] = [], private readonly persist?: (entries: CheckoutEntry[], beforePost: boolean) => void) {
     for (const entry of saved) this.#entries.set(entry.result.checkoutId, structuredClone(entry));
   }
 
@@ -47,14 +47,14 @@ export class Settlements {
     const result: CheckoutOutcome = { checkoutId: request.checkout_id, txHash, state: "pending", height: null, code: null };
     const { terminal_signature: _, ...evidence } = request;
     const entry = { request: evidence, result, createdAt: Date.now() };
-    this.persist?.([...this.pending(), structuredClone(entry)]);
+    this.persist?.([...this.pending(), structuredClone(entry)], true);
     this.#entries.set(request.checkout_id, entry);
     const code = await postOnce(bytes, txHash);
     this.#current(entry);
     if (code !== null && code !== 0 && result.state === "pending") {
       result.state = "rejected";
       result.code = code;
-      this.persist?.(this.pending());
+      this.persist?.(this.pending(), false);
     }
     return { ...result };
   }
@@ -70,14 +70,14 @@ export class Settlements {
       result.height = receipt.height;
       result.code = receipt.code;
       result.state = receipt.code === 0 ? "unverified" : "failed";
-      this.persist?.(this.pending());
+      this.persist?.(this.pending(), false);
     }
     if (result.state === "unverified" && receipt.height === result.height && receipt.code === 0) {
       verifyCheckoutReceipt(request, receipt.events);
       await verifyCheckoutSettlement(request, receipt.height);
       this.#current(entry);
       result.state = "settled";
-      this.persist?.(this.pending());
+      this.persist?.(this.pending(), false);
     }
     return { ...result };
   }

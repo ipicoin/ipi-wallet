@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { testKeyring } from "./fixtures/keyring.js";
 import { createConnection } from "node:net";
 import { PassThrough } from "node:stream";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
@@ -9,7 +12,7 @@ import { bech32 } from "@scure/base";
 import { MsgSend } from "cosmjs-types/cosmos/bank/v1beta1/tx";
 import { SignMode } from "cosmjs-types/cosmos/tx/signing/v1beta1/signing";
 import { AuthInfo, SignDoc, TxBody, TxRaw } from "cosmjs-types/cosmos/tx/v1beta1/tx";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 
@@ -41,9 +44,13 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   const invoke = async (name: string, ...args: unknown[]) =>
     handlers.get(name)!({ senderFrame: frame, sender: { mainFrame: frame } }, ...args);
   const writeText = vi.fn();
+  const profile = mkdtempSync(join(tmpdir(), "wallet-ipc-"));
+  onTestFinished(() => rmSync(profile, { recursive: true, force: true }));
+  const safeStorage = testKeyring();
   vi.doMock("electron", () => ({
+    safeStorage,
     clipboard: { writeText },
-    app: { isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
+    app: { getPath: () => profile, isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
     ipcMain: { handle: handlers.set.bind(handlers) },
   }));
 
@@ -89,6 +96,8 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   });
   const review = await invoke("send:review", recipient, "0.000000000000000001") as { reviewId: string };
   expect(review).toMatchObject({ hasPendingMatch: false });
+  expect(await invoke("payments:recovery", sender)).toBe("off");
+  expect(await invoke("payments:set-recovery", sender, true)).toBe("on");
   await invoke("security:unlock", "00".repeat(32), card.credentialSalt);
   const pending = await invoke("send:execute", review.reviewId);
   const [url, post] = request.mock.calls.at(-1)!;
@@ -118,10 +127,29 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   await invoke("clipboard:write-tx-hash", txHash);
   expect(writeText).toHaveBeenCalledWith(txHash);
   await expect(invoke("clipboard:write-tx-hash", "invalid")).rejects.toThrow(/Unknown transfer/);
+  // Recreate every main process singleton with only the profile and test keyring.
+  handlers.clear();
+  vi.resetModules();
+  await import("./main.js");
+  expect(await invoke("send:history")).toEqual([]);
+  const original = card.publicKey;
+  card.publicKey = Buffer.from(secp256k1.keygen().publicKey).toString("hex");
+  await invoke("security:lock");
+  expect(await invoke("send:history")).toEqual([]);
+  await expect(invoke("payments:set-recovery", sender, false)).rejects.toThrow(/changed/);
+  await expect(invoke("send:recheck", txHash)).rejects.toThrow(/Unknown/);
+  card.publicKey = original;
+  expect(await invoke("security:lock")).toMatchObject({ unlocked: false });
+  expect(await invoke("payments:recovery", sender)).toBe("on");
+  expect(await invoke("send:history")).toEqual([pending]);
+  await expect(invoke("send:execute", review.reviewId)).rejects.toThrow();
   const duplicate = await invoke("send:review", recipient, "00.000000000000000001");
   expect(duplicate).toMatchObject({ hasPendingMatch: true });
   const distinct = await invoke("send:review", recipient, "0.000000000000000002");
   expect(distinct).toMatchObject({ hasPendingMatch: false });
+  request.mockRejectedValueOnce(new Error("HTTP 404"));
+  expect(await invoke("send:inspect", sender, txHash)).toEqual({ txHash, height: null, code: null, match: "hash" });
+  expect(await invoke("send:history")).toEqual([pending]);
   const submitted = request.mock.calls.length;
   request.mockResolvedValueOnce({ tx_response: { txhash: txHash, code: 0, height: "29" } });
   const confirmed = await invoke("send:recheck", txHash);
@@ -131,6 +159,10 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   await invoke("security:lock");
   expect(await invoke("send:history")).toEqual([]);
   await expect(invoke("clipboard:write-tx-hash", txHash)).rejects.toThrow(/Unknown transfer/);
+  card.publicKey = original;
+  await invoke("security:lock");
+  expect(await invoke("send:history")).toEqual([]);
+  expect(await invoke("payments:set-recovery", sender, false)).toBe("off");
   expect(writeText).toHaveBeenCalledTimes(1);
   await expect(invoke("send:recheck", txHash)).rejects.toThrow(/Unknown transfer/);
   expect(request.mock.calls.slice(submitted)).toEqual([[`${txUrl}/${txHash}`]]);
