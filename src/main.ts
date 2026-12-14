@@ -26,6 +26,10 @@ if (!window.ipiDesktop) {
   const desktopOnly = async (): Promise<never> => { throw new Error("Open IPI Wallet on Linux to use this feature"); };
   window.ipiDesktop = {
     assets: { catalog: desktopOnly, nativeAddresses: desktopOnly, copyNative: desktopOnly, solanaTokens: desktopOnly, evmBalance: desktopOnly, watchBalance: desktopOnly },
+    cardContacts: {
+      info: async () => ({ state: "missing" }), initialize: desktopOnly, unlock: desktopOnly,
+      save: desktopOnly, remove: desktopOnly, lock: async () => {}, onLocked: () => () => undefined,
+    },
     payments: {
       recovery: desktopOnly, setRecovery: desktopOnly,
       incoming: desktopOnly, contacts: desktopOnly, saveContact: desktopOnly, removeContact: desktopOnly,
@@ -369,6 +373,7 @@ const openSend: OpenSend = (asset, recipient, amount) => {
 };
 
 function renderView(view: ViewName, latest?: CardTransfer): void {
+  if (document.querySelector('#contacts-view[data-storage="card"]')) void window.ipiDesktop.cardContacts?.lock();
   const copy = viewCopy[view];
   const content = document.querySelector<HTMLElement>(".content")!;
   const previousView = document.querySelector<HTMLElement>(".nav-item.active")?.dataset.view;
@@ -493,7 +498,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     viewRoot.innerHTML = `${signingCardNotice()}${renderCardsView()}`;
   } else if (view === "contacts") {
     viewRoot.innerHTML = account.address ? contactsView : notice("Connect an IPI Card", "Contacts are stored separately for each IPI address.");
-    if (account.address) void bindContacts(account.address, openSend);
+    if (account.address) void bindContacts(account, openSend);
   } else if (view === "checkout") {
     viewRoot.innerHTML = account.address ? checkoutView : notice("Connect an IPI Card", "Checkout requests are verified against your IPI address.");
     if (account.address) bindCheckout(account, openSend, () => renderView("checkout"), () => {
@@ -1399,7 +1404,10 @@ window.ipiDesktop.onCardChanged(monitorStopped => {
   cardRefreshTimer = window.setTimeout(checkCard, 500);
 });
 window.addEventListener("blur", () => {
-  for (const input of document.querySelectorAll<HTMLInputElement>('.authorize-payment input[type="password"], #inline-unlock input')) input.value = "";
+  for (const input of document.querySelectorAll<HTMLInputElement>('.authorize-payment input[type="password"], #inline-unlock input, #contacts-view input[type="password"]')) input.value = "";
+});
+window.ipiDesktop.cardContacts?.onLocked(() => {
+  if (!checkingCard && currentView() === "contacts" && document.querySelector('#contacts-view[data-storage="card"]')) renderView("contacts");
 });
 window.ipiDesktop.onSecurityLocked(() => {
   account = { ...account, unlocked: false };
