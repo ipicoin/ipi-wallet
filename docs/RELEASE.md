@@ -19,3 +19,15 @@ and launches the packaged application on a disposable X display in a private
 network namespace. It checks the wallet origin, preload IPC, mainnet gate
 and no-card navigation. It installs nothing and cannot access host PC/SC.
 This checksum test does not authenticate the publisher.
+
+## Offline recovery acceptance on Linux
+
+Run `npm run test:payment-keyring` with Electron installed, Xvfb, bubblewrap,
+D-Bus, gdbus, openssl and GNOME Keyring available. The test starts disposable
+desktop services and denies external network and host PC/SC access. It checks
+keyring persistence, fallback refusal and account isolation. Two disposable
+Electron processes terminate abruptly, one just before the simulated POST and
+one during it. A fresh process in each case makes only GET requests. The
+initial 404 preserves the pending state. A synthetic receipt exercises cleanup
+in both cases. This does not imply a transaction interrupted before POST
+reached the chain.

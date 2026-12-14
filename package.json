@@ -23,6 +23,7 @@
     "browser:fix": "bash scripts/host/ipi-browser-guard.sh apply",
     "browser:restore": "bash scripts/host/ipi-browser-guard.sh restore",
     "test:payments-ui": "node scripts/test-payments-ui.mjs",
+    "test:payment-keyring": "bash scripts/test-payment-keyring.sh",
     "test:package": "bash scripts/test-package.sh"
   },
   "devDependencies": {

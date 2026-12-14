@@ -71,10 +71,16 @@ Open **Send from card** on IPI Testnet. The review shows the full amount down
 to one aipi, the fee and the total debit. Editing either input requires a fresh
 review. You need to unlock the card in **Security** to sign.
 
-**Recent transfers** appears here and on **Overview** with IPI selected. It
-keeps up to 20 outgoing personal transfers in memory. You can check them after
-locking or removing the card. Changing the card identity, logging out or
-quitting clears the list. Copy the hash first if you need it later.
+**Recent transfers** appears here and on **Overview** with IPI selected.
+It shows 20 payments per page. Older unresolved transfers remain available
+for status checks and duplicate warnings. Locking or removing the card
+keeps the active view readable.
+
+**Look up a transaction by hash** checks a 64-digit hexadecimal IPI hash
+without signing. The first result comes from the network. The second says
+whether Wallet has a locally signed transfer with that hash and whether the
+indexed sender, recipient, amount and fee agree. A public lookup cannot
+establish who submitted a transaction or verify a Checkout purchase.
 
 - **Unconfirmed** means the outcome is unknown. Use **Check status** before
   considering another payment. This looks up the original hash without signing
@@ -86,6 +92,25 @@ quitting clears the list. Copy the hash first if you need it later.
 A balance refresh can fail independently of confirmation. The overview labels
 the last known balance when the endpoint becomes unavailable. Vault payments
 and incoming transfers are outside this session list.
+
+## Recovering payment status after restart
+
+**Payment recovery** starts off for each IPI account. Open it under
+**Recent transfers** or **QR & Checkout** and select **Enable encrypted
+recovery** with the card connected. This includes unresolved attempts
+already in memory. Wallet uses the Linux desktop keyring and keeps each
+saved copy until resolution or 30 days from the original attempt. Closing
+Wallet leaves the encrypted file in place. Cleanup resumes on startup.
+
+After restarting, connect the same initialized card. Use **Check status**
+or **Check settlement** while locked. Wallet never resends an attempt.
+An interruption before submission and a node still indexing a payment
+can both leave its outcome unknown. Avoid paying again until verified.
+
+**Turn off and delete…** removes this account's saved copies after
+confirmation. Current receipts remain in memory until a card switch or
+exit. If the file cannot be read, check the desktop keyring and restart
+before considering deletion. See [local storage and limits](docs/PRIVACY.md).
 
 ## Incoming IPI and saved addresses
 

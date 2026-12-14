@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add optional 30-day encrypted recovery for pending IPI transfers and Checkout
+  purchases, including read-only status checks after restart.
+- Compare public hash lookup results with the original personal transfer.
+  Keep unresolved payments accessible across 20-row pages.
+- Exercise Wallet-signed transfers and terminal purchases against an isolated
+  IPI chain, REST handlers and transaction index in the integration suite.
+
 - Fix loading the packaged renderer from the ASAR with a restricted Wallet
   origin. Add an isolated startup test for the extracted Debian application.
 - Check an outgoing IPI signature against the native Tokenomy Go verifier
@@ -12,7 +19,7 @@
   isolated card profile per network.
 - Update Electron to 44.12.2, refresh the build toolchain and resolve the
   pinned Electron binary during clean Linux packaging.
-- Show up to 20 personal IPI transfers for the current card session. Recheck
+- Show personal IPI transfer receipts for the current card session. Recheck
   unresolved transfers by hash without signing again, and keep receipts
   available if refreshing the balance fails.
 - Display every significant IPI decimal, the transfer fee and the total debit.

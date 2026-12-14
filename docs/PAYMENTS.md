@@ -51,11 +51,15 @@ SignDoc immediately before approval and rejects a changed sequence, account,
 owner or expired request. The gas budget starts at 200000 with 50000 per
 additional product. The price follows the configured IPI transfer fee per gas.
 
-**Check settlement** only queries a session checkout ID. Success requires
+**Check settlement** queries a checkout ID known to this card, including a
+pending purchase restored from [encrypted recovery](PRIVACY.md). Success requires
 matching transaction hash, code, height, payment and ownership events and
 the module's SETTLED record. An unavailable index or differing evidence
 leaves a pending or unverified receipt. Keep the hash and avoid paying again
-until the status is known. A session holds up to 100 checkout attempts.
+until the status is known. The original signed terms remain necessary even
+after the terminal request expires. The first successful inclusion height
+stays pinned across checks and restarts. A session holds up to 100 checkout
+attempts, including restored entries.
 
 ## ETH and BTC boundaries
 

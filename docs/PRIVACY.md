@@ -5,11 +5,38 @@ configured IPI REST/Comet/EVM, Ethereum and Bitcoin providers. Overrides must be
 HTTPS URLs without embedded credentials. The application does not send private
 keys or passwords to these endpoints.
 
-The personal transfer list lives in process memory for the active card identity.
+By default, outgoing IPI and Checkout history lives in process memory.
 It remains visible to anyone using that session after a lock or card removal.
 Switching card identities, logging out or quitting discards the list. A status
 check sends the transaction hash to the configured IPI REST endpoint. **Copy
 hash** places it on the system clipboard, where it may outlive the session.
+
+## Optional encrypted recovery
+
+With recovery enabled, Wallet also saves pending IPI hashes, addresses,
+amounts, reviewed fees and attempt times. For pending or unverified Checkout
+purchases it retains the signed terms needed for comparison, including the
+product list, merchant, terminal and card proof identifiers, plus the first
+observed inclusion height if available. The file excludes passwords,
+credentials, signing sessions, terminal signatures and signed transaction
+bytes. Mainnet, Vault, contacts and incoming payments are outside this file.
+
+A file under **payment-recovery** in Electron user data belongs to one chain
+and account. Its filename is a hash of the scope. Someone who knows an
+address can test whether a filename matches it. File size, record count
+and expiry times are visible. Wallet uses the desktop keyring. Processes
+with access to that keyring or control of the desktop can compromise privacy.
+An attacker with write access could remove or roll back saved data.
+
+A final result removes its saved row. Unresolved copies expire after
+30 periods of 24 hours from the attempt according to the host clock.
+Status checks never extend this deadline. Wallet cleans inactive accounts
+too, at startup, on resume and while running. While the app is closed or
+the disk is inaccessible, cleanup must wait. A damaged file may need manual
+deletion. Turning recovery off deletes the account file. Deletion does
+not erase backups, public records, or current in-memory session history.
+
+## Providers and local contacts
 
 Opening incoming payments sends an address filter and page number to the
 IPI REST provider. Checkout verification looks up merchant, terminal, product
@@ -23,7 +50,7 @@ under `contacts/<sha256(ipi-address)>.json`. Files use mode 0600. A separate
 file per account prevents accidental mixing in the UI. Other processes with
 access to the desktop account can read or edit these files. Card removal
 leaves contacts visible in the view-only session. Logout leaves the address
-book on disk. QR images are decoded locally. Mainnet and checkout receipts
+book on disk. QR images are decoded locally. Mainnet receipts
 are kept in memory for the card session.
 
 Vault payments use five public, zero-retention relay contracts in randomized

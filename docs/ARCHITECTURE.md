@@ -29,7 +29,7 @@ account from the renderer. Public balances and receive addresses can continue
 to refresh. A signing request fails closed unless PC/SC can read the same IPI
 public key and credential salt that produced the reviewed transaction. Inserting
 a different initialized IPI Card replaces the session and invalidates pending
-reviews and one-use unlock authorization. Application exit discards everything.
+reviews and one-use unlock authorization. Application exit discards the session.
 
 Card firmware, CAP builds, card inspection and issuance belong to the separate
 private `ipi-pokedex` repository. The protocol boundary between the repositories
@@ -44,8 +44,8 @@ credential before broadcasting. The transfer hash is SHA-256 of the encoded
 `TxRaw`.
 
 `CardTransfers` records public review fields, hash, time and result in memory
-before the single synchronous broadcast. It retains up to 20 entries, evicting
-the oldest terminal result first. It never stores signed bytes, credentials or
+before the single synchronous broadcast. The 20-row page size limits display.
+Only final entries may be evicted to make room for a new attempt. It never stores signed bytes, credentials or
 raw network replies in the list. A new card identity invalidates pending work
 and drops late responses. A lock or card removal preserves view-only access.
 
@@ -56,6 +56,36 @@ payment. The renderer can request a GET for an unresolved session hash through
 code. The configured REST node supplies the receipt. Wallet does not verify a
 consensus proof. Balance refresh happens independently. Vault actions share
 receipt validation and have their own event checks outside this list.
+
+The independent `send:inspect` handler accepts a hash supplied by the
+user. It returns only the hash, block, result code and local comparison.
+A missing index result is inconclusive. An unknown hash never creates
+a local review. A matching locally calculated hash links a receipt to the
+signed bytes. If REST also returns the transaction, Wallet checks the
+single bank message and exact fee. Conflicting details leave the local
+attempt unresolved. Checkout requires its own event and record checks.
+
+## Encrypted pending operations
+
+The main process opens the active account's file after reading the initialized
+IPI key. History calls check the displayed owner. Late responses from a
+previous session cannot write a new snapshot. Recovered entries grant
+read-only status checks and duplicate warnings. They cannot populate
+signing reviews, unlock a card or call POST.
+
+With recovery enabled, both ledgers write a shared snapshot before their
+one POST. A fresh AES-256-GCM key per snapshot is wrapped with Electron
+safeStorage on Linux. Only keyring providers with v11 ciphertext and a
+successful round trip are accepted. Each row has an independent random IV.
+The authenticated data binds version, network, account and expiry. A file
+checksum detects accidental damage during keyring-free expiry sweeps.
+The checksum provides no protection against a local writer.
+
+Wallet flushes a private temporary file, renames it in the same directory
+and syncs that directory. A failed checkpoint prevents submission. A cleanup
+failure after submission preserves the reported outcome and blocks new IPI
+card payments. The last durable snapshot may still need rechecking.
+[Privacy notes](PRIVACY.md) describe the expiry schedule and exposed metadata.
 
 ## Interrupted initialization
 
