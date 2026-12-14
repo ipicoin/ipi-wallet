@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { base32nopad, base58, base58xrp, bech32, createBase58check } from "@scure/base";
+import { COSMOS_NETWORKS } from "./cosmos-networks.js";
 
-// Public addresses supplied by the user. No provisioned card profile, keys,
-// transaction builder or signing method belongs in this registry.
+// All lookups take a supplied public address. This module never accesses the card.
 type WatchNetwork = Readonly<{ id: string; name: string; symbol: string; decimals: number; exampleHint: string }>;
 type Adapter = WatchNetwork & {
   origin: string;
@@ -223,10 +223,10 @@ function utxo(id: string, name: string, symbol: string, exampleHint: string, ...
 }
 
 function cosmos(
-  id: string, name: string, symbol: string, chain: string, prefix: string, denom: string, decimals = 6, host = id + "-rest.publicnode.com",
+  id: string, name: string, symbol: string, chain: string, prefix: string, denom: string, decimals = 6, origin = "https://" + id + "-rest.publicnode.com",
 ): Adapter {
   return {
-    id, name, symbol, decimals, exampleHint: prefix + "1…", origin: "https://" + host,
+    id, name, symbol, decimals, exampleHint: prefix + "1…", origin,
     parse(input) {
       check(decodeBech32(input, prefix).length === 20);
       return input.toLowerCase();
@@ -247,34 +247,35 @@ const adapters: readonly Adapter[] = [
   utxo("dogecoin", "Dogecoin", "DOGE", "D… or 9…", 30, 22),
   utxo("litecoin", "Litecoin", "LTC", "L…, M… or ltc1q…", 48, 50),
   utxo("dash", "Dash", "DASH", "X… or 7…", 76, 16),
-  cosmos("cosmos", "Cosmos Hub", "ATOM", "cosmoshub-4", "cosmos", "uatom"),
-  cosmos("osmosis", "Osmosis", "OSMO", "osmosis-1", "osmo", "uosmo"),
+  ...COSMOS_NETWORKS.map(network => cosmos(
+    network.id, network.name, network.symbol, network.chainId, network.prefix, network.denom, network.decimals, network.origin,
+  )),
   cosmos("akash", "Akash", "AKT", "akashnet-2", "akash", "uakt"),
   cosmos("atomone", "AtomOne", "ATONE", "atomone-1", "atone", "uatone"),
   cosmos("axelar", "Axelar", "AXL", "axelar-dojo-1", "axelar", "uaxl"),
   cosmos("babylon", "Babylon Genesis", "BABY", "bbn-1", "bbn", "ubbn"),
   cosmos("celestia", "Celestia", "TIA", "celestia", "celestia", "utia"),
   cosmos("cheqd", "Cheqd", "CHEQ", "cheqd-mainnet-1", "cheqd", "ncheq", 9),
-  cosmos("chihuahua", "Chihuahua", "HUAHUA", "chihuahua-1", "chihuahua", "uhuahua", 6, "api.chihuahua.validatus.com"),
+  cosmos("chihuahua", "Chihuahua", "HUAHUA", "chihuahua-1", "chihuahua", "uhuahua", 6, "https://api.chihuahua.validatus.com"),
   cosmos("xpla", "CONX", "XPLA", "dimension_37-1", "xpla", "axpla", 18),
   cosmos("cro-chain", "Cronos POS Chain", "CRO", "crypto-org-chain-mainnet-1", "cro", "basecro", 8),
   cosmos("dora", "Dora Vota", "DORA", "vota-ash", "dora", "peaka", 18),
   cosmos("dydx", "dYdX", "DYDX", "dydx-mainnet-1", "dydx", "adydx", 18),
-  cosmos("dymension", "Dymension", "DYM", "dymension_1100-1", "dym", "adym", 18, "api.dymension.nodestake.org"),
+  cosmos("dymension", "Dymension", "DYM", "dymension_1100-1", "dym", "adym", 18, "https://api.dymension.nodestake.org"),
   cosmos("fetch", "Fetch.ai", "FET", "fetchhub-4", "fetch", "afet", 18),
   cosmos("haqq", "Haqq Network", "ISLM", "haqq_11235-1", "haqq", "aISLM", 18),
   cosmos("injective", "Injective", "INJ", "injective-1", "inj", "inj", 18),
   cosmos("juno", "Juno", "JUNO", "juno-1", "juno", "ujuno"),
   cosmos("kava", "Kava", "KAVA", "kava_2222-10", "kava", "ukava"),
-  cosmos("nibiru", "Nibiru", "NIBI", "cataclysm-1", "nibi", "unibi", 6, "lcd.nibiru.fi"),
+  cosmos("nibiru", "Nibiru", "NIBI", "cataclysm-1", "nibi", "unibi", 6, "https://lcd.nibiru.fi"),
   cosmos("oraichain", "Oraichain", "ORAI", "Oraichain", "orai", "orai"),
-  cosmos("persistence", "Persistence", "XPRT", "core-1", "persistence", "uxprt", 6, "api.persistence.validatus.com"),
+  cosmos("persistence", "Persistence", "XPRT", "core-1", "persistence", "uxprt", 6, "https://api.persistence.validatus.com"),
   cosmos("saga", "Saga", "SAGA", "ssc-1", "saga", "usaga"),
   cosmos("sei", "Sei", "SEI", "pacific-1", "sei", "usei"),
   cosmos("sentinel", "Sentinel", "P2P", "sentinelhub-2", "sent", "udvpn"),
-  cosmos("shentu", "Shentu", "CTK", "shentu-2.2", "shentu", "uctk", 6, "rest.shentu.org"),
+  cosmos("shentu", "Shentu", "CTK", "shentu-2.2", "shentu", "uctk", 6, "https://rest.shentu.org"),
   cosmos("terra", "Terra", "LUNA", "phoenix-1", "terra", "uluna"),
-  cosmos("terra-classic", "Terra Classic", "LUNC", "columbus-5", "terra", "uluna", 6, "terra-classic-lcd.publicnode.com"),
+  cosmos("terra-classic", "Terra Classic", "LUNC", "columbus-5", "terra", "uluna", 6, "https://terra-classic-lcd.publicnode.com"),
   cosmos("coreum", "TX", "TX", "coreum-mainnet-1", "core", "ucore"),
 ];
 
