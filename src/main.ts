@@ -55,6 +55,7 @@ if (!window.ipiDesktop) {
     reviewSend: async () => { throw new Error("Send is available in the Linux application"); },
     executeSend: async () => { throw new Error("Send is available in the Linux application"); },
     listCardTransfers: async () => [],
+    inspectTransfer: desktopOnly,
     recheckCardTransfer: async () => { throw new Error("Transfer history is available in the Linux application"); },
     copyTransactionHash: async () => { throw new Error("Transfer history is available in the Linux application"); },
     getVaultConfiguration: async () => ({ available: false, codeId: null, chainId: "ipi-testnet-1", relayAvailable: false, relayCodeId: null, relayCount: 5 }),

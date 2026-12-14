@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { ENDPOINTS } from "./config.js";
+import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
-import type { CardTransfer } from "./transfer-types.js";
+import type { CardTransfer, TransferLookup } from "./transfer-types.js";
 
 export type { CardTransfer } from "./transfer-types.js";
 
 type TransferReview = Pick<CardTransfer, "sender" | "recipient" | "amount" | "fee">;
-type Receipt = { code: number; height: string; events: unknown[] };
+type Receipt = { code: number; height: string; tx: unknown; events: unknown[] };
 const transactionsUrl = `${ENDPOINTS.rest}/cosmos/tx/v1beta1/txs`;
 const historyLimit = 20;
 
@@ -57,12 +57,26 @@ export async function postOnce(bytes: Uint8Array, hash: string): Promise<number 
 
 export async function lookup(hash: string): Promise<Receipt> {
   hash = transactionHash(hash);
-  const { code, response } = transactionResult(await fetchJson(`${transactionsUrl}/${hash}`), hash);
+  const payload = await fetchJson(`${transactionsUrl}/${hash}`);
+  const { code, response } = transactionResult(payload, hash);
   const height = response.height;
   if (typeof height !== "string" || !/^[1-9]\d{0,18}$/.test(height) || BigInt(height) > 0x7fff_ffff_ffff_ffffn) {
     throw new Error("Invalid transaction block height");
   }
-  return { code, height, events: Array.isArray(response.events) ? response.events : [] };
+  return { code, height, tx: isRecord(payload) ? payload.tx : undefined, events: Array.isArray(response.events) ? response.events : [] };
+}
+
+function compareTransfer(tx: unknown, review: TransferReview): TransferLookup["match"] {
+  if (tx === undefined) return "hash";
+  const singleCoin = (coins: unknown, amount: string) => Array.isArray(coins) && coins.length === 1 &&
+    coins[0]?.denom === CHAIN.baseDenom && coins[0]?.amount === amount;
+  if (!isRecord(tx) || !isRecord(tx.body) || !isRecord(tx.auth_info) || !isRecord(tx.auth_info.fee)) return "mismatch";
+  const messages = tx.body.messages;
+  if (!Array.isArray(messages) || messages.length !== 1) return "mismatch";
+  const message = messages[0];
+  return message?.["@type"] === "/cosmos.bank.v1beta1.MsgSend" && message.from_address === review.sender &&
+    message.to_address === review.recipient && singleCoin(message.amount, review.amount) &&
+    singleCoin(tx.auth_info.fee.amount, review.fee) ? "verified" : "mismatch";
 }
 
 async function waitForReceipt(hash: string, active: () => boolean): Promise<Receipt | null> {
@@ -119,13 +133,24 @@ export class CardTransfers {
 
   #finish(entry: CardTransfer, receipt: Receipt | null): CardTransfer {
     this.#current(entry);
-    if (receipt && entry.state === "pending") {
+    if (receipt && entry.state === "pending" && compareTransfer(receipt.tx, entry) !== "mismatch") {
       entry.code = receipt.code;
       entry.height = receipt.height;
       entry.state = receipt.code === 0 ? "confirmed" : "failed";
       this.persist?.(this.pending());
     }
     return { ...entry };
+  }
+
+  // Public index results never create local history. Only a locally signed
+  // MsgSend can establish the link to the original review.
+  async inspect(hash: unknown): Promise<TransferLookup> {
+    const txHash = transactionHash(hash);
+    const entry = this.#entries.find(row => row.txHash === txHash);
+    const receipt = await lookup(txHash).catch(() => null);
+    const match = entry ? compareTransfer(receipt?.tx, entry) : "none";
+    if (entry) this.#finish(entry, receipt);
+    return { txHash, height: receipt?.height ?? null, code: receipt?.code ?? null, match };
   }
 
   async recheck(hash: unknown): Promise<CardTransfer> {

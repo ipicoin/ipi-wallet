@@ -9,3 +9,10 @@ export type CardTransfer = {
   height: string | null;
   code: number | null;
 };
+
+export type TransferLookup = {
+  txHash: string;
+  height: string | null;
+  code: number | null;
+  match: "none" | "hash" | "verified" | "mismatch";
+};

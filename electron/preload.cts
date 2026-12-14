@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { PaymentBridge } from "./wallet-types.js";
-import type { CardTransfer } from "./transfer-types.js";
+import type { CardTransfer, TransferLookup } from "./transfer-types.js";
 
 export type NetworkStatus = {
   checkedAt: string;
@@ -62,7 +62,8 @@ contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
   getBalance: (address: string): Promise<{ address: string; amount: string }> => ipcRenderer.invoke("account:balance", address),
   reviewSend: (recipient: string, amount: string) => ipcRenderer.invoke("send:review", recipient, amount),
   executeSend: (reviewId: string): Promise<CardTransfer> => ipcRenderer.invoke("send:execute", reviewId),
-  listCardTransfers: (): Promise<CardTransfer[]> => ipcRenderer.invoke("send:history"),
+  listCardTransfers: (page = 0): Promise<CardTransfer[]> => ipcRenderer.invoke("send:history", page),
+  inspectTransfer: (owner: string, hash: string): Promise<TransferLookup> => ipcRenderer.invoke("send:inspect", owner, hash),
   recheckCardTransfer: (hash: string): Promise<CardTransfer> => ipcRenderer.invoke("send:recheck", hash),
   copyTransactionHash: (hash: string): Promise<void> => ipcRenderer.invoke("clipboard:write-tx-hash", hash),
   getVaultConfiguration: (): Promise<VaultConfiguration> => ipcRenderer.invoke("vault:configuration"),

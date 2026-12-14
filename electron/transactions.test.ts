@@ -286,3 +286,42 @@ describe("Vault transaction confirmation", () => {
     }
   });
 });
+
+describe("manual transfer lookup", () => {
+  const coin = (amount: string) => [{ denom: "aipi", amount }];
+  const send = { "@type": "/cosmos.bank.v1beta1.MsgSend", from_address: review.sender,
+    to_address: review.recipient, amount: coin(review.amount) };
+  const tx = { body: { messages: [send] }, auth_info: { fee: { amount: coin(review.fee) } } };
+  const indexed = { ...reply({ height: "19" }), tx };
+
+  it("reports public inclusion separately and never adds an unknown hash to history", async () => {
+    const ledger = new CardTransfers();
+    await expect(ledger.inspect("../tx")).rejects.toThrow(/hash/);
+    request.mockResolvedValueOnce(indexed).mockRejectedValueOnce(missing);
+    expect(await ledger.inspect(hash.toLowerCase())).toEqual({ txHash: hash, height: "19", code: 0, match: "none" });
+    expect(await ledger.inspect(hash)).toEqual({ txHash: hash, height: null, code: null, match: "none" });
+    expect(ledger.list()).toEqual([]);
+    expect(request.mock.calls).toEqual([[`${url}/${hash}`], [`${url}/${hash}`]]);
+  });
+
+  it("checks the bank message and reviewed fee before claiming full agreement", async () => {
+    const ledger = new CardTransfers();
+    request.mockRejectedValue(missing);
+    await ledger.broadcast(bytes, hash, review);
+    expect(await ledger.inspect(hash)).toMatchObject({ height: null, match: "hash" });
+    for (const changed of [
+      { ...tx, body: { messages: [send, send] } },
+      { ...tx, body: { messages: [{ ...send, to_address: "other" }] } },
+      { ...tx, body: { messages: [{ ...send, amount: coin("1") }] } },
+      { ...tx, auth_info: { fee: { amount: coin("0") } } },
+    ]) {
+      request.mockResolvedValueOnce({ ...indexed, tx: changed });
+      expect(await ledger.inspect(hash)).toMatchObject({ height: "19", code: 0, match: "mismatch" });
+      expect(ledger.list()[0]).toMatchObject(pending);
+    }
+    request.mockResolvedValueOnce(indexed);
+    expect(await ledger.inspect(hash)).toMatchObject({ height: "19", code: 0, match: "verified" });
+    expect(ledger.list()[0]).toMatchObject(confirmed);
+    expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+});

@@ -1213,6 +1213,14 @@ handleIpc("checkout:check", async (_, id) => {
 
 handleIpc("send:history", (_, page) => cardTransfers.list(page));
 
+handleIpc("send:inspect", async (_, owner, hash) => {
+  ownerAddress(owner);
+  const session = cardTransfers;
+  const result = await session.inspect(hash);
+  requireCurrentSession(session);
+  return result;
+});
+
 handleIpc("send:recheck", async (_event, hash: unknown) => {
   const session = cardTransfers;
   const result = await session.recheck(hash);

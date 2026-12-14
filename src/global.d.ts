@@ -29,7 +29,8 @@ interface Window {
     getBalance(address: string): Promise<{ address: string; amount: string }>;
     reviewSend(recipient: string, amount: string): Promise<SendReview>;
     executeSend(reviewId: string): Promise<CardTransfer>;
-    listCardTransfers(): Promise<CardTransfer[]>;
+    listCardTransfers(page?: number): Promise<CardTransfer[]>;
+    inspectTransfer(owner: string, hash: string): Promise<import("../electron/transfer-types").TransferLookup>;
     recheckCardTransfer(hash: string): Promise<CardTransfer>;
     copyTransactionHash(hash: string): Promise<void>;
     getVaultConfiguration(): Promise<VaultConfiguration>;
