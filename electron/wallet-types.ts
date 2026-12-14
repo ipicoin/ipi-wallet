@@ -1,0 +1,41 @@
+export type Asset = "ipi" | "ethereum" | "bitcoin";
+export type Contact = { id: string; name: string; asset: Asset; address: string };
+export type NewContact = Omit<Contact, "id"> & { id?: string };
+export type IncomingPayment = {
+  txHash: string;
+  height: string;
+  sender: string;
+  recipient: string;
+  amount: string;
+  timestamp: string;
+};
+export type IncomingPage = { payments: IncomingPayment[]; page: number; more: boolean };
+export type CheckoutReview = {
+  reviewId: string;
+  request: import("./checkout-types.js").CheckoutRequest;
+  fee: string;
+  total: string;
+  expiresAt: number;
+};
+export type CheckoutOutcome = {
+  checkoutId: string;
+  txHash: string;
+  height: string | null;
+  code: number | null;
+  state: "pending" | "rejected" | "failed" | "unverified" | "settled";
+};
+
+export interface PaymentBridge {
+  incoming(owner: string, page: number): Promise<IncomingPage>;
+  contacts(owner: string): Promise<Contact[]>;
+  saveContact(owner: string, contact: NewContact): Promise<Contact[]>;
+  removeContact(owner: string, id: string): Promise<Contact[]>;
+  mainnetEnabled(): Promise<boolean>;
+  reviewMainnet(chain: Exclude<Asset, "ipi">, recipient: string, amount: string): Promise<import("./mainnet-types.js").MainnetReview>;
+  executeMainnet(chain: Exclude<Asset, "ipi">, id: string, credential: string, salt: string): Promise<import("./mainnet-types.js").MainnetResult>;
+  mainnetHistory(chain: Exclude<Asset, "ipi">): Promise<import("./mainnet-types.js").MainnetResult[]>;
+  reviewCheckout(raw: string): Promise<CheckoutReview>;
+  executeCheckout(id: string, credential: string, salt: string): Promise<CheckoutOutcome>;
+  checkCheckout(id: string): Promise<CheckoutOutcome>;
+  checkoutHistory(): Promise<CheckoutOutcome[]>;
+}

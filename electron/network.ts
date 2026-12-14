@@ -2,7 +2,7 @@ import { NETWORK_ORIGINS } from "./config.js";
 
 const MAX_RESPONSE_BYTES = 1_048_576;
 
-export async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
+export async function fetchText(url: string, init?: RequestInit): Promise<string> {
   const requested = new URL(url);
   if (requested.protocol !== "https:" || !NETWORK_ORIGINS.has(requested.origin)) {
     throw new Error("Network request target is not approved");
@@ -29,13 +29,17 @@ export async function fetchJson(url: string, init?: RequestInit): Promise<unknow
       }
       chunks.push(value);
     }
-    const body = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total).toString("utf8");
-    try {
-      return JSON.parse(body);
-    } catch {
-      throw new Error("Network endpoint returned malformed JSON");
-    }
+    return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total).toString("utf8");
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+export async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
+  const body = await fetchText(url, init);
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error("Network endpoint returned malformed JSON");
   }
 }

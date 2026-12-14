@@ -13,24 +13,26 @@ export const CHAIN = Object.freeze({
 function secureEndpoint(name: string, fallback: string): string {
   const raw = process.env[name] ?? fallback;
   const endpoint = new URL(raw);
-  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) {
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || raw.includes("#") || raw.includes("?")) {
     throw new Error(`${name} must be an HTTPS URL without credentials, a query or a fragment`);
   }
   endpoint.pathname = endpoint.pathname.replace(/\/$/, "");
   return endpoint.toString().replace(/\/$/, "");
 }
 
-function optionalPositiveInteger(name: string): string | null {
+function optionalCodeId(name: string): string | null {
   const raw = process.env[name];
   if (raw === undefined || raw === "") return null;
-  if (!/^[1-9]\d*$/.test(raw)) throw new Error(`${name} must be a positive integer`);
+  if (!/^[1-9]\d{0,19}$/.test(raw) || BigInt(raw) > 0xffffffffffffffffn) {
+    throw new Error(`${name} must be a positive uint64`);
+  }
   return raw;
 }
 
 const VERIFIED_TESTNET_CARD_VAULT_CODE_ID = "2";
 
 export const CARD_VAULT = Object.freeze({
-  codeId: optionalPositiveInteger("IPI_CARD_VAULT_CODE_ID") ?? VERIFIED_TESTNET_CARD_VAULT_CODE_ID,
+  codeId: optionalCodeId("IPI_CARD_VAULT_CODE_ID") ?? VERIFIED_TESTNET_CARD_VAULT_CODE_ID,
   executeFeeBase: "1200000000000000",
   executeGasLimit: 800_000n,
   instantiateFeeBase: "2250000000000000",
@@ -38,13 +40,17 @@ export const CARD_VAULT = Object.freeze({
 });
 
 export const PAYMENT_RELAY = Object.freeze({
-  codeId: optionalPositiveInteger("IPI_PAYMENT_RELAY_CODE_ID"),
+  codeId: optionalCodeId("IPI_PAYMENT_RELAY_CODE_ID"),
   count: 5,
   setupFeeBase: "7500000000000000",
   setupGasLimit: 5_000_000n,
   paymentFeeBase: "7500000000000000",
   paymentGasLimit: 5_000_000n,
 });
+
+if (PAYMENT_RELAY.codeId === CARD_VAULT.codeId) {
+  throw new Error("IPI_PAYMENT_RELAY_CODE_ID must differ from the Card Vault code ID");
+}
 
 export const ENDPOINTS = Object.freeze({
   comet: secureEndpoint("IPI_COMET_ENDPOINT", "https://rpc-testnet.ipi.io"),
