@@ -1,7 +1,8 @@
+import type { EvmCurrency, EvmTarget } from "../electron/evm-types";
 import type { MainnetReview, MainnetResult } from "../electron/mainnet-types";
 import type { CheckoutReview, CheckoutOutcome } from "../electron/wallet-types";
 import { deriveCardCredential } from "./card-kdf";
-import { escapeHtml as html, formatIpi, formatNative } from "./format";
+import { escapeHtml as html, formatIpi, formatUnits } from "./format";
 import { parseIpiRequest, QrParts, readQrImage } from "./payment-qr";
 import { attachRecipients, type OpenSend, paymentError } from "./recipients";
 
@@ -17,7 +18,7 @@ function confirmPayment(
 ): void {
   container.innerHTML = `<form class="authorize-payment">
     <p>Review expires at ${html(new Date(expiresAt).toLocaleTimeString())}.</p>
-    ${mainnet ? '<label class="risk-check"><input type="checkbox" required> I checked the address and amount. This sends real funds on Mainnet.</label>' : ""}
+    ${mainnet ? '<label class="risk-check"><input type="checkbox" required> I checked the network, asset, address and amount. This sends real funds on Mainnet.</label>' : ""}
     <label>Card Password<input type="password" minlength="10" maxlength="128" autocomplete="off" required></label>
     <div class="inline-actions"><button class="button primary">${html(label)}</button>
     <button class="button secondary" type="button">Cancel</button></div>
@@ -50,16 +51,28 @@ function confirmPayment(
   };
 }
 
-export function mainnetPanel(chain: "ethereum" | "bitcoin", ready: boolean): string {
-  const eth = chain === "ethereum";
+const ethereum: EvmCurrency = {
+  chainId: 1, name: "Ethereum", nativeSymbol: "ETH", contract: null, symbol: "ETH", decimals: 18,
+};
+type MainnetProfile = Pick<ChainAccountStatus, "chain" | "address">;
+
+function network(asset?: EvmCurrency): string {
+  return asset ? `${asset.name} Mainnet · Chain ID ${asset.chainId}` : "Bitcoin Mainnet";
+}
+
+export function mainnetPanel(chain: MainnetReview["chain"], ready: boolean, asset?: EvmCurrency): string {
+  const evm = chain === "ethereum" ? asset ?? ethereum : undefined;
+  const symbol = html(evm?.symbol ?? "BTC");
   return `<div class="send-layout" id="mainnet">
     <section class="form-panel" data-plan>
-    <h3>${eth ? "Ethereum" : "Bitcoin"} Mainnet</h3>
-    <p>${eth ? "Native ETH to ordinary accounts only. Fees are capped at the reviewed maximum." : "One confirmed input. Use a native SegWit bc1q recipient. Change returns to this card."}</p>
+    <h3>${html(network(evm))}</h3>
+    ${evm?.contract ? `<p>Token contract</p><code>${html(evm.contract)}</code>` : ""}
+    <p>${evm ? `Send ${symbol} to an ordinary account on this network. Fees are paid in ${html(evm.nativeSymbol)}.` :
+      "One confirmed input. Use a native SegWit bc1q recipient. Change returns to this card."}</p>
     ${ready ? `<form id="mainnet-form">
-      <label>Recipient address<input id="send-recipient" autocomplete="off" spellcheck="false" maxlength="90" placeholder="${eth ? "0x…" : "bc1q…"}" required></label>
-      <label>Amount in ${eth ? "ETH" : "BTC"}<input name="amount" inputmode="decimal" maxlength="80" autocomplete="off" required></label>
-      <button class="button primary wide">Review ${eth ? "ETH" : "BTC"} transfer</button>
+      <label>Recipient address<input id="send-recipient" autocomplete="off" spellcheck="false" maxlength="90" placeholder="${evm ? "0x…" : "bc1q…"}" required></label>
+      <label>Amount in ${symbol}<input name="amount" inputmode="decimal" maxlength="80" autocomplete="off" required></label>
+      <button class="button primary wide" disabled>Review ${symbol} transfer</button>
       <div class="dialog-error" role="alert"></div></form>` : "<p>Connect an initialized card to prepare a transfer.</p>"}
     </section>
     <section class="transfer-history"><h2>Session activity</h2>
@@ -67,36 +80,81 @@ export function mainnetPanel(chain: "ethereum" | "bitcoin", ready: boolean): str
   </div>`;
 }
 
+function matchesSelection(row: MainnetReview, profile: MainnetProfile, selected?: EvmCurrency): boolean {
+  if (!profile.address || row.chain !== profile.chain || row.sender !== profile.address) return false;
+  if (row.chain === "bitcoin") return selected === undefined && row.asset === undefined;
+  if (row.asset === undefined) return selected === undefined;
+  const expected = selected ?? ethereum;
+  const asset = row.asset;
+  return asset.chainId === expected.chainId && asset.contract === expected.contract &&
+    asset.symbol === expected.symbol && asset.decimals === expected.decimals &&
+    asset.nativeSymbol === expected.nativeSymbol && asset.name === expected.name;
+}
+
+export function mainnetReview(
+  review: MainnetReview, profile: MainnetProfile, recipient: string, amount: string, selected?: EvmCurrency,
+): string {
+  const evm = profile.chain === "ethereum" ? selected ?? ethereum : undefined;
+  const symbol = evm?.symbol ?? "BTC";
+  const decimals = evm?.decimals ?? 8;
+  const [whole, fraction = ""] = amount.split(".");
+  const sameRecipient = evm ? review.recipient.toLowerCase() === recipient.toLowerCase() : review.recipient === recipient;
+  if (!matchesSelection(review, profile, selected) || !sameRecipient || !/^\d+(?:\.\d+)?$/.test(amount) ||
+      fraction.length > decimals || BigInt(whole + fraction.padEnd(decimals, "0")).toString() !== review.amount ||
+      BigInt(review.amount) <= 0n || BigInt(review.fee) <= 0n ||
+      review.total !== (BigInt(review.fee) + (evm?.contract ? 0n : BigInt(review.amount))).toString()) {
+    throw new Error("The review does not match this transfer. Check the details and try again.");
+  }
+  const expiry = Date.parse(review.expiresAt);
+  if (!Number.isFinite(expiry) || expiry <= Date.now()) throw new Error("Review expired. Verify the request again.");
+  const native = (units: string) => formatUnits(units, evm ? 18 : 8, evm?.nativeSymbol ?? "BTC");
+  return `<h3>Review ${html(symbol)} transfer</h3>
+    <div class="review">${field("Network", network(evm))}
+    ${evm?.contract ? field("Token contract", evm.contract) : ""}
+    ${field("From", review.sender)}${field("Recipient", review.recipient)}
+    ${field("Amount", formatUnits(review.amount, decimals, symbol))}
+    ${field("Maximum fee", native(review.fee))}
+    ${field(evm?.contract ? "Native debit up to" : "Total up to", native(review.total))}</div>
+    ${review.details.map(line => `<p>${html(line)}</p>`).join("")}<div data-authorization></div>`;
+}
+
 function mainnetReceipt(row: MainnetResult): string {
+  const evm = row.chain === "ethereum" ? row.asset ?? ethereum : undefined;
+  const amount = formatUnits(row.amount, evm?.decimals ?? 8, evm?.symbol ?? "BTC");
   return `<article class="payment-result"><strong>${row.state === "submitted" ? "Submitted · Awaiting confirmation" : "Submission uncertain"}</strong>
-    <p>${html(formatNative(row.chain, row.amount))} to <code>${html(row.recipient)}</code></p>
+    <p>${html(network(evm))}</p>
+    ${evm?.contract ? `<p>Token contract <code>${html(evm.contract)}</code></p>` : ""}
+    <p>${html(amount)} to <code>${html(row.recipient)}</code></p>
     <code>${html(row.txHash)}</code><p>Save this ID and check it independently before sending again.</p></article>`;
 }
 
 export async function bindMainnet(
-  owner: string, profile: ChainAccountStatus, restart: () => void, refresh: () => void,
+  owner: string, profile: ChainAccountStatus, restart: () => void, refresh: () => void, asset?: EvmCurrency,
 ): Promise<void> {
   const root = document.querySelector<HTMLElement>("#mainnet")!;
   const panel = root.querySelector<HTMLElement>("[data-plan]")!;
   const history = root.querySelector<HTMLElement>("[data-mainnet-history]")!;
   const form = root.querySelector<HTMLFormElement>("form");
   const { chain } = profile;
+  const target: [EvmTarget?] = asset ? [{ chainId: asset.chainId, contract: asset.contract }] : [];
   const bridge = window.ipiDesktop.payments;
   let enabled = false;
   async function load(): Promise<void> {
     try {
-      const rows = await bridge.mainnetHistory(chain);
-      history.innerHTML = rows.map(mainnetReceipt).join("") || "No transfers on this network this session.";
+      const rows = await bridge.mainnetHistory(chain, ...target);
+      history.innerHTML = rows.filter(row => matchesSelection(row, profile, asset)).map(mainnetReceipt).join("") ||
+        "No transfers for this asset this session.";
     } catch { history.textContent = "Session activity unavailable."; }
   }
   void load();
-  if (form) void attachRecipients(form, owner, chain);
-  try { enabled = await bridge.mainnetEnabled(); } catch { /* Preview only. */ }
+  if (form && (!asset || (asset.chainId === 1 && asset.contract === null))) void attachRecipients(form, owner, chain);
+  try { enabled = await bridge.mainnetEnabled(...target) === true; } catch { /* Preview only. */ }
   root.querySelector("[data-mode]")!.textContent = enabled
     ? "Real funds. Check the recipient independently. Wallet keeps these IDs only for this session."
     : "Preview only. This installation can calculate fees but cannot sign or send mainnet funds.";
   if (!form || !root.isConnected) return;
   const submit = form.querySelector("button")!;
+  submit.disabled = false;
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -107,14 +165,9 @@ export async function bindMainnet(
     const controls = form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input,select,button");
     controls.forEach(item => { item.disabled = true; });
     try {
-      const review: MainnetReview = await bridge.reviewMainnet(chain, recipient, amount);
+      const review = await bridge.reviewMainnet(chain, recipient, amount, ...target);
       if (!form.isConnected) return;
-      panel.innerHTML = `<h3>Review ${chain === "ethereum" ? "ETH" : "BTC"} transfer</h3>
-        <div class="review">${field("Network", chain === "ethereum" ? "Ethereum Mainnet" : "Bitcoin Mainnet")}
-        ${field("From", review.sender)}${field("Recipient", review.recipient)}
-        ${field("Amount", formatNative(chain, review.amount))}${field("Maximum fee", formatNative(chain, review.fee))}
-        ${field("Total up to", formatNative(chain, review.total))}</div>
-        ${review.details.map(line => `<p>${html(line)}</p>`).join("")}<div data-authorization></div>`;
+      panel.innerHTML = mainnetReview(review, profile, recipient, amount, asset);
       const auth = panel.querySelector<HTMLElement>("[data-authorization]")!;
       if (!enabled) {
         auth.innerHTML = '<button class="button secondary" type="button">Close preview</button>';
@@ -122,8 +175,12 @@ export async function bindMainnet(
         return;
       }
       confirmPayment(auth, profile, Date.parse(review.expiresAt), "Sign and send on Mainnet", async (credential, salt) => {
-        const result = await bridge.executeMainnet(chain, review.reviewId, credential, salt);
+        const result = await bridge.executeMainnet(chain, review.reviewId, credential, salt, ...target);
         if (!panel.isConnected) return;
+        if (result.reviewId !== review.reviewId || !matchesSelection(result, profile, asset) ||
+            result.recipient !== review.recipient || result.amount !== review.amount) {
+          throw new Error("Submission uncertain. Check the transaction independently before sending again.");
+        }
         panel.innerHTML = mainnetReceipt(result) + '<button class="button secondary">Done</button>';
         panel.querySelector("button")!.onclick = restart;
         refresh();
