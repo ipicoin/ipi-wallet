@@ -1,4 +1,5 @@
 import { getAddress } from "ethers";
+import { reservedAddress } from "./evm-networks.js";
 
 type TokenPreset = Readonly<{ chainId: number; contract: string; symbol: string; decimals: number }>;
 type Rpc = (method: string, params: unknown[]) => Promise<unknown>;
@@ -47,6 +48,7 @@ export async function readToken(chainId: number, owner: string, rawContract: unk
   if (!Number.isSafeInteger(chainId) || chainId < 1) throw new Error("Invalid EVM chain ID");
   const account = checkedAddress(owner, "token holder");
   const contract = tokenContract(rawContract);
+  if (reservedAddress(chainId, contract)) throw new Error("Reserved token contract address");
   const known = TOKEN_PRESETS.find(token => token.chainId === chainId && token.contract === contract);
   const read = (data: string) => rpc("eth_call", [{ to: contract, data }, "latest"]);
   const [precision, symbol] = await Promise.all([

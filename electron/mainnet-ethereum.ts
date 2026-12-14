@@ -1,7 +1,7 @@
 import { computeAddress, getAddress, getBytes, hexlify, Interface, recoverAddress, Signature, Transaction } from "ethers";
 import { readToken } from "./erc20.js";
 import { evmFees } from "./evm-fees.js";
-import { evmNetwork } from "./evm-networks.js";
+import { evmNetwork, reservedAddress } from "./evm-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import type { EvmCurrency } from "./evm-types.js";
 import type { MainnetPlan } from "./mainnet.js";
@@ -61,7 +61,7 @@ export async function prepareEthereum(
   }
   const { contract, chainId, nativeSymbol } = asset;
   const recipient = getAddress(rawRecipient);
-  if (BigInt(recipient) < 0x10000n || sender === recipient || recipient === contract) throw new Error("Unsupported EVM recipient");
+  if (reservedAddress(chainId, recipient) || sender === recipient || recipient === contract) throw new Error("Unsupported EVM recipient");
   const data = contract ? tokenInterface.encodeFunctionData("transfer", [recipient, amount]) : "0x";
   const value = contract ? 0n : amount;
   const read = () => paymentState(asset, sender, recipient, amount, data);

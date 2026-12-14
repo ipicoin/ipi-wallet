@@ -28,6 +28,7 @@ describe("ERC-20 contract identity", () => {
     ]) {
       await expect(readToken(1, owner, raw, request)).rejects.toThrow("token contract");
     }
+    await expect(readToken(43114, owner, "0x02" + "00".repeat(19), request)).rejects.toThrow("Reserved");
     await expect(readToken(1, "user.eth", custom, request)).rejects.toThrow("token holder");
     for (const chainId of [0, -1, 0.1, NaN, Infinity, 2 ** 53]) {
       await expect(readToken(chainId, owner, custom, request)).rejects.toThrow("chain ID");

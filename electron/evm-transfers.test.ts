@@ -166,3 +166,13 @@ it("limits Polygon fee headroom and refuses to sign when the required fee exceed
   expect(sign).not.toHaveBeenCalled();
   expect(submitted).toHaveLength(0);
 });
+
+it("rejects Coreth precompile ranges before disclosing the sender", async () => {
+  for (const prefix of ["01", "02", "03"]) {
+    for (const suffix of ["00", "01", "ff"]) {
+      const reserved = "0x" + prefix + "00".repeat(18) + suffix;
+      await expect(transfers.review(account(43114), reserved, "1")).rejects.toThrow("Unsupported EVM recipient");
+    }
+  }
+  expect(request).not.toHaveBeenCalled();
+});

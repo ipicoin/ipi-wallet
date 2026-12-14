@@ -52,3 +52,9 @@ export function evmNetwork(id: unknown): EvmNetwork {
   if (!network) throw new Error("Unsupported EVM network");
   return network;
 }
+
+// Some native system contracts report empty bytecode. Coreth reserves
+// three additional 256-address ranges on Avalanche C-Chain.
+export function reservedAddress(chainId: number, address: string): boolean {
+  return BigInt(address) <= 0xffffn || (chainId === 43114 && /^0x0[123]0{36}[0-9a-f]{2}$/i.test(address));
+}
