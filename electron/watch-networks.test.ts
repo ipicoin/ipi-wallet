@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { base58, bech32, createBase58check } from "@scure/base";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { COSMOS_NETWORKS } from "./cosmos-networks.js";
 import { fetchJson, fetchText } from "./network.js";
 import { WATCH_NETWORKS, WATCH_ORIGINS, watchAddress, watchBalance } from "./watch-networks.js";
 
@@ -57,6 +58,51 @@ describe("watch-only public account input", () => {
     for (const [id, prefix] of [["litecoin", 50], ["dogecoin", 22], ["dash", 16]] as const) {
       expect(watchAddress(id, legacy(prefix))).toBe(legacy(prefix));
     }
+  });
+});
+
+describe("shared Cosmos SDK mainnets", () => {
+  it("pins a unique immutable native asset and a positive decimal gas price per mainnet", () => {
+    expect(Object.isFrozen(COSMOS_NETWORKS)).toBe(true);
+    for (const key of ["id", "chainId", "prefix"] as const) {
+      expect(new Set(COSMOS_NETWORKS.map(network => network[key])).size).toBe(COSMOS_NETWORKS.length);
+    }
+    for (const network of COSMOS_NETWORKS) {
+      expect(Object.isFrozen(network)).toBe(true);
+      expect(network.id).toMatch(/^[a-z0-9-]+$/);
+      expect(network.prefix).toMatch(/^[a-z0-9]+$/);
+      expect(network.denom).toMatch(/^[a-zA-Z][a-zA-Z0-9]{2,127}$/);
+      expect(network.decimals).toBeGreaterThan(0);
+      expect(network.decimals).toBeLessThanOrEqual(18);
+      expect(network.gasPrice).toMatch(/^(?:0|[1-9]\d{0,19})(?:\.\d{1,18})?$/);
+      expect(BigInt(network.gasPrice.replace(".", ""))).toBeGreaterThan(0n);
+      expect(new URL(network.origin).origin).toBe(network.origin);
+      expect(WATCH_ORIGINS).toContain(network.origin);
+    }
+    for (const id of ["atomone", "injective", "terra-classic", "xpla", "dymension", "haqq", "sei"]) {
+      expect(WATCH_NETWORKS.some(row => row.id === id)).toBe(true);
+      expect(COSMOS_NETWORKS.some(row => row.id === id)).toBe(false);
+    }
+  });
+
+  it.each(COSMOS_NETWORKS)("uses the same network and exact native units for $id", async network => {
+    const { id, name, symbol, decimals, prefix, chainId, origin, denom } = network;
+    const address = account(prefix);
+    expect(WATCH_NETWORKS.find(row => row.id === id)).toEqual({ id, name, symbol, decimals, exampleHint: prefix + "1…" });
+    expect(() => watchAddress(id, account(prefix, 32))).toThrow();
+    expect(() => watchAddress(id, mutate(address))).toThrow();
+    json.mockResolvedValueOnce({ default_node_info: { network: chainId + "-test" } });
+    await expect(watchBalance(id, address)).rejects.toThrow(/network/);
+    const info = origin + "/cosmos/base/tendermint/v1beta1/node_info";
+    expect(json.mock.calls.map(([url]) => url)).toEqual([info]);
+
+    const max = ((1n << 256n) - 1n).toString();
+    json.mockResolvedValueOnce({ default_node_info: { network: chainId } })
+      .mockResolvedValueOnce({ balance: { denom, amount: max } });
+    await expect(watchBalance(id, address.toUpperCase())).resolves.toBe(max);
+    expect(json.mock.calls.map(([url]) => url)).toEqual([
+      info, info, origin + "/cosmos/bank/v1beta1/balances/" + address + "/by_denom?denom=" + denom,
+    ]);
   });
 });
 

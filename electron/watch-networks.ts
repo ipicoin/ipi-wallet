@@ -222,9 +222,14 @@ function utxo(id: string, name: string, symbol: string, exampleHint: string, ...
   };
 }
 
-function cosmos(
-  id: string, name: string, symbol: string, chain: string, prefix: string, denom: string, decimals = 6, origin = "https://" + id + "-rest.publicnode.com",
-): Adapter {
+type CosmosBalanceNetwork = Omit<WatchNetwork, "exampleHint"> & {
+  prefix: string;
+  chainId: string;
+  denom: string;
+  origin: string;
+};
+
+function cosmos({ id, name, symbol, decimals, prefix, chainId, denom, origin }: CosmosBalanceNetwork): Adapter {
   return {
     id, name, symbol, decimals, exampleHint: prefix + "1…", origin,
     parse(input) {
@@ -233,7 +238,7 @@ function cosmos(
     },
     async balance(address) {
       const node = record(await get(this.origin + "/cosmos/base/tendermint/v1beta1/node_info"));
-      check(record(node.default_node_info).network === chain, wrongChain);
+      check(record(node.default_node_info).network === chainId, wrongChain);
       const data = record(await get(this.origin + "/cosmos/bank/v1beta1/balances/" + address + "/by_denom?denom=" + denom));
       const coin = record(data.balance);
       check(coin.denom === denom);
@@ -242,41 +247,28 @@ function cosmos(
   };
 }
 
+// These networks support external address lookup only. Do not infer signing
+// or fee compatibility from a Bech32 prefix or the presence of a bank API.
+const watchOnlyCosmos: readonly CosmosBalanceNetwork[] = [
+  { id: "atomone", name: "AtomOne", symbol: "ATONE", decimals: 6, prefix: "atone", chainId: "atomone-1", denom: "uatone", origin: "https://atomone-rest.publicnode.com" },
+  { id: "xpla", name: "CONX", symbol: "XPLA", decimals: 18, prefix: "xpla", chainId: "dimension_37-1", denom: "axpla", origin: "https://xpla-rest.publicnode.com" },
+  { id: "dymension", name: "Dymension", symbol: "DYM", decimals: 18, prefix: "dym", chainId: "dymension_1100-1", denom: "adym", origin: "https://api.dymension.nodestake.org" },
+  { id: "haqq", name: "Haqq Network", symbol: "ISLM", decimals: 18, prefix: "haqq", chainId: "haqq_11235-1", denom: "aISLM", origin: "https://haqq-rest.publicnode.com" },
+  { id: "injective", name: "Injective", symbol: "INJ", decimals: 18, prefix: "inj", chainId: "injective-1", denom: "inj", origin: "https://injective-rest.publicnode.com" },
+  { id: "kava", name: "Kava", symbol: "KAVA", decimals: 6, prefix: "kava", chainId: "kava_2222-10", denom: "ukava", origin: "https://kava-rest.publicnode.com" },
+  { id: "nibiru", name: "Nibiru", symbol: "NIBI", decimals: 6, prefix: "nibi", chainId: "cataclysm-1", denom: "unibi", origin: "https://lcd.nibiru.fi" },
+  { id: "sei", name: "Sei", symbol: "SEI", decimals: 6, prefix: "sei", chainId: "pacific-1", denom: "usei", origin: "https://sei-rest.publicnode.com" },
+  { id: "terra-classic", name: "Terra Classic", symbol: "LUNC", decimals: 6, prefix: "terra", chainId: "columbus-5", denom: "uluna", origin: "https://terra-classic-lcd.publicnode.com" },
+  { id: "coreum", name: "TX", symbol: "TX", decimals: 6, prefix: "core", chainId: "coreum-mainnet-1", denom: "ucore", origin: "https://coreum-rest.publicnode.com" },
+];
+
 const adapters: readonly Adapter[] = [
   solana, xrp, tron, cardano, stellar, algorand,
   utxo("dogecoin", "Dogecoin", "DOGE", "D… or 9…", 30, 22),
   utxo("litecoin", "Litecoin", "LTC", "L…, M… or ltc1q…", 48, 50),
   utxo("dash", "Dash", "DASH", "X… or 7…", 76, 16),
-  ...COSMOS_NETWORKS.map(network => cosmos(
-    network.id, network.name, network.symbol, network.chainId, network.prefix, network.denom, network.decimals, network.origin,
-  )),
-  cosmos("akash", "Akash", "AKT", "akashnet-2", "akash", "uakt"),
-  cosmos("atomone", "AtomOne", "ATONE", "atomone-1", "atone", "uatone"),
-  cosmos("axelar", "Axelar", "AXL", "axelar-dojo-1", "axelar", "uaxl"),
-  cosmos("babylon", "Babylon Genesis", "BABY", "bbn-1", "bbn", "ubbn"),
-  cosmos("celestia", "Celestia", "TIA", "celestia", "celestia", "utia"),
-  cosmos("cheqd", "Cheqd", "CHEQ", "cheqd-mainnet-1", "cheqd", "ncheq", 9),
-  cosmos("chihuahua", "Chihuahua", "HUAHUA", "chihuahua-1", "chihuahua", "uhuahua", 6, "https://api.chihuahua.validatus.com"),
-  cosmos("xpla", "CONX", "XPLA", "dimension_37-1", "xpla", "axpla", 18),
-  cosmos("cro-chain", "Cronos POS Chain", "CRO", "crypto-org-chain-mainnet-1", "cro", "basecro", 8),
-  cosmos("dora", "Dora Vota", "DORA", "vota-ash", "dora", "peaka", 18),
-  cosmos("dydx", "dYdX", "DYDX", "dydx-mainnet-1", "dydx", "adydx", 18),
-  cosmos("dymension", "Dymension", "DYM", "dymension_1100-1", "dym", "adym", 18, "https://api.dymension.nodestake.org"),
-  cosmos("fetch", "Fetch.ai", "FET", "fetchhub-4", "fetch", "afet", 18),
-  cosmos("haqq", "Haqq Network", "ISLM", "haqq_11235-1", "haqq", "aISLM", 18),
-  cosmos("injective", "Injective", "INJ", "injective-1", "inj", "inj", 18),
-  cosmos("juno", "Juno", "JUNO", "juno-1", "juno", "ujuno"),
-  cosmos("kava", "Kava", "KAVA", "kava_2222-10", "kava", "ukava"),
-  cosmos("nibiru", "Nibiru", "NIBI", "cataclysm-1", "nibi", "unibi", 6, "https://lcd.nibiru.fi"),
-  cosmos("oraichain", "Oraichain", "ORAI", "Oraichain", "orai", "orai"),
-  cosmos("persistence", "Persistence", "XPRT", "core-1", "persistence", "uxprt", 6, "https://api.persistence.validatus.com"),
-  cosmos("saga", "Saga", "SAGA", "ssc-1", "saga", "usaga"),
-  cosmos("sei", "Sei", "SEI", "pacific-1", "sei", "usei"),
-  cosmos("sentinel", "Sentinel", "P2P", "sentinelhub-2", "sent", "udvpn"),
-  cosmos("shentu", "Shentu", "CTK", "shentu-2.2", "shentu", "uctk", 6, "https://rest.shentu.org"),
-  cosmos("terra", "Terra", "LUNA", "phoenix-1", "terra", "uluna"),
-  cosmos("terra-classic", "Terra Classic", "LUNC", "columbus-5", "terra", "uluna", 6, "https://terra-classic-lcd.publicnode.com"),
-  cosmos("coreum", "TX", "TX", "coreum-mainnet-1", "core", "ucore"),
+  ...COSMOS_NETWORKS.map(cosmos),
+  ...watchOnlyCosmos.map(cosmos),
 ];
 
 export const WATCH_NETWORKS: readonly WatchNetwork[] = Object.freeze(adapters.map(
