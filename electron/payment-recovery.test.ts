@@ -102,8 +102,11 @@ it("fails closed on corruption, switched accounts, key loss and manipulated expi
   expect(lost.mode).toBe("blocked");
   const changed = JSON.parse(original);
   changed.rows[0].expires++;
-  for (const bad of [JSON.stringify(changed), original.slice(0, -5)]) {
+  const expired = JSON.parse(original);
+  expired.rows[0].expires = now - 1;
+  for (const bad of [JSON.stringify(changed), JSON.stringify(expired), original.slice(0, -5)]) {
     writeFileSync(path, bad);
+    expirePayments(home);
     const reopened = new PaymentRecovery(home, owner, keyring);
     expect(reopened.open().transfers).toEqual([]);
     expect(reopened.mode).toBe("blocked");

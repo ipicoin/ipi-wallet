@@ -21,7 +21,7 @@ export async function bindRecovery(owner: string, connected: boolean): Promise<v
     <div class="transfer-detail">
       <p data-warning></p>
       <p>Keep this account’s pending IPI transfers and Checkout details encrypted on this computer.
-      Wallet removes each record when resolved or 30 days after submission, whichever comes first.
+      Wallet deletes each saved copy on resolution or 30 days after the attempt, whichever comes first.
       If closed, Wallet cleans up at next start.</p>
       <p>After restarting, connect the same card to check status without signing again.</p>
       <div class="inline-actions"><button type="button" class="button secondary"></button>

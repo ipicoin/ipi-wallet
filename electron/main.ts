@@ -1102,8 +1102,11 @@ handleIpc("payments:set-recovery", async (_, owner, enable) => {
   if (sendInProgress || !account.cardConnected || store !== paymentStore(owner)) {
     throw new Error("Connect the same card and wait for pending submissions to finish");
   }
-  if (enable) store.enable({ transfers: cardTransfers.pending(), checkouts: settlements.pending() });
-  else store.disable();
+  if (enable) {
+    store.enable({ transfers: cardTransfers.pending(), checkouts: settlements.pending() });
+    // An existing in-memory payment may already be close to expiry.
+    sweepRecovery();
+  } else store.disable();
   return store.mode;
 });
 

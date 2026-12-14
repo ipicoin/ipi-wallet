@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import {
   closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { validateIpiAddress } from "./addresses.js";
 import { checkoutEvidence } from "./checkout.js";
 import { CHAIN } from "./config.js";
@@ -27,17 +27,26 @@ function checkDirectory(folder: string, create: boolean): boolean {
   if (!lstatSync(folder, { throwIfNoEntry: false })) {
     if (!create) return false;
     mkdirSync(folder, { mode: 0o700 });
+    syncDirectory(dirname(folder));
   }
   const stat = lstatSync(folder);
   requireValid(stat.isDirectory() && stat.uid === process.geteuid?.() && (stat.mode & 0o777) === 0o700);
   return true;
 }
 
+// Detect corruption before the background sweep uses an expiry date without
+// opening a keyring. AES-GCM separately authenticates each row when restored.
+// A local writer can still delete or roll back an entire file.
+function checksum(path: string, file: FileData): string {
+  return createHash("sha256").update(basename(path)).update(JSON.stringify(file)).digest("hex");
+}
+
 function read(path: string): FileData {
   const stat = lstatSync(path);
   requireValid(stat.isFile() && stat.nlink === 1 && stat.size <= maxBytes &&
     stat.uid === process.geteuid?.() && (stat.mode & 0o777) === 0o600);
-  const file: FileData = JSON.parse(readFileSync(path, "utf8"));
+  const { digest, ...file }: FileData & { digest: string } = JSON.parse(readFileSync(path, "utf8"));
+  requireValid(checksum(path, file) === digest);
   requireValid(file.version === 1 && typeof file.key === "string" && Array.isArray(file.rows));
   for (const row of file.rows) requireValid(Number.isSafeInteger(row.expires) && typeof row.sealed === "string");
   return file;
@@ -49,7 +58,7 @@ function syncDirectory(folder: string): void {
 }
 
 function replace(folder: string, path: string, file: FileData) {
-  const data = JSON.stringify(file);
+  const data = JSON.stringify({ ...file, digest: checksum(path, file) });
   requireValid(Buffer.byteLength(data) <= maxBytes);
   const temp = path + "." + randomUUID() + ".tmp";
   try {
@@ -151,28 +160,32 @@ export class PaymentRecovery {
     try {
       if (checkDirectory(this.#folder, false) && lstatSync(this.#path, { throwIfNoEntry: false })) {
         const file = read(this.#path);
-        const live = file.rows.filter(row => row.expires > Date.now());
-        if (live.length !== file.rows.length) replace(this.#folder, this.#path, { ...file, rows: live });
         this.#checkKeyring();
         const key = Buffer.from(this.keyring.decryptString(keyringBytes(Buffer.from(file.key, "base64"))), "base64");
         try {
           requireValid(key.length === 32);
           const pending: Pending = { transfers: [], checkouts: [] };
-          for (const { expires, sealed } of live) {
+          const live: Row[] = [];
+          const now = Date.now();
+          for (const { expires, sealed } of file.rows) {
             const bytes = Buffer.from(sealed, "base64");
             const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
             decipher.setAAD(Buffer.from(this.#scope + expires));
             decipher.setAuthTag(bytes.subarray(12, 28));
             const row = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"));
             requireValid(row.createdAt + retentionMs === expires);
+            if (expires <= now) continue;
+            live.push({ expires, sealed });
             if ("result" in row) pending.checkouts.push(row);
             else pending.transfers.push(row);
           }
           const data = validate(pending, this.owner);
+          if (live.length !== file.rows.length) replace(this.#folder, this.#path, { ...file, rows: live });
           this.#mode = "on";
           return data;
         } finally { key.fill(0); }
       }
+      this.#mode = "off";
     } catch { this.#mode = "blocked"; }
     return { transfers: [], checkouts: [] };
   }
