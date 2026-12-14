@@ -101,3 +101,117 @@ it("matches the TronWeb address, raw transaction ID, bandwidth and full signed e
   expect(await result.submit()).toBe(txHash);
   expect(submitted).toEqual([{ transaction: wire }]);
 });
+
+it("rejects foreign keys, self transfers, non-Base58Check recipients and invalid amounts locally", async () => {
+  fixture();
+  expect(() => tronAddress(secp256k1.getPublicKey(secret, false))).toThrow("compressed");
+  await expect(prepareTron(recipient, key, sender, 1n)).rejects.toThrow("sender");
+  for (const invalid of ["T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb", recipient.slice(0, -1) + "1",
+    null, undefined, { address: recipient }, " " + recipient, sender, "41" + "12".repeat(20)]) {
+    await expect(prepareTron(sender, key, invalid, 1n)).rejects.toThrow(/TRON/);
+  }
+  for (const n of [-1n, 0n, 1n << 63n]) await expect(prepareTron(sender, key, recipient, n)).rejects.toThrow("amount");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("checks the entire genesis ID before disclosing an account", async () => {
+  const { state } = fixture();
+  state.genesis = "0".repeat(56) + "2b6653dc";
+  await expect(prepare()).rejects.toThrow("network");
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({ id_or_num: "0", detail: false });
+});
+
+it("refuses stale, malformed and nonexistent TAPOS blocks", async () => {
+  const { state } = fixture();
+  vi.setSystemTime(now + 31_000);
+  await expect(prepare()).rejects.toThrow("Stale");
+  vi.setSystemTime(now);
+  state.anchor.block_header.raw_data.timestamp++;
+  await expect(prepare()).rejects.toThrow("block ID");
+  state.anchor = block(false);
+  await expect(prepare()).rejects.toThrow("reference block");
+  state.anchor = block(true);
+  state.anchor.blockID = "";
+  await expect(prepare()).rejects.toThrow("block header");
+  expect(request.mock.calls.some(([url]) => url.endsWith("/getaccount"))).toBe(false);
+});
+
+it.each([
+  ["account missing", {}], ["wrong account", { address: sender }], ["contract", { address: recipient, type: "Contract" }],
+  ["malformed type", { address: recipient, type: null }], ["node error", { Error: "rejected" }],
+])("prevents activation and nonstandard recipients (%s)", async (_, destination) => {
+  const { state } = fixture();
+  state.destination = destination;
+  await expect(prepare()).rejects.toThrow(/TRON/);
+});
+
+type State = ReturnType<typeof fixture>["state"];
+const changes: [string, (state: State) => void][] = [
+  ["missing reference block", s => { s.anchor.blockID = ""; }],
+  ["replaced network", s => { s.genesis = "0".repeat(64); }],
+  ["sender mismatch", s => { s.current.address = recipient; }],
+  ["changed owner", s => { s.current.owner_permission.keys[0].address = recipient; }],
+  ["multisig owner", s => { s.current.owner_permission.threshold = 2; }],
+  ["changed active key", s => { s.current.active_permission[0].keys[0].address = recipient; }],
+  ["extra active key", s => { s.current.active_permission[0].keys.push({ address: recipient, weight: 1 }); }],
+  ["recipient disappeared", s => { s.destination = {}; }],
+  ["insufficient confirmed balance", s => { s.confirmed = Number(amount) + 266999; }],
+  ["insufficient spendable balance", s => { s.current.balance = Number(amount) + 266999; }],
+  ["unsafe balance", s => { s.current.balance = 2 ** 53; }],
+  ["changed bandwidth price", s => { s.price = 1001; }],
+  ["missing price", s => { s.price = 0; }],
+];
+it.each(changes)("revalidates before signing (%s)", async (_, change) => {
+  const { state, submitted } = fixture();
+  const plan = await prepare();
+  change(state);
+  await expect(plan.revalidate()).rejects.toThrow(/TRON|TRX/);
+  expect(submitted).toHaveLength(0);
+});
+
+it("caps bandwidth pricing and reserves the entire quote even if free bandwidth is available", async () => {
+  const { state } = fixture();
+  state.price = 1200;
+  await expect(prepare()).rejects.toThrow("wallet limit");
+  state.price = 1000;
+  state.confirmed = Number(amount) + 266999;
+  await expect(prepare()).rejects.toThrow("Insufficient");
+  state.confirmed++;
+  expect((await prepare()).fee).toBe(267000n);
+});
+
+it("refuses forged signatures and mutations after review", async () => {
+  fixture();
+  const plan = await prepare();
+  const signature = sign(plan.digest);
+  plan.digest.fill(0);
+  expect(() => plan.finalize(sign(plan.digest))).toThrow("signature");
+  expect(() => plan.finalize(new Uint8Array(64))).toThrow("signature");
+  expect(plan.finalize(signature).txHash).toBe(txHash);
+});
+
+it("expires 30 seconds before transaction expiry, including during card access or submission", async () => {
+  const { submitted } = fixture();
+  const plan = await prepare();
+  const signature = sign(plan.digest);
+  const signed = plan.finalize(signature);
+  vi.setSystemTime(now + 90_000);
+  await expect(plan.revalidate()).rejects.toThrow("expired");
+  expect(() => plan.finalize(signature)).toThrow("expired");
+  await expect(signed.submit()).rejects.toThrow("expired");
+  expect(submitted).toHaveLength(0);
+});
+
+it.each([
+  { result: true, code: "SUCCESS", txid: "ff".repeat(32) },
+  { result: true, code: "TAPOS_ERROR", txid: txHash },
+  { result: false, code: "SUCCESS", txid: txHash },
+  { result: true, code: "SUCCESS" },
+])("rejects ambiguous acknowledgements without another POST (%j)", async accepted => {
+  const { state, submitted } = fixture();
+  state.accepted = accepted;
+  const plan = await prepare();
+  await expect(plan.finalize(sign(plan.digest)).submit()).rejects.toThrow("Unconfirmed TRON");
+  expect(submitted).toEqual([{ transaction: wire }]);
+});

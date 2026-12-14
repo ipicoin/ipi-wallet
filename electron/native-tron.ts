@@ -84,7 +84,7 @@ function block(row: Record<string, unknown>): Block {
 
 function checkPermission(value: unknown, address: string, owner: boolean) {
   const p = record(value);
-  if ((owner && ((p.id ?? 0) !== 0 || (p.type ?? "Owner") !== "Owner")) ||
+  if ((owner && ((p.id !== undefined && p.id !== 0) || (p.type !== undefined && p.type !== "Owner"))) ||
       (!owner && (p.id !== 2 || p.type !== "Active")) ||
       p.threshold !== 1 || !Array.isArray(p.keys) || p.keys.length !== 1) {
     throw new Error("Unsupported TRON account permissions");
@@ -95,7 +95,7 @@ function checkPermission(value: unknown, address: string, owner: boolean) {
 
 async function account(address: string, solid: boolean, owner: boolean) {
   const result = await post(solid ? "/walletsolidity/getaccount" : "/wallet/getaccount", { address, visible: true });
-  if (result.address !== address || (result.type ?? "Normal") !== "Normal") {
+  if (result.address !== address || (result.type !== undefined && result.type !== "Normal")) {
     throw new Error("Only existing, activated ordinary TRON accounts are supported");
   }
   if (!owner) return 0n;
