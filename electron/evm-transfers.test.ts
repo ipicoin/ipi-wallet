@@ -154,3 +154,15 @@ it("refuses a balance-only network or unlisted contract before attempting a tran
   expect(request).not.toHaveBeenCalled();
   expect(sign).not.toHaveBeenCalled();
 });
+
+it("limits Polygon fee headroom and refuses to sign when the required fee exceeds the cap", async () => {
+  const { state, submitted } = fixture(137);
+  state.base = 250n * gwei;
+  const review = await transfers.review(account(137), recipient, "0.01");
+  expect(review.fee).toBe((21_000n * 500n * gwei).toString());
+  state.base = 475n * gwei + 1n;
+  await expect(transfers.execute(review.reviewId, account(137), sign)).rejects.toThrow("wallet limit");
+  await expect(transfers.review(account(137), recipient, "0.01")).rejects.toThrow("wallet limit");
+  expect(sign).not.toHaveBeenCalled();
+  expect(submitted).toHaveLength(0);
+});

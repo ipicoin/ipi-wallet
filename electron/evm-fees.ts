@@ -35,7 +35,12 @@ export async function evmFees(chainId: number, rpc: EvmRpc) {
   if (latest <= 0n || next <= 0n || priority <= 0n || priority > limits.maxTip * gwei) {
     throw new Error("EVM fee quote outside wallet limits");
   }
-  const price = 2n * next + priority;
-  if (price > limits.maxPrice * gwei) throw new Error("EVM maximum fee exceeds the wallet limit");
-  return { type: 2 as const, price, priority, required: next + priority };
+  const required = next + priority;
+  const ceiling = limits.maxPrice * gwei;
+  // Polygon can quote a 250 gwei base. Let only the optional headroom
+  // shrink under the cap, never the required fee or the priority payment.
+  const buffered = required + next;
+  const price = chainId === 137 && buffered > ceiling ? ceiling : buffered;
+  if (required > price || price > ceiling) throw new Error("EVM maximum fee exceeds the wallet limit");
+  return { type: 2 as const, price, priority, required };
 }
