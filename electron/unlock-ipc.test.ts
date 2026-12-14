@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { ContactKeys } from "./contact-record.js";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,17 +19,17 @@ async function wallet(operation = "verify-profile") {
   vi.resetModules();
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const frame = { url: "http://127.0.0.1:5173/" };
-  const invoke = async (name: string, ...args: unknown[]) =>
-    handlers.get(name)!({ senderFrame: frame, sender: { mainFrame: frame } }, ...args);
   const home = mkdtempSync(join(tmpdir(), "wallet-unlock-"));
   const app = Object.assign(new EventEmitter(), {
     getPath: () => home, isPackaged: false, requestSingleInstanceLock: () => true,
     enableSandbox: vi.fn(), whenReady: () => Promise.resolve(),
   });
   const window = Object.assign(new EventEmitter(), {
-    removeMenu: vi.fn(), loadURL: vi.fn(), isDestroyed: () => false,
-    webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), send: vi.fn(), isDestroyed: () => false }),
+    removeMenu: vi.fn(), loadURL: vi.fn(), isDestroyed: () => false, isFocused: vi.fn(() => true),
+    webContents: Object.assign(new EventEmitter(), { mainFrame: frame, setWindowOpenHandler: vi.fn(), send: vi.fn(), isDestroyed: () => false }),
   });
+  const invoke = async (name: string, ...args: unknown[]) =>
+    handlers.get(name)!({ senderFrame: frame, sender: window.webContents }, ...args);
   vi.doMock("electron", () => ({
     app, BrowserWindow: class { constructor() { return window; } }, powerMonitor: new EventEmitter(),
     safeStorage: {}, ipcMain: { handle: handlers.set.bind(handlers) },
@@ -39,21 +41,28 @@ async function wallet(operation = "verify-profile") {
   });
   const card = {
     initialized: operation !== "initialize-profile", profile: "secure-v3", reader: "test",
-    credentialSalt: salt, publicKey: key(1), security: { supported: true, state: "locked" },
+    credentialSalt: salt, publicKey: key(1), security: { supported: true, state: "locked", triesRemaining: 10, recoverySupported: true },
   };
   const waiting = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const actions: string[] = [];
+  const book = { state: "factory", contactless: false, salt: "04".repeat(16), tries: 10, revision: 0 };
+  const rows: { slot: number; blob: string }[] = [];
+  const argumentsSeen: string[][] = [];
   vi.doMock("node:child_process", () => ({
     spawn(_command: string, [, action]: string[]) {
       const stdin = new PassThrough();
       const stdout = new EventEmitter();
       const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new EventEmitter() });
-      stdin.once("data", async () => {
+      stdin.once("data", async (chunk: Buffer) => {
+        if (action.startsWith("contacts-")) argumentsSeen.push(JSON.parse(chunk.toString("utf8")));
         if (action !== "status-profile") actions.push(action);
         const reader = card.reader;
         if (action === "initialize-profile") card.initialized = true;
-        const reply = action === "verify-profile" ? { verified: true, reader }
+        if (action === "contacts-init") book.state = "active";
+        const reply = action === "contacts-info" || action === "contacts-init" ? book
+          : action === "contacts-list" ? { revision: book.revision, rows }
+          : action === "verify-profile" ? { verified: true, reader }
           : action === "change-password-profile" ? { changed: true, reader }
           : { ...card, publicKey: card.initialized ? card.publicKey : null };
         if (action === operation) {
@@ -67,7 +76,7 @@ async function wallet(operation = "verify-profile") {
     },
   }));
   await import("./main.js");
-  return { invoke, card, window, actions, waiting: waiting.promise, resume: release.resolve };
+  return { invoke, card, window, actions, book, rows, argumentsSeen, waiting: waiting.promise, resume: release.resolve };
 }
 
 it.each(["lock", "blur", "minimize", "key", "salt", "reader"])("does not restore authorization after a mid-verification %s change", async change => {
@@ -126,4 +135,44 @@ it("cancels a superseded unlock even if a newer request fails before verificatio
   ]);
   await expect(invoke("wallet:status")).resolves.toMatchObject({ account: { unlocked: false } });
   expect(actions).toEqual(["verify-profile"]);
+});
+
+it("enrolls only from the focused wallet and verifies IPI without starting a signing session", async () => {
+  const { invoke, card, window, book, actions, argumentsSeen } = await wallet("none");
+  const { account } = await invoke("wallet:status") as { account: { address: string } };
+  const enroll = () => invoke("card-contacts:initialize", account.address, book.salt, next, password, salt);
+  window.isFocused.mockReturnValueOnce(false);
+  await expect(enroll()).rejects.toThrow("Return to the wallet");
+  const original = card.publicKey;
+  card.publicKey = key(2);
+  await expect(enroll()).rejects.toThrow("Card changed");
+  expect(actions).toEqual(["contacts-info"]);
+  card.publicKey = original;
+  await expect(enroll()).resolves.toMatchObject({ rows: [] });
+  expect(actions.slice(1)).toEqual(["contacts-info", "verify-profile", "contacts-init", "contacts-list"]);
+  expect(argumentsSeen.every(args => args[0] === original && !args.includes(next) && !args.includes(password))).toBe(true);
+  await expect(invoke("wallet:status")).resolves.toMatchObject({ account: { unlocked: false } });
+  window.emit("blur");
+  expect(window.webContents.send).toHaveBeenCalledWith("card-contacts:locked");
+});
+
+it("accepts a full encrypted list above 64 KiB and invalidates the session on minimize", async () => {
+  const { invoke, card, window, rows, book, actions } = await wallet("none");
+  const { account } = await invoke("wallet:status") as { account: { address: string } };
+  const keys = new ContactKeys(card.publicKey, book.salt, next);
+  book.state = "active";
+  book.revision = 200;
+  for (let slot = 0; slot < 200; slot++) {
+    rows.push({ slot, blob: keys.seal(slot, {
+      id: randomUUID(), name: "Recipient " + slot, asset: "ethereum",
+      address: "0x" + (slot + 1).toString(16).padStart(2, "0").repeat(20),
+    }) });
+  }
+  keys.destroy();
+  expect(Buffer.byteLength(JSON.stringify(rows))).toBeGreaterThan(64 * 1024);
+  const result = await invoke("card-contacts:unlock", account.address, book.salt, next) as { session: string; rows: { id: string }[] };
+  expect(result.rows).toHaveLength(200);
+  window.emit("minimize");
+  await expect(invoke("card-contacts:remove", account.address, result.session, result.rows[0].id)).rejects.toThrow("locked");
+  expect(actions).toEqual(["contacts-list"]);
 });
