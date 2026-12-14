@@ -120,14 +120,26 @@ describe("native payments", () => {
     expect(() => mainnetReview({ ...payment, chain: "bitcoin" }, { ...account, chain: "bitcoin" },
       "rShop", "1.234567", xrp, 0)).toThrow();
   });
+  it("binds the exact public memo to the review and escapes its contents", () => {
+    const coin = nativeCoin("cosmos");
+    const memo = "Shop  <42>";
+    const row = { ...payment, coin: { native: coin.id, memo } };
+    expect(mainnetReview(row, account, "rShop", "1.234567", coin, undefined, memo))
+      .toContain("&quot;Shop  &lt;42&gt;&quot;");
+    for (const changed of [undefined, "Shop <42>", "Shop  <43>"]) {
+      expect(() => mainnetReview(row, account, "rShop", "1.234567", coin, undefined, changed)).toThrow("match");
+    }
+  });
   it("uses the ledger's units and distinguishes bandwidth estimates from maximum fees", () => {
     for (const coin of NATIVE_COINS) {
       const row = { ...payment, chain: coin.profile, coin: { native: coin.id } };
-      const amount = coin.decimals === 6 ? "1.234567" : "0.01234567";
+      const amount = coin.decimals === 6 ? "1.234567" : "0." + "1234567".padStart(coin.decimals, "0");
       const result = mainnetReview(row, { ...account, chain: coin.profile }, "rShop", amount, coin);
       expect(result).toContain(amount + " " + coin.symbol);
       expect(result).toContain(coin.id === "tron" ? "Estimated fee" : "Maximum fee");
-      expect(mainnetPanel(coin.profile, true, coin).includes('id="send-tag"')).toBe(coin.id === "xrp");
+      const form = mainnetPanel(coin.profile, true, coin);
+      expect(form.includes('id="send-tag"')).toBe(coin.id === "xrp");
+      expect(form.includes('id="send-memo"')).toBe(!!coin.cosmosChain);
     }
   });
 });

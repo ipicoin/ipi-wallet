@@ -37,6 +37,7 @@ const native = {
   tron:{profile:'ethereum',symbol:'TRX',fee:'267000',cost:'0.267',total:'1.267'},
   litecoin:{profile:'ethereum',symbol:'LTC',fee:'1410',cost:'0.0000141',total:'1.0000141'},
   dogecoin:{profile:'bitcoin',symbol:'DOGE',fee:'226000',cost:'0.00226',total:'1.00226'},
+  dash:{profile:'ethereum',symbol:'DASH',fee:'2260',cost:'0.0000226',total:'1.0000226'},
   cosmos:{profile:'ethereum',symbol:'ATOM',fee:'5000',cost:'0.005',total:'1.005',memo:'Order  42 <public>'},
   osmosis:{profile:'ethereum',symbol:'OSMO',fee:'20000',cost:'0.02',total:'1.02'},
 };

@@ -26,20 +26,20 @@ try {
   const catalog = await page.evaluate(() => window.ipiDesktop.assets.catalog());
   assert.equal(catalog.evm.length, 35);
   assert.equal(catalog.tokens.length, 190);
-  assert.equal(catalog.watch.length, 38);
+  assert.equal(catalog.watch.length, 63);
   assert.ok(catalog.watch.some(n => n.id === "solana"));
-  assert.equal(catalog.evm.filter(n => n.transfers).length, 5);
+  assert.equal(catalog.evm.filter(n => n.transfers).length, 18);
   assert.doesNotMatch(JSON.stringify(catalog), /https?:/);
   const gates = await page.evaluate(async () => {
     const { payments, assets } = window.ipiDesktop;
     return [
       await payments.mainnetEnabled({ chainId: 137, contract: null }),
       await payments.mainnetEnabled({ chainId: 1, contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7" }),
-      ...await Promise.all(["xrp", "tron", "litecoin", "dogecoin"].map(native => payments.mainnetEnabled({ native }))),
+      ...await Promise.all(["xrp", "tron", "litecoin", "dogecoin", "dash", "cosmos", "osmosis"].map(native => payments.mainnetEnabled({ native }))),
       typeof assets.evmBalance, typeof assets.watchBalance, typeof assets.solanaTokens, typeof assets.copyNative,
     ];
   });
-  assert.deepEqual(gates, [false, false, false, false, false, false, "function", "function", "function", "function"]);
+  assert.deepEqual(gates, [...Array(9).fill(false), "function", "function", "function", "function"]);
   for (const id of ["contacts", "checkout", "send-card"]) {
     await page.locator('[data-view="' + id + '"]').click({ timeout: 4000 });
     assert.match(await page.locator("#view-root").innerText(), /Card/i);
@@ -49,9 +49,10 @@ try {
   assert.equal(await page.locator("#asset-check").isDisabled(), true);
   assert.equal(await page.locator("#asset-transfer").count(), 0);
   await page.locator('[data-filter="preview"]').click();
-  assert.equal(await page.locator('[data-network]').count(), 9);
-  for (const id of ["xrp", "tron", "litecoin", "dogecoin"]) {
-    await page.locator('[data-network="' + id + '"]').click();
+  const accounts = page.locator('[data-network][data-mode="card"]');
+  assert.equal(await accounts.count(), 68);
+  for (const button of await accounts.all()) {
+    await button.click({ timeout: 3000 });
     assert.match(await page.locator("#native-address").innerText(), /Open the matching card/);
     assert.equal(await page.locator("#asset-check").isDisabled(), true);
     assert.equal(await page.locator("#native-copy, #native-show, #asset-transfer").count(), 0);
