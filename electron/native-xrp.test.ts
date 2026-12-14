@@ -86,8 +86,7 @@ it.each([
   const { submissions, ledger } = fixture();
   const plan = await prepare(tag);
   expect(plan).toMatchObject({ fee: 10n, recipient, spendKey: "xrpl:0:" + sender + ":12345" });
-  expect(plan.details[0]).toContain(String(tag ?? "None"));
-  expect(plan.details[1]).toContain("1400000 drops");
+  expect(plan.details[0]).toContain("1400000 drops");
   expect(Buffer.from(plan.digest).toString("hex")).toBe(digest);
   ledger.seq++;
   await plan.revalidate();

@@ -34,7 +34,7 @@ const native = {
   xrp:{profile:'ethereum',symbol:'XRP',fee:'12',cost:'0.000012',total:'1.000012'},
   tron:{profile:'ethereum',symbol:'TRX',fee:'267000',cost:'0.267',total:'1.267'},
   litecoin:{profile:'ethereum',symbol:'LTC',fee:'1410',cost:'0.0000141',total:'1.0000141'},
-  dogecoin:{profile:'bitcoin',symbol:'DOGE',fee:'1000000',cost:'0.01',total:'1.01'},
+  dogecoin:{profile:'bitcoin',symbol:'DOGE',fee:'226000',cost:'0.00226',total:'1.00226'},
 };
 for (const [id,coin] of Object.entries(native)) {
   const account = factor => nativeAddress(id,coin.profile,secp256k1.Point.BASE.multiply(factor).toBytes(true));

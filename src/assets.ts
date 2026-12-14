@@ -11,6 +11,12 @@ type Token = AssetCatalog["tokens"][number];
 type Snapshot = { network: Network; currency: string; input: string; amount: string; time: string };
 const key = (n: Network) => "chainId" in n ? "evm-" + n.chainId : n.id;
 
+export function supportsReview(profile: ChainAccountStatus): boolean {
+  return profile.initialized && !!profile.publicKey && !!profile.address && !!profile.credentialSalt &&
+    profile.profile === profile.chain + "-mainnet-v2" && profile.security.supported &&
+    profile.security.recoverySupported && profile.security.state !== "blocked";
+}
+
 function tokensFor(catalog: AssetCatalog, network: CardNetwork) {
   return catalog.tokens.filter(t => t.chainId === network.chainId).sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
@@ -59,7 +65,7 @@ export async function bindAssets(
     if (!owner || !address) return;
     const profile = "id" in asset ? { ...profiles[asset.profile], address } : ethereum;
     root.innerHTML = `<button type="button" class="text-button" id="assets-back">← Networks &amp; tokens</button>
-      ${mainnetPanel(profile.chain, connected && profile.initialized, asset)}`;
+      ${mainnetPanel(profile.chain, connected && supportsReview(profile), asset)}`;
     root.querySelector<HTMLButtonElement>("#assets-back")!.onclick = () => explore();
     void bindMainnet(owner, profile, explore, () => { snapshots = []; }, asset);
     root.scrollIntoView({ block: "nearest" });
@@ -98,6 +104,7 @@ export async function bindAssets(
     const card = coin && selected !== "watch" ? coin : undefined;
     const address = evm ? evmAddress : card ? addresses[card.id] : undefined;
     const payable = evm ? network.transfers && (selected === "native" || !!preset) : !!card;
+    const ready = supportsReview(card ? profiles[card.profile] : ethereum);
     const needsCard = !owner || ((evm || !!card) && !address);
     const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
     panel.innerHTML = `
@@ -132,7 +139,7 @@ export async function bindAssets(
         <button id="asset-check" class="button primary" ${needsCard ? "disabled" : ""}>Check balance</button>
         ${needsCard ? '<button type="button" class="button secondary" id="asset-card">Open IPI Card →</button>' : ""}
         ${!evm && network.id === "solana" ? `<button id="solana-tokens" class="button secondary" type="button" ${needsCard ? "disabled" : ""}>Check SPL tokens</button>` : ""}
-        ${payable && address ? '<button type="button" id="asset-transfer" class="button secondary">Transfer details →</button>' : ""}
+        ${payable && ready && address ? '<button type="button" id="asset-transfer" class="button secondary">Transfer details →</button>' : ""}
       </div>
       <p class="asset-privacy">Checking shares this public address with the selected network provider.</p>
       </form>`;
@@ -148,6 +155,10 @@ export async function bindAssets(
       details();
       panel.querySelector("select")?.focus();
     };
+    if (payable && address && !ready) {
+      form.querySelector("[data-enabled]")!.textContent =
+        "This profile cannot sign. Check its recovery support and status on IPI Card. Avoid deposits.";
+    }
     const transfer = form.querySelector<HTMLButtonElement>("#asset-transfer");
     if (transfer && payable && address && (evm || card)) {
       const asset = evm ? currency(network, preset) : card!;
@@ -157,11 +168,12 @@ export async function bindAssets(
       void window.ipiDesktop.payments.mainnetEnabled(selection)
         .then(enabled => {
           if (!form.isConnected) return;
-          if (!enabled) {
+          if (!connected) {
+            mode.textContent = "Connect the matching card to prepare a transfer.";
+            transfer.textContent = "Session activity →";
+          } else if (!enabled) {
             mode.textContent = "Preview only. Sending this asset is disabled on this installation.";
             transfer.textContent = "Preview transfer →";
-          } else if (!connected) {
-            mode.textContent = "Connect the matching card to prepare a transfer.";
           } else {
             mode.textContent = "Real funds. Verify the network and asset before transferring.";
           }

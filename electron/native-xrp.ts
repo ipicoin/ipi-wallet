@@ -180,7 +180,6 @@ export async function prepareXrp(
   return {
     recipient, fee, digest: Uint8Array.from(digest), spendKey: `xrpl:0:${sender}:${sequence}`,
     details: [
-      `Destination tag · ${tag ?? "None"}`,
       `Account reserve · ${reserve} drops · Sequence ${sequence} · Last ledger ${last}`,
     ],
     async revalidate() {
