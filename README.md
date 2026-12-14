@@ -158,35 +158,44 @@ controller, amount and recipient remain public and traceable through the
 
 ## Networks & tokens
 
-Search by network name, ticker, chain ID or full token contract. With a card
-session open, **Check balance** queries the selected provider. **Recent checks**
-keeps up to 20 results until you leave the view or switch cards.
+Open **Networks & tokens → Card** to find the **68 network entries** with
+a transfer preview. Search by ticker, network, chain ID or full token contract.
+Select a network and, where offered, **My card**. Verify the network before
+using **Copy address** or **Show QR**. The QR contains only the address.
 
-| Selection | What the wallet supports |
+**Check balance** contacts the provider for the selected network. **Recent checks**
+keeps up to 20 results until you leave the view or switch cards. Use
+**Preview transfer** to review the recipient, amount and network fee.
+**Prepare transfer** appears when signing is enabled for the selected asset.
+
+| Catalogue | How to use it |
 | --- | --- |
-| [35 EVM networks](docs/EVM-NETWORKS.md) | One Ethereum profile address across separate ledgers. Choosing a network requires no new key. |
-| [190 ERC-20 deployments on 31 networks](docs/TOKENS.md) | Listed contracts can share a ticker. **Other ERC-20 contract** checks a custom token in view-only mode. |
-| [XRP](docs/XRP.md), [TRX](docs/TRON.md), [LTC and DOGE](docs/LTC-DOGE.md) | **My card** provides a local address, copy, QR and transfer preview. XRP, TRX and LTC use the Ethereum key. DOGE uses the Bitcoin key. |
-| [38 external address readers](docs/WATCH-NETWORKS.md) | Inspect an existing public address without spending access. The count includes the four networks with **My card** mode. |
-| [Solana](docs/SOLANA.md) | Check SOL or select **Check SPL tokens** for balances by mint, including Token-2022. Solana requires Ed25519 signatures. Current card profiles support secp256k1 ECDSA only. |
+| Bitcoin | Use the Bitcoin profile here or under **Send from card**. |
+| [35 EVM networks](docs/EVM-NETWORKS.md) | The same Ethereum address works on separate ledgers. **18** support transfers and **17** offer balance checks only. |
+| [190 ERC-20 deployments on 31 networks](docs/TOKENS.md) | **126** support transfers. Verify the full contract even when tickers match. Custom contracts are view-only. |
+| [44 Cosmos SDK networks](docs/COSMOS-NETWORKS.md) | Select the chain ID for a Bech32 address and a native transfer on that chain. Check the recipient’s public memo requirements. |
+| [XRP](docs/XRP.md), [TRX](docs/TRON.md), [LTC, DOGE](docs/LTC-DOGE.md) and [DASH](docs/DASH.md) | Switch between the card account and an external public address. |
+| [63 external address readers](docs/WATCH-NETWORKS.md) | **Watch** covers 49 networks also available in **My card** and 14 watch-only entries. External addresses have no signing rights. |
+| [Solana](docs/SOLANA.md) | Inspect SOL, SPL and Token-2022 balances by mint. Solana requires Ed25519 signatures. Current card profiles support secp256k1 ECDSA only. |
 
-**Avoid deposits on balance-only networks.** Displaying an address does
-not create an account on-chain. Wallet has no bridge, swap or automatic
-conversion. Verify the chain ID and full contract independently. Reusing a
-key links activity across networks and losing it affects every related account.
+**Avoid deposits on balance-only networks.** The 99 entries in **All** share
+card profiles or rely on external addresses. The Ethereum key controls EVM,
+Cosmos SDK, XRP, TRX, LTC and DASH accounts. The Bitcoin key controls BTC and
+DOGE. Reusing a key links activity across networks. Losing it affects every
+associated account. Displaying an address does not create an account on-chain.
+Wallet has no bridge, swap or automatic conversion.
 
 ### Mainnet previews and signing limits
 
-Use **Preview** to find nine networks in the catalogue. Bitcoin is separate
-under **Send from card**, which also offers ETH. Signing requires a connected,
-initialized profile with recovery support, a fresh review and password
-approval. A mainnet review expires within 90 seconds.
+Signing requires a connected, initialized profile with recovery support,
+a fresh review and password approval. A mainnet review expires within 90 seconds.
 
 | Asset | Transfer limits |
 | --- | --- |
-| BTC, LTC, DOGE | One confirmed input must cover the amount and fee. Use native SegWit P2WPKH for BTC, lowercase `ltc1q` for LTC or a `D` address for DOGE. |
+| BTC, LTC, DOGE, DASH | One confirmed input must cover the amount and fee. Use native SegWit P2WPKH for BTC, lowercase `ltc1q` for LTC, a `D` address for DOGE or an `X` address for DASH. |
 | XRP, TRX | Both accounts must exist. Verify the XRP classic address and destination tag. Zero and an omitted tag differ. TRX has no memo support and bandwidth estimates cannot cap the fee. |
-| Ethereum, Polygon PoS, Avalanche C-Chain, Gnosis, BNB Smart Chain | Native transfers to ordinary accounts and [83 eligible ERC-20 deployments](docs/TOKENS.md). Tokens require successful simulation and enough native currency for gas. |
+| [Eligible EVM networks](docs/EVM-NETWORKS.md#transfer-coverage) | Native payments between ordinary accounts and listed ERC-20 transfers. Tokens require successful simulation and enough native currency for gas. |
+| Cosmos SDK | A funded ordinary account and successful simulation are required. The provider sees the amount, recipient and optional memo before signing. No IBC transfers. |
 
 All switches default to off. **Keep signing disabled for tests.** Setting
 these environment variables at launch permits real mainnet transactions.
@@ -195,7 +204,8 @@ these environment variables at launch permits real mainnet transactions.
 | --- | --- |
 | BTC and native ETH on Ethereum | `IPI_WALLET_MAINNET_SEND=1` |
 | Other supported EVM transfers, including Ethereum tokens | `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_MULTICHAIN_SEND=1` |
-| XRP, TRX, LTC and DOGE | `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_NATIVE_SEND=1`. LTC and DOGE also require `IPI_WALLET_BLOCKCYPHER_TOKEN` for broadcast. |
+| XRP, TRX, LTC, DOGE and DASH | `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_NATIVE_SEND=1`. LTC, DOGE and DASH also require `IPI_WALLET_BLOCKCYPHER_TOKEN` for broadcast. |
+| Cosmos SDK | `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_COSMOS_SEND=1` |
 
 Check confirmation independently before retrying. The
 [offline card test](docs/NATIVE-CARD-TEST.md) verified synthetic XRP, TRX, LTC and DOGE

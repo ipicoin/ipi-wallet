@@ -1,7 +1,7 @@
 # Public address balances
 
 The **Watch** filter opens external address mode. For [XRP](XRP.md),
-[TRX](TRON.md), [LTC and DOGE](LTC-DOGE.md) and the [supported Cosmos SDK
+[TRX](TRON.md), [LTC and DOGE](LTC-DOGE.md), [DASH](DASH.md) and the [supported Cosmos SDK
 mainnets](COSMOS-NETWORKS.md), **My card** switches to the address derived
 from your card. For [Solana](SOLANA.md), use
 **Check SPL tokens** separately to look up token accounts by owner.

@@ -2,17 +2,16 @@
 
 ## Unreleased
 
-- Add XRP, TRX, LTC and DOGE card addresses, receiving QR codes, transaction
-  previews and separately gated payments. Record the [offline hardware
-  checks](docs/NATIVE-CARD-TEST.md) and profile sharing.
-- Add public SPL and Token-2022 balances by mint. Solana stays read-only.
-- Filter the network catalogue by transfer preview support.
-
-- Add Networks & tokens with 35 EVM networks, 190 ERC-20 entries, custom
-  contract balance checks and 38 external address readers. Keep recent
-  balance checks in the current view only.
-- Preview native transfers and eligible listed ERC-20s on five EVM networks.
-  Require a second launch switch to sign newly supported assets.
+- Select Bitcoin, 18 EVM networks, 44 Cosmos SDK mainnets, XRP, TRX,
+  LTC, DOGE and DASH from **Card**. Copy a local address, show a QR code,
+  review a payment and check the signing status. See [profile sharing
+  and limits](README.md#networks--tokens) and [offline card checks](docs/NATIVE-CARD-TEST.md).
+- Support public Cosmos memos and separate opt-in for native bank transfers.
+- Check 190 preset ERC-20 deployments across 31 networks and custom tokens
+  across 35 EVM networks. Enable previews for 126 presets.
+- Add 63 external address readers with recent checks kept in the current
+  view only. Solana stays read-only and supports SPL and Token-2022 by mint.
+- License IPI Wallet under GNU AGPL version 3 only and add a new README icon.
 
 - Add optional 30-day encrypted recovery for pending IPI transfers and Checkout
   purchases, including read-only status checks after restart.
