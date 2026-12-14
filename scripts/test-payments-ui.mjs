@@ -3,13 +3,27 @@ import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { bech32 } from '@scure/base';
+import { base58, bech32 } from '@scure/base';
 import qr from 'qrcode';
 
 const dist = resolve(import.meta.dirname, "../dist");
 const out = resolve(import.meta.dirname, "../out/preview");
 mkdirSync(out, { recursive: true });
-if (!existsSync(join(dist, "index.html"))) throw new Error("Run npm run build first");
+if (!existsSync(join(dist, "index.html")) || !existsSync(resolve(dist, "../dist-electron/evm-networks.js"))) {
+  throw new Error("Run npm run build first");
+}
+const { EVM_NETWORKS } = await import('../dist-electron/evm-networks.js');
+const { supportsTransfers } = await import('../dist-electron/evm-fees.js');
+const { TOKEN_PRESETS } = await import('../dist-electron/erc20.js');
+const { WATCH_NETWORKS } = await import('../dist-electron/watch-networks.js');
+const catalog = {
+  evm:EVM_NETWORKS.map(({name,chainId,symbol})=>({name,chainId,symbol,transfers:supportsTransfers(chainId)})),
+  tokens:TOKEN_PRESETS,watch:WATCH_NETWORKS,
+};
+const usdc = catalog.tokens.find(row=>row.chainId===137 && row.symbol==='USDC');
+assert.ok(usdc);
+const customContract = '0x'+'34'.repeat(20);
+const solanaAddress = base58.encode(Buffer.alloc(32,7));
 const hash = '1234567890ABCDEF'.repeat(4);
 const recipient = 'ipi1qvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcr9f78gm';
 const one = '0.000000000000000001';
@@ -51,13 +65,16 @@ const chunks = encoded.match(/.{1,600}/g);
 const parts = chunks.map((s,i)=>'IPIQR3:'+checksum+':'+(i+1)+'/'+chunks.length+':'+s);
 const ipiUri='ipi:'+recipient+'?chain=ipi-testnet-1&amount='+one;
 const png = async (value,i) => ({name:'part-'+i+'.png',mimeType:'image/png',buffer:await qr.toBuffer(value,{scale:7,margin:4})});
-await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encoded,hash})=>{
-  const stats = window.paymentStats = {pages:[],saves:0,removes:0,previews:[],mainnetSends:0,ipiSends:0,reviews:0,signs:0,checks:0,errors:[]};
+await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encoded,hash,catalog,usdc,customContract,solanaAddress})=>{
+  const stats = window.paymentStats = {pages:[],saves:0,removes:0,previews:[],assetReads:[],mainnetSends:0,ipiSends:0,reviews:0,signs:0,checks:0,errors:[]};
   const guard = (ok,msg) => {if(!ok){stats.errors.push(msg); throw new Error(msg);}};
   const security={supported:true,state:'locked',triesRemaining:10,retryLimit:10,recoverySupported:true,recoveryTriesRemaining:10,recoveryRetryLimit:10};
   const account={exists:true,installed:true,cardConnected:true,address:sender,publicKey:'03'+'12'.repeat(32),reader:'Simulator',profile:'secure-v3',credentialSalt:'10'.repeat(16),security,unlocked:false};
   const chain=(name,address)=>({...account,exists:undefined,chain:name,initialized:true,authCounter:0,profile:name+'-mainnet-v2',address});
   const chains={ethereum:chain('ethereum','0x'+'23'.repeat(20)),bitcoin:chain('bitcoin',btcFrom)};
+  const polygon=catalog.evm.find(row=>row.chainId===137);
+  const currency={chainId:137,name:polygon.name,nativeSymbol:polygon.symbol};
+  const isUsdc=target=>target?.chainId===137 && target.contract===usdc.contract;
   const node={online:true,height:12345,error:null};
   const book=[{id:'one',name:'Demo shop',asset:'ipi',address:recipient},{id:'two',name:'BTC example',asset:'bitcoin',address:btcTo}];
   const contacts = async owner=>{guard(owner===sender,'wrong contact owner');return structuredClone(book);};
@@ -103,6 +120,29 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     },
     reviewSend:async()=>guard(false,'QR or contact started an IPI review automatically'),
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
+    assets:{
+      catalog:async()=>structuredClone(catalog),
+      evmBalance:async(owner,address,target)=>{
+        guard(owner===sender && address===chains.ethereum.address && target.chainId===137,'wrong EVM account');
+        const base={...currency,address,contract:target.contract};
+        if(target.contract===null){
+          stats.assetReads.push('POL');
+          return new Promise(resolve=>{window.finishAsset=()=>resolve({...base,known:true,symbol:'POL',decimals:18,balance:'9000000000000000000'});});
+        }
+        if(target.contract===customContract){
+          stats.assetReads.push('custom');
+          return {...base,known:false,symbol:'DEMO',decimals:8,balance:'300000001'};
+        }
+        guard(isUsdc(target),'wrong EVM token');
+        stats.assetReads.push('USDC');
+        return {...base,...usdc,known:true,balance:'12500001'};
+      },
+      watchBalance:async(owner,id,address)=>{
+        guard(owner===sender && id==='solana' && address===solanaAddress,'wrong watch address or network');
+        stats.assetReads.push(id);
+        return {id,address,balance:'2000000001'};
+      },
+    },
     payments:{
       recovery:async owner=>{guard(owner===sender,'wrong recovery owner');return recovery;},
       setRecovery:async(owner,enabled)=>{
@@ -122,11 +162,18 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
         return contacts(owner);
       },
       removeContact:async(owner,id)=>{guard(id==='three','wrong removal');stats.removes++;book.splice(book.findIndex(c=>c.id===id),1);return contacts(owner);},
-      mainnetEnabled:async()=>false,
-      mainnetHistory:async()=>[],
+      mainnetEnabled:async target=>{window.previewTarget=target;return false;},
+      mainnetHistory:async(chain,target)=>{window.historyTarget={chain,target};return [];},
       executeMainnet:async()=>{stats.mainnetSends++;guard(false,'attempted to sign in preview mode');},
-      reviewMainnet:async(chain,to,amount)=>{
+      reviewMainnet:async(chain,to,amount,target)=>{
         const isEth=chain==='ethereum';
+        if(target){
+          guard(isEth && isUsdc(target) && to===eth && amount==='1.000001','wrong token preview');
+          stats.previews.push('polygon-usdc');
+          return {reviewId:crypto.randomUUID(),expiresAt:new Date(Date.now()+60000).toISOString(),chain,sender:chains.ethereum.address,
+            asset:{...currency,...usdc},recipient:to,amount:'1000001',fee:'1875000000000000',total:'1875000000000000',
+            details:['EIP-1559 · Chain ID 137 · Nonce 7 · Gas limit 62500','Max fee 30000000000 wei/gas · Priority fee 25000000000 wei/gas']};
+        }
         guard(to===(isEth?eth:btcTo) && amount==='0.01','wrong mainnet review');
         stats.previews.push(chain);
         return {reviewId:crypto.randomUUID(),expiresAt:new Date(Date.now()+60000).toISOString(),chain,sender:chains[chain].address,
@@ -150,7 +197,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       },
     },
   };
-},{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),checkout,encoded,hash});
+},{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),checkout,encoded,hash,catalog,usdc,customContract,solanaAddress});
 const $=s=>page.locator(s);
 const nav=view=>$('[data-view="'+view+'"]').click();
 const click=(s,label)=>$(s).getByRole('button',{name:label,exact:true}).click();
@@ -159,7 +206,8 @@ const checkText=async(s,expected)=>{await $(s).filter({hasText:expected}).first(
 const stats=()=>page.evaluate(()=>window.paymentStats);
 const take=async(name,s)=>{
   if(s) await show(s);
-  await page.screenshot({path:join(out,'payments-'+name+'.png'),animations:'disabled'});
+  const suffix=process.env.THEME==='light' && name.startsWith('assets')?'-light':'';
+  await page.screenshot({path:join(out,'payments-'+name+suffix+'.png'),animations:'disabled'});
 };
 let step='';
 const stage=s=>{step=s;console.log('Checking '+step);};
@@ -303,6 +351,86 @@ try {
   await $('[data-id="one"] [data-action=send]').click();
   await $('#send-amount').waitFor();
   assert.equal(await $('#send-recipient').inputValue(),recipient);
+  stage('asset catalogue, custom token and delayed Polygon balance');
+  await nav('assets');
+  await show('#network-search');
+  assert.equal(await $('#assets [data-network]').count(),catalog.evm.length+catalog.watch.length);
+  await take('assets','#network-search');
+  await $('#assets [data-filter=watch]').click();
+  assert.equal(await $('#assets [data-network]').count(),catalog.watch.length);
+  await $('#assets [data-filter=evm]').click();
+  assert.equal(await $('#assets [data-network]').count(),catalog.evm.length);
+  await $('#assets [data-filter=all]').click();
+  await $('#network-search').fill(usdc.contract);
+  await $('[data-network="evm-137"]').click();
+  assert.equal(await $('#asset-currency').inputValue(),usdc.contract);
+  await $('#network-search').fill('polygon');
+  await $('[data-network="evm-137"]').click();
+  assert.equal(await $('#asset-currency').inputValue(),'native');
+  assert.equal(await $('[data-network="solana"]').isVisible(),false);
+  await $('#asset-currency').selectOption('custom');
+  await $('#asset-contract').fill(customContract);
+  assert.equal(await $('#asset-transfer').count(),0);
+  assert.deepEqual((await stats()).assetReads,[]);
+  await $('#asset-check').click();
+  await checkText('#asset-balance','3.00000001 DEMO · Unverified token');
+  assert.equal(await $('#asset-transfer').count(),0);
+  await take('assets-custom','#asset-balance');
+  await $('#asset-currency').selectOption('native');
+  assert.deepEqual((await stats()).assetReads,['custom']);
+  await $('#asset-check').click();
+  await page.waitForFunction(()=>typeof window.finishAsset==='function');
+  await $('#asset-currency').selectOption(usdc.contract);
+  assert.deepEqual((await stats()).assetReads,['custom','POL']);
+  await $('#asset-check').click();
+  await checkText('#asset-balance','12.500001 USDC');
+  await page.evaluate(()=>window.finishAsset());
+  await checkText('#asset-balance','12.500001 USDC');
+  assert.equal(await $('#assets [data-check]').count(),2);
+  await take('assets-polygon','#asset-balance');
+  stage('Polygon USDC fee preview without signing');
+  await $('#asset-transfer').click();
+  await checkText('#mainnet [data-mode]','Preview only');
+  const target={chainId:137,contract:usdc.contract};
+  assert.deepEqual(await page.evaluate(()=>window.previewTarget),target);
+  assert.deepEqual(await page.evaluate(()=>window.historyTarget),{chain:'ethereum',target});
+  await checkText('#mainnet',usdc.contract);
+  await $('#send-recipient').fill(eth);
+  await $('#mainnet-form [name=amount]').fill('1.000001');
+  await click('#mainnet-form','Review USDC transfer');
+  for(const detail of [usdc.contract,'Chain ID 137','1.000001 USDC','0.001875 POL','Native debit up to']){
+    await checkText('#mainnet .review',detail);
+  }
+  assert.equal(await $('#mainnet input[type=password], #mainnet .authorize-payment').count(),0);
+  assert.equal((await stats()).mainnetSends,0);
+  await take('assets-usdc-preview','#mainnet .review');
+  await $('#assets-back').click();
+  stage('balance-only EVM network and Solana public address');
+  await page.setViewportSize({width:1040,height:840});
+  await $('#network-search').fill('base');
+  await $('[data-network="evm-8453"]').click();
+  assert.equal(await $('#asset-transfer').count(),0);
+  await $('#network-search').fill('SOL');
+  await $('[data-network="solana"]').click();
+  assert.equal(await $('[data-network="evm-137"]').isVisible(),false);
+  await checkText('[data-network-details]','WATCH ONLY');
+  await $('#watch-address').fill(solanaAddress);
+  assert.equal(await $('#asset-transfer').count(),0);
+  assert.deepEqual((await stats()).assetReads,['custom','POL','USDC']);
+  await $('#asset-check').click();
+  await checkText('#asset-balance','2.000000001 SOL');
+  assert.equal(await $('#asset-transfer').count(),0);
+  await take('assets-solana','[data-network-details]');
+  stage('asset snapshots only refill inputs and stay local to the view');
+  assert.equal(await $('#assets [data-check]').count(),3);
+  await $('#assets [data-check]').filter({hasText:'DEMO'}).click();
+  assert.equal(await $('#asset-contract').inputValue(),customContract);
+  assert.equal(await $('#asset-balance').textContent(),'');
+  await nav('contacts');
+  await nav('assets');
+  await show('#network-search');
+  assert.equal(await $('#assets [data-check]').count(),0);
+  assert.deepEqual((await stats()).assetReads,['custom','POL','USDC','solana']);
   stage('multipart checkout images, explicit authorization and settlement');
   await page.setViewportSize({width:1040,height:700});
   await nav('checkout');
@@ -332,7 +460,8 @@ try {
   await checkText('[data-recovery] summary','recovery is off');
   assert.deepEqual(await page.evaluate(()=>window.recoveryChoices),[true,false]);
   const final=await stats();
-  assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin'],mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});
+  assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin','polygon-usdc'],
+    assetReads:['custom','POL','USDC','solana'],mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});
   assert.deepEqual(failures,[]);
   console.log('Offline Chromium payments smoke passed', final);
 } catch(error) {
