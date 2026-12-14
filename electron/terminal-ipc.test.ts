@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bech32 } from "@scure/base";
-import { afterEach, expect, it, vi } from "vitest";
-import { Settlements } from "./settlement.js";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { testKeyring } from "./fixtures/keyring.js";
+import { PaymentRecovery } from "./payment-recovery.js";
 import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 import type { CheckoutReview } from "./wallet-types.js";
@@ -39,16 +41,19 @@ async function terminalFixture(buyer: string): Promise<Fixture> {
   } finally { socket.destroy(); }
 }
 
-it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the native Go terminal request once over Checkout V2 IPC", async () => {
+it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the Go Checkout V2 request once and restores it after a lost POST reply", async () => {
   const output = process.env.IPI_TEST_SIGNED_MSG_SEND!;
   vi.useFakeTimers({ toFake: ["Date"] });
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const frame = { url: "http://127.0.0.1:5173/" };
   const invoke = async (name: string, ...args: unknown[]) =>
     handlers.get(name)!({ senderFrame: frame, sender: { mainFrame: frame } }, ...args);
+  const profile = mkdtempSync(join(tmpdir(), "wallet-checkout-"));
+  onTestFinished(() => rmSync(profile, { recursive: true, force: true }));
+  const safeStorage = testKeyring();
   vi.doMock("electron", () => ({
-    safeStorage: {},
-    app: { getPath: () => dirname(output), isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
+    safeStorage,
+    app: { getPath: () => profile, isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
     ipcMain: { handle: handlers.set.bind(handlers) },
   }));
 
@@ -79,7 +84,6 @@ it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the native Go terminal re
       return child;
     },
   }));
-  const submitted = vi.spyOn(Settlements.prototype, "submit");
   await import("./main.js");
 
   const { account_number, sequence, balance, now, raw, ordering, responses } = await terminalFixture(buyer);
@@ -98,6 +102,8 @@ it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the native Go terminal re
 
   const review = (input: string) => invoke("checkout:review", input) as Promise<CheckoutReview>;
   const pair = await review(ordering);
+  expect(await invoke("payments:recovery", buyer)).toBe("off");
+  expect(await invoke("payments:set-recovery", buyer, true)).toBe("on");
   expect(pair.request.products.map(p => p.product_id)).toEqual(["z-unit", "a-unit"]);
   expect(pair.request.total_amount).toBe("9007199254740994");
   expect(pair.request.card_read_counter).toBe("18446744073709551615");
@@ -112,18 +118,39 @@ it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the native Go terminal re
   expect(fresh.request).toMatchObject({ buyer, total_amount: price, card_read_counter: "9007199254740995" });
   expect(fresh.total).toBe((BigInt(price) + BigInt(CHAIN.feeBase)).toString());
   const outcome = await invoke("checkout:execute", fresh.reviewId, "00".repeat(32), salt);
+  await expect(review(raw)).rejects.toThrow(/already submitted/);
   const posts = request.mock.calls.filter(([, init]) => init?.method === "POST");
   expect(posts).toHaveLength(1);
   expect(posts[0][0]).toBe(txUrl);
   const txBytes = JSON.parse(String(posts[0][1]?.body)).tx_bytes;
   const txHash = createHash("sha256").update(Buffer.from(txBytes, "base64")).digest("hex").toUpperCase();
   expect(outcome).toMatchObject({ state: "pending", txHash, checkoutId: fresh.request.checkout_id });
-  await expect(review(raw)).rejects.toThrow(/already submitted/);
   expect(signed).toHaveLength(1);
 
-  const pending = submitted.mock.instances[0].pending();
-  expect(pending).toHaveLength(1);
-  expect(pending[0].request).not.toHaveProperty("terminal_signature");
+  // Restart the main process with only the temporary profile and test keyring.
+  const submitted = request.mock.calls.length;
+  handlers.clear();
+  vi.resetModules();
+  await import("./main.js");
+  await expect(invoke("checkout:history", buyer)).rejects.toThrow(/changed/);
+  expect(await invoke("security:lock")).toMatchObject({ unlocked: false });
+  expect(await invoke("payments:recovery", buyer)).toBe("on");
+  expect(await invoke("checkout:history", buyer)).toEqual([outcome]);
+  await expect(invoke("checkout:execute", fresh.reviewId, "00".repeat(32), salt)).rejects.toThrow(/Review the checkout/);
+  await expect(review(raw)).rejects.toThrow(/already submitted/);
+  request.mockRejectedValueOnce(new Error("HTTP 404"));
+  await expect(invoke("checkout:check", buyer, fresh.request.checkout_id)).rejects.toThrow(/HTTP 404/);
+  expect(await invoke("checkout:history", buyer)).toEqual([outcome]);
+  expect(request.mock.calls.slice(submitted)).toEqual([[`${txUrl}/${txHash}`]]);
+  expect(signed).toHaveLength(1);
+
+  // IPC exposes outcomes only. Export the full comparison evidence from disk
+  // for the offline integration verifier, even after the signing window closes.
+  vi.setSystemTime(fresh.request.expires_at_ms);
+  const { checkouts: pending, transfers } = new PaymentRecovery(profile, buyer, safeStorage).open();
+  const { terminal_signature: _, ...evidence } = fresh.request;
+  expect(transfers).toEqual([]);
+  expect(pending).toEqual([{ createdAt: now, request: evidence, result: outcome }]);
   writeFileSync(process.env.IPI_TEST_PENDING_CHECKOUT!, JSON.stringify(pending), { flag: "wx", mode: 0o600 });
   writeFileSync(output, JSON.stringify({ txHash, txBytes }), { flag: "wx", mode: 0o600 });
 });
