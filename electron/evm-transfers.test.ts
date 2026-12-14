@@ -57,11 +57,12 @@ function fixture(chainId: number) {
   return { submitted, methods, estimates, state };
 }
 
-it.each([1, 137, 43114, 100, 56])("binds the signed native payment and its gas quote to chain %i", async chainId => {
+it.each([1, 137, 43114, 100, 56, 14, 25, 143, 146, 1030, 1116, 1329, 80094])("binds the signed native payment and its gas quote to chain %i", async chainId => {
   const { submitted, methods, estimates } = fixture(chainId);
   const identity = chainId === 1 ? profile : account(chainId);
   const priority = chainId === 137 ? 25n * gwei : gwei;
-  const price = chainId === 56 ? gwei : 2n * gwei + priority;
+  const legacy = chainId === 56 || chainId === 1116;
+  const price = legacy ? gwei : (chainId === 25 ? 1n : 2n) * gwei + priority;
   const fee = 21_000n * price;
   const { name, symbol } = evmNetwork(chainId);
   const review = await transfers.review(identity, recipient, "1.000000000000000001");
@@ -78,7 +79,7 @@ it.each([1, 137, 43114, 100, 56])("binds the signed native payment and its gas q
   expect(result).toMatchObject({ state: "submitted", txHash: keccak256(submitted[0]) });
   const tx = Transaction.from(submitted[0]);
   expect(tx).toMatchObject({
-    type: chainId === 56 ? 0 : 2, chainId: BigInt(chainId), from: sender, to: recipient,
+    type: legacy ? 0 : 2, chainId: BigInt(chainId), from: sender, to: recipient,
     nonce: 7, data: "0x", value: units, gasLimit: 21_000n,
   });
   expect(sign).toHaveBeenCalledOnce();
@@ -88,7 +89,7 @@ it.each([1, 137, 43114, 100, 56])("binds the signed native payment and its gas q
     expect(estimates).toHaveLength(2);
     for (const estimate of estimates) expect(estimate).toMatchObject({ from: sender, to: recipient, value: toQuantity(units) });
   }
-  if (chainId === 56) {
+  if (legacy) {
     expect(tx.gasPrice).toBe(price);
     expect(tx.signature?.networkV).toBe(35n + 2n * BigInt(chainId) + BigInt(tx.signature!.yParity));
     expect(methods).not.toContain("eth_feeHistory");
@@ -174,5 +175,14 @@ it("rejects Coreth precompile ranges before disclosing the sender", async () => 
       await expect(transfers.review(account(43114), reserved, "1")).rejects.toThrow("Unsupported EVM recipient");
     }
   }
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each([
+  [14, "1" + "0".repeat(36) + "001"],
+  [146, "fc00face" + "0".repeat(32)],
+  [1030, "0888" + "0".repeat(35) + "6"],
+] as const)("blocks system recipients even when bytecode is empty on %i", async (id, suffix) => {
+  await expect(transfers.review(account(id), "0x" + suffix, "1")).rejects.toThrow("Unsupported EVM recipient");
   expect(request).not.toHaveBeenCalled();
 });

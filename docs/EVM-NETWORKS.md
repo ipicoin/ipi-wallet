@@ -13,11 +13,46 @@ RPC endpoint per network. Ethereum retains the existing
 rate-limit requests and can associate a queried address with the user's IP.
 Treat a missing response as an unavailable balance.
 
+## Transfer coverage
+
+Wallet offers native and [listed token transfers](TOKENS.md) on 13 networks.
+The remaining networks provide balance checks. A preview needs a fresh
+quote from the selected RPC. Signing stays off by default. See the [payment
+checks](PAYMENTS.md) for the opt-in switches and account restrictions.
+
+The following [wallet limits](../electron/evm-fees.ts) are in gwei. They
+bound the price per unit of gas and the priority fee. They are local policy,
+independent of market prices. Follow each network link for its fee model.
+
+| Network | Transaction | Price ceiling | Priority ceiling |
+| --- | --- | ---: | ---: |
+| Ethereum | EIP-1559 | 100 | 5 |
+| Flare ([fees](https://dev.flare.network/network/overview)) | EIP-1559 | 2000 | 10 |
+| Cronos ([fee market](https://docs.cronos.org/cronos-chain-protocol/module_overview/module_feemarket)) | EIP-1559 | 1000 | 20 |
+| BNB Smart Chain | EIP-155 | 10 | — |
+| Gnosis | EIP-1559 | 100 | 5 |
+| Polygon PoS | EIP-1559 | 500 | 150 |
+| Monad ([gas pricing](https://docs.monad.xyz/developer-essentials/gas-pricing)) | EIP-1559 | 500 | 20 |
+| Sonic ([gas pricing](https://docs.soniclabs.com/sonic/build-on-sonic/gas-pricing)) | EIP-1559 | 250 | 10 |
+| Conflux eSpace ([transactions](https://doc.confluxnetwork.org/docs/espace/build/transaction/)) | EIP-1559 | 100 | 10 |
+| Core ([legacy signing and gas estimates](https://docs.coredao.org/docs/Learn/rev-plus/compatibility-guide)) | EIP-155 | 150 | — |
+| Sei EVM ([fees](https://docs.sei.io/evm/evm-parity/gas-and-fees)) | EIP-1559 | 250 | 10 |
+| Avalanche C-Chain | EIP-1559 | 150 | 10 |
+| Berachain ([execution environment](https://docs.berachain.com/general/introduction/what-is-berachain)) | EIP-1559 | 50 | 5 |
+
+Legacy transactions use the node's positive `eth_gasPrice` quote. Type 2
+transactions normally allow twice the next base fee plus a positive tip.
+Polygon requires at least 25 gwei in priority and can trim the extra base
+fee allowance to fit the ceiling. Cronos uses the next base fee plus tip
+without doubling because the entire cap can be charged. Monad charges for
+the gas limit and Flare charges for at least half the limit. Check the
+maximum debit even if a simulation reports lower gas usage.
+
 ## Checking the catalogue
 
 After a local build, `node scripts/check-public-networks.mjs` makes **live**
 HTTPS requests to the public providers below. It checks each network ID,
-obtains fee quotes for the five transfer networks and reads `decimals()`
+obtains fee quotes for networks with transfer previews and reads `decimals()`
 on each [listed contract](TOKENS.md). It discloses your IP address and the
 public contracts queried. It uses no wallet, user addresses or signatures.
 Run it separately from the offline tests. A successful response only checks

@@ -77,6 +77,7 @@ export async function prepareEthereum(
   return {
     recipient, fee, digest: getBytes(tx.unsignedHash), spendKey: `evm:${chainId}:${sender}:${nonce}`,
     details: [
+      ...chainId === 143 || chainId === 25 ? ["Budget for the full gas limit even if execution uses less"] : [],
       `${fees.type === 2 ? "EIP-1559" : "EIP-155"} · Chain ID ${chainId} · Nonce ${nonce} · Gas limit ${gas}`,
       fees.type === 2 ? `Max fee ${fees.price} wei/gas · Priority fee ${fees.priority} wei/gas` : `Gas price ${fees.price} wei/gas`,
     ],

@@ -21,16 +21,22 @@ guarantee value, contract safety, liquidity or future availability.
 
 ## What the wallet can send
 
-The wallet can prepare transfers for 83 bundled token deployments.
-The 107 other presets support balance checks only.
+The wallet can prepare transfers for 103 bundled token deployments.
+The 87 other presets support balance checks only.
 
 | Network | Chain ID | Eligible presets | Fee currency |
 | --- | ---: | ---: | --- |
 | Ethereum | 1 | 40 | ETH |
+| Cronos | 25 | 3 | CRO |
 | BNB Smart Chain | 56 | 7 | BNB |
 | Gnosis | 100 | 8 | XDAI |
 | Polygon PoS | 137 | 13 | POL |
+| Monad | 143 | 10 | MON |
+| Sonic | 146 | 4 | S |
+| Core | 1116 | 1 | CORE |
+| Sei EVM | 1329 | 1 | SEI |
 | Avalanche C-Chain | 43114 | 15 | AVAX |
+| Berachain | 80094 | 1 | BERA |
 
 The default installation offers fee previews. Token signing requires both
 `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_MULTICHAIN_SEND=1` in the

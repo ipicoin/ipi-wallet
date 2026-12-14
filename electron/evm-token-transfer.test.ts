@@ -79,6 +79,12 @@ it.each([
   { id: 137, symbol: "EURS", display: "12.34", units: 1234n, price: 27n },
   { id: 43114, symbol: "WBTC.e", display: "1.00000001", units: 100_000_001n, price: 3n },
   { id: 100, symbol: "WXDAI", display: "0.000000000000000001", units: 1n, price: 3n },
+  { id: 25, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 2n },
+  { id: 143, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 3n },
+  { id: 146, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 3n },
+  { id: 1116, symbol: "LINK", display: "1", units: 10n ** 18n, price: 1n },
+  { id: 1329, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 3n },
+  { id: 80094, symbol: "LINK", display: "1", units: 10n ** 18n, price: 3n },
   { id: 56, symbol: "CAKE", display: "2.000000000000000001", units: 2_000_000_000_000_000_001n, price: 1n },
 ])("signs exactly the simulated $symbol transfer on chain $id", async ({ id, symbol, display, units, price }) => {
   const { token, account, state, simulations, estimates, submitted } = fixture(id, symbol);
@@ -102,7 +108,7 @@ it.each([
   expect(result).toMatchObject({ ...original, state: "submitted", txHash: keccak256(submitted[0]) });
   const tx = Transaction.from(submitted[0]);
   expect(tx).toMatchObject({
-    from: sender, to: token.contract, chainId: BigInt(id), nonce: 4, type: id === 56 ? 0 : 2, value: 0n, gasLimit,
+    from: sender, to: token.contract, chainId: BigInt(id), nonce: 4, type: id === 56 || id === 1116 ? 0 : 2, value: 0n, gasLimit,
   });
   expect(tx.gasLimit * (tx.maxFeePerGas ?? tx.gasPrice!)).toBe(fee);
   expect(sign).toHaveBeenCalledOnce();

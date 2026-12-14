@@ -53,8 +53,13 @@ export function evmNetwork(id: unknown): EvmNetwork {
   return network;
 }
 
-// Some native system contracts report empty bytecode. Coreth reserves
-// three additional 256-address ranges on Avalanche C-Chain.
+// System addresses may report empty bytecode. Include Coreth ranges,
+// Flare system contracts and the Sonic and Conflux reserved prefixes.
 export function reservedAddress(chainId: number, address: string): boolean {
-  return BigInt(address) <= 0xffffn || (chainId === 43114 && /^0x0[123]0{36}[0-9a-f]{2}$/i.test(address));
+  if (BigInt(address) <= 0xffffn) return true;
+  if ((chainId === 43114 || chainId === 14) && /^0x0[123]0{36}[0-9a-f]{2}$/i.test(address)) return true;
+  if (chainId === 14) return /^0x10{35}[0-9a-f]{4}$/i.test(address);
+  if (chainId === 146) return /^0xfc00face0{28}[0-9a-f]{4}$/i.test(address);
+  if (chainId === 1030) return /^0x08880{32}[0-9a-f]{4}$/i.test(address);
+  return false;
 }
