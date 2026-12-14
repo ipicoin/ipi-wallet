@@ -2,6 +2,7 @@
 
 ## Protected assets
 
+- encrypted card contacts and their separate access credential
 - private keys and password-derived card credentials;
 - the exact Cosmos `SignDoc` approved by the user;
 - card AID/profile selection and chain identity;
@@ -83,3 +84,32 @@ The card remains the key boundary, but it has no trusted display. A fully
 compromised host can misrepresent intent before signing; independent review,
 transaction policy and a future trusted confirmation device are required for
 material-value use.
+
+## Card contacts
+
+Use only a trusted workstation, contact reader and separately reviewed applet.
+First setup checks the IPI Card Password in Wallet. The Contacts applet has
+no direct link to the IPI signer. Its factory state accepts a one-time owner
+identifier and authentication key from the first contact client. An attacker
+with physical access before setup can claim or disable the book. Protect the
+card through enrollment. Investigate an unexpected active book before entering
+passwords.
+
+The setup APDU carries the derived authentication key directly. A hostile
+reader could change or delete records and collect material for offline password
+guessing. Subsequent exchanges authenticate challenges, revisions, slot choices
+and responses. Captured exchanges can still be used to test password guesses
+offline. Use a strong, unique Contacts Password and disable APDU tracing.
+The on-card counter blocks the book after ten consecutive bad proofs. Physical
+access also permits deliberate lockout. Neither the Card Password nor Recovery
+Password resets the contacts credential.
+
+The host encrypts each record with a separate key and checks its authentication
+tag before display. The card wraps the resulting encrypted record with an
+internal key. The design trusts the card for freshness and storage integrity.
+It cannot detect a rollback of the entire card state. A compromised renderer,
+desktop or reader remains a risk. Names, addresses and password input are
+visible to the running application. Clearing buffers and dropping the session
+cannot guarantee erasure of JS strings, swap or crash dumps. A write already
+sent when the wallet locks may complete. Reopen the book before repeating it.
+No automatic retry, plaintext fallback or migration occurs.

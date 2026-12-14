@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add up to 200 encrypted recipients under **Contacts → On card** for cards
+  with the separate Contacts applet. Keep the existing unencrypted local
+  book separate. Add a simulator test covering a full book and reopening it.
+
 - Integrate window controls, card status and the Wallet icon into the title bar.
   Add light and dark violet themes, matching scrollbars and token menus.
 - Show the selected IPI, ETH or BTC logo beside the balance on Overview.

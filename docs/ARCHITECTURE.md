@@ -78,6 +78,63 @@ Card firmware, CAP builds, card inspection and issuance belong to the separate
 private `ipi-pokedex` repository. The protocol boundary between the repositories
 is the versioned APDU contract implemented by the bridge and applets.
 
+## Card contacts
+
+The optional IPI Contacts v1 applet uses AID `F0495049410101`. The three
+signing applets, production provisioning policy and their key material remain
+independent. Wallet checks the initialized IPI v3 public key on the same
+PC/SC connection before using the contacts applet. On J3R180 an unknown
+SELECT may reach the selected IPI applet. For discovery, probe the Contacts
+AID on a fresh connection, then verify the IPI identity even for a missing
+result. Only a fresh SELECT returning `6A82` means missing.
+
+The credential starts with NFKC and scrypt (`N=65536, r=8, p=1`, 32 bytes).
+Its salt is `IPI_CARD_CONTACTS_PASSWORD_V1` followed by a zero byte and the
+16-byte installation salt. The owner is SHA-256 of the uncompressed 65-byte
+IPI public key. Two HKDF-SHA-256 invocations use that installation salt and
+distinct info strings, each followed by a zero byte and the owner digest.
+`IPI_CONTACTS_AUTH_V1` produces the 32-byte HMAC key passed to the bridge.
+`IPI_CONTACTS_ENCRYPTION_V1` produces the 32-byte AES key kept by Electron.
+See the [threat model](THREAT-MODEL.md#card-contacts) for enrollment limits.
+
+Each 208-byte envelope holds a fresh 12-byte nonce, 180 bytes of AES-256-GCM
+ciphertext and a 16-byte tag. Additional authenticated data concatenates
+`IPI_CONTACTS_RECORD_V1`, a zero byte, the installation salt, the owner
+digest and the one-byte slot number. The plaintext uses fixed offsets.
+
+| Offset | Bytes | Value |
+| --- | --- | --- |
+| 0 | 4 | Version 1, asset (1 IPI, 2 ETH, 3 BTC), name length in UTF-16 units, address byte length |
+| 4 | 16 | UUID v4 |
+| 20 | 128 | NFC-normalized UTF-16LE name, zero padded |
+| 148 | 32 | Raw address or witness program, 20 bytes or 32 for IPI contracts, zero padded |
+
+The Python bridge authenticates the slot bitmap and every encrypted record
+before returning a list. A challenge and client nonce bind each operation.
+Writes check the current revision and require a matching authenticated
+acknowledgment. If confirmation fails, Wallet closes the book and requires
+a new list. There is no disk cache for card contacts.
+
+### Offline integration test
+
+Use the Wallet dependencies, Python environment, JDK 25 and a trusted
+`ipi-pokedex` checkout alongside this repository. Set `IPI_CONTACTS_STATION`
+to override the sibling path. Supply the pinned `com.klinec:jcardsim:3.0.6.0`
+JAR documented by the station in `optional/contacts/README.md`. The test
+runs that checkout's gateway script and checks the JAR digest before launch.
+
+```sh
+JCARDSIM_JAR=/absolute/path/to/jcardsim.jar npm run test:contacts-sim
+```
+
+This test runs the compiled Electron store, Python protocol and simulated
+Contacts applet with synthetic records. It stubs the separate IPI identity
+and enrollment checks. It exercises failed authentication, all 200 slots,
+overflow rejection, edits, removal, replacement and reopening the full book.
+It does not use PC/SC, install a CAP or establish hardware compatibility.
+A designated spare card is required to qualify the separate CAP, memory
+allocation, contact reader and interrupted writes before deployment.
+
 ## Personal transfer receipts
 
 A review belongs to one form. Changing the recipient or amount discards the

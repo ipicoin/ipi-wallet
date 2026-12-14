@@ -90,7 +90,7 @@ address. Shared funds have a [separate vault address](#shared-card-vault).
 | Request IPI | In **Receive on card**, select IPI, enter an optional amount and choose **Update QR**. Clear the amount for an address-only QR code. |
 | Pay from the card | Select IPI in **Send from card**. Verify the full recipient, amount, fee and total. Editing the address or amount requires a new review. Unlock in **Security** or enter the Card Password during review. |
 | Find incoming payments | Open **Incoming payments** on the IPI overview or send page. Wallet queries indexed bank transfers on demand, ten transactions per page. |
-| Save a recipient | **Contacts** stores up to 200 named IPI, ETH or BTC addresses per IPI account in an unencrypted local file. **Send** fills the matching form. Verify the address again. |
+| Save a recipient | In [Contacts](#contacts), choose **On card** or **Local**. Use **Send** beside a name to prefill the transfer form and verify the full address again. |
 
 One IPI equals 10¹⁸ `aipi`. A personal IPI transfer costs **0.0003 IPI**
 in fees. The IPI unlock lasts up to two minutes and permits one signing
@@ -100,6 +100,38 @@ before broadcast.
 The incoming list includes successful `aipi` bank transfers to the active
 account with an identified sender. It excludes self-transfers. A missing or
 incomplete index can leave payments out.
+
+### Contacts
+
+**On card** holds up to **200 encrypted contacts** in the optional IPI Contacts
+applet. It needs an initialized IPI v3 profile, the separate applet and a trusted
+contact reader. Existing three-applet cards do not include it. Wallet shows
+its absence and leaves the card unchanged. Wallet cannot install the applet.
+Do not reset or reissue a card to enable contacts.
+
+1. Insert the card and choose **Contacts → On card**. At first setup, verify
+   the existing Card Password once and enter a separate strong Contacts Password
+   twice. Keep these passwords and the Recovery Password distinct.
+2. Open the book with the Contacts Password. Each name and destination uses one
+   slot. Supported addresses are IPI Testnet accounts or contracts, Ethereum
+   Mainnet accounts and Bitcoin Mainnet native SegWit P2WPKH addresses.
+3. Search by name, address or network. A full book still permits edits.
+   Confirm removal to free a slot. If a change is interrupted, unlock the
+   card and check the list before trying again.
+4. **Send** fills the matching form. It still requires the usual review and
+   signing authorization. **Lock contacts** hides the list immediately.
+   Leaving the page, losing window focus or removing the card also locks it.
+   A session expires three minutes after opening or the last successful change.
+
+**Ten consecutive failed Contacts Password attempts permanently block this
+book.** There is no password reset or backup. The IPI recovery process cannot
+restore these contacts. Use synthetic data for testing.
+
+**Local** keeps a separate, unencrypted file on this computer with up to 200
+recipients per IPI account. Neither book automatically copies entries to the
+other. The saved-recipient dropdown in the send form reads the local file.
+See [privacy](docs/PRIVACY.md#providers-and-contacts) and the
+[card contact design and simulator](docs/ARCHITECTURE.md#card-contacts).
 
 ### Pay a QR request or Checkout purchase
 
@@ -258,6 +290,7 @@ or the path in `CHROMIUM`. `npm start` launches the built app in production mode
 
 | Additional command | Purpose |
 | --- | --- |
+| `npm run test:contacts-sim` | Run the [optional 200-contact integration test](docs/ARCHITECTURE.md#card-contacts) with the separate station sources and jCardSim. |
 | `npm run test:payment-keyring` | Exercise encrypted recovery with disposable desktop services. |
 | `npm run package:linux` | Create the fused ASAR app, Debian package and `out/release-manifest.json`. |
 | `npm run test:package` | Check and launch the extracted package offline after packaging. |

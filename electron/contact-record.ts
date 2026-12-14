@@ -45,7 +45,7 @@ function decode(bytes: Buffer): Contact {
 }
 
 // The bridge only receives the authentication key. The distinct encryption
-// key and all plaintext stay in the wallet process until the book is locked.
+// key stays in the main process. The renderer receives validated contacts.
 export class ContactKeys {
   readonly #auth: Buffer;
   readonly #encryption: Buffer;

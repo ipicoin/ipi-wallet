@@ -62,7 +62,7 @@ the disk is inaccessible, cleanup must wait. A damaged file may need manual
 deletion. Turning recovery off deletes the account file. Deletion does
 not erase backups, public records, or current in-memory session history.
 
-## Providers and local contacts
+## Providers and contacts
 
 Opening incoming payments sends an address filter and page number to the
 IPI REST provider. Checkout verification looks up merchant, terminal, product
@@ -82,11 +82,25 @@ the signed transaction to the provider. The optional BlockCypher token
 goes in the HTTPS query string only for submission and can appear in
 provider logs. Keep it private.
 
-Wallet saves contacts as unencrypted JSON in its Electron user-data directory,
+**On card** stores up to 200 encrypted names and addresses in a separate
+applet. Opening the book brings decrypted entries into Wallet memory. The
+card contacts code writes no local address book, recovery file or network
+request. The 30-day payment recovery limit does not expire card contacts.
+A contact reader can observe the public card identity, book metadata,
+activity and encrypted records. First setup additionally sends the book
+authentication key through the reader. Use a trusted desktop and reader
+without APDU logging. See the [security limits](THREAT-MODEL.md#card-contacts).
+
+**Send** copies the chosen destination into the payment form. That address
+can then appear in network queries, payment history, recovery data and public
+transactions. Removing a card contact cannot erase those records. Removal
+hides the entry and frees its slot. Old encrypted bytes can remain on the card.
+
+**Local** saves contacts as unencrypted JSON in its Electron user-data directory,
 under `contacts/<sha256(ipi-address)>.json`. Files use mode 0600. A separate
 file per account prevents accidental mixing in the UI. Other processes with
 access to the desktop account can read or edit these files. Card removal
-leaves contacts visible in the view-only session. Logout leaves the address
+leaves local contacts visible in the view-only session. Logout leaves the address
 book on disk. QR images are decoded locally. Mainnet receipts
 are kept in memory for the card session.
 
