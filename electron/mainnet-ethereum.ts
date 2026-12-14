@@ -1,83 +1,103 @@
-import { computeAddress, getAddress, getBytes, hexlify, recoverAddress, Signature, Transaction } from "ethers";
-import { ENDPOINTS } from "./config.js";
-import type { MainnetPlan } from "./mainnet.js";
+import { computeAddress, getAddress, getBytes, hexlify, Interface, recoverAddress, Signature, Transaction } from "ethers";
+import { readToken } from "./erc20.js";
+import { evmFees } from "./evm-fees.js";
+import { evmNetwork } from "./evm-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
+import type { EvmCurrency } from "./evm-types.js";
+import type { MainnetPlan } from "./mainnet.js";
 
-const GAS = 21_000n;
-const MAX_TIP = 5_000_000_000n;
-const MAX_PRICE = 100_000_000_000n;
+const tokenInterface = new Interface(["function transfer(address to, uint256 amount) returns (bool)"]);
+const success = "0x" + "0".repeat(63) + "1";
+const nativeGas = 21_000n;
+const maxTokenGas = 150_000n;
 
-async function ethereumState(sender: string, recipient: string) {
-  const rpc = await checkedRpc({ chainId: 1, rpc: ENDPOINTS.ethereumMainnet });
-  const [nonce, pending, balance, available, code, fees, priority] = await Promise.all([
+async function paymentState(asset: EvmCurrency, sender: string, recipient: string, amount: bigint, data: string) {
+  const { chainId, contract } = asset;
+  const rpc = await checkedRpc(evmNetwork(chainId));
+  const [nonce, pending, balance, available, code, fees] = await Promise.all([
     rpc("eth_getTransactionCount", [sender, "latest"]).then(quantity),
     rpc("eth_getTransactionCount", [sender, "pending"]).then(quantity),
     rpc("eth_getBalance", [sender, "latest"]).then(quantity),
     rpc("eth_getBalance", [sender, "pending"]).then(quantity),
     Promise.all([sender, recipient].flatMap(address =>
       ["latest", "pending"].map(block => rpc("eth_getCode", [address, block])))),
-    rpc("eth_feeHistory", ["0x1", "latest", []]),
-    rpc("eth_maxPriorityFeePerGas", []).then(quantity),
+    evmFees(chainId, rpc),
   ]);
   if (nonce !== pending || nonce > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("Unsupported nonce or pending Ethereum transaction");
+    throw new Error("Unsupported nonce or pending EVM transaction");
   }
-  if (code.some(value => value !== "0x")) throw new Error("Only ordinary Ethereum accounts are supported");
-  if (!fees || typeof fees !== "object" || !("baseFeePerGas" in fees)
-      || !Array.isArray(fees.baseFeePerGas) || fees.baseFeePerGas.length !== 2) {
-    throw new Error("Invalid Ethereum fee history");
+  if (code.some(value => value !== "0x")) throw new Error("Only ordinary EVM accounts are supported");
+  const call = { from: sender, to: contract ?? recipient, value: contract ? "0x0" : "0x" + amount.toString(16), data };
+  let gas = nativeGas;
+  if (contract) {
+    const [bytecode, token, result, estimate] = await Promise.all([
+      rpc("eth_getCode", [contract, "latest"]),
+      readToken(chainId, sender, contract, rpc),
+      rpc("eth_call", [call, "pending"]),
+      rpc("eth_estimateGas", [call]).then(quantity),
+    ]);
+    if (typeof bytecode !== "string" || !/^0x(?:[\da-fA-F]{2})+$/.test(bytecode) ||
+        !token.known || token.decimals !== asset.decimals || BigInt(token.balance) < amount) {
+      throw new Error("Check token contract, decimals and available balance");
+    }
+    // Ethereum's original USDT transfer returns no bytes. Other tokens must
+    // explicitly simulate true. Never accept a revert, false or arbitrary data.
+    const emptyUSDT = chainId === 1 && contract.toLowerCase() === "0xdac17f958d2ee523a2206206994597c13d831ec7" && result === "0x";
+    if (!emptyUSDT && result !== success) throw new Error("Token transfer simulation failed");
+    gas = (estimate * 5n + 3n) / 4n;
+    if (estimate < nativeGas || gas > maxTokenGas) throw new Error("Token gas estimate outside wallet limits");
+  } else if (chainId !== 1 && quantity(await rpc("eth_estimateGas", [call])) !== nativeGas) {
+    throw new Error("Unsupported native transfer gas estimate");
   }
-  const [latest, next] = fees.baseFeePerGas.map(quantity);
-  if (latest <= 0n || next <= 0n || priority <= 0n || priority > MAX_TIP || next + priority > MAX_PRICE) {
-    throw new Error("Ethereum fee quote outside wallet limits");
-  }
-  return { rpc, nonce: Number(nonce), balance: balance < available ? balance : available, next, priority };
+  return { rpc, nonce: Number(nonce), balance: balance < available ? balance : available, fees, gas };
 }
 
 export async function prepareEthereum(
-  sender: string, key: Uint8Array, rawRecipient: unknown, amount: bigint,
+  sender: string, key: Uint8Array, rawRecipient: unknown, amount: bigint, asset: EvmCurrency,
 ): Promise<MainnetPlan> {
   if (computeAddress(hexlify(key)) !== sender) throw new Error("Ethereum sender does not match the card");
   if (typeof rawRecipient !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(rawRecipient)) {
-    throw new Error("Invalid Ethereum recipient");
+    throw new Error("Invalid EVM recipient");
   }
+  const { contract, chainId, nativeSymbol } = asset;
   const recipient = getAddress(rawRecipient);
-  if (BigInt(recipient) < 0x10000n || sender === recipient) throw new Error("Unsupported Ethereum recipient");
-  const { rpc, nonce, balance, next, priority } = await ethereumState(sender, recipient);
-  const maxPrice = 2n * next + priority;
-  if (maxPrice > MAX_PRICE) throw new Error("Ethereum maximum fee exceeds the wallet limit");
-  const fee = GAS * maxPrice;
-  if (balance < amount + fee) throw new Error("Insufficient ETH for amount and maximum fee");
+  if (BigInt(recipient) < 0x10000n || sender === recipient || recipient === contract) throw new Error("Unsupported EVM recipient");
+  const data = contract ? tokenInterface.encodeFunctionData("transfer", [recipient, amount]) : "0x";
+  const value = contract ? 0n : amount;
+  const read = () => paymentState(asset, sender, recipient, amount, data);
+  const { rpc, nonce, balance, fees, gas } = await read();
+  const fee = gas * fees.price;
+  if (balance < value + fee) throw new Error(`Insufficient ${nativeSymbol} for transfer and maximum fee`);
 
   const tx = Transaction.from({
-    type: 2, chainId: 1, nonce, to: recipient, value: amount, data: "0x", accessList: [],
-    gasLimit: GAS, maxFeePerGas: maxPrice, maxPriorityFeePerGas: priority,
+    chainId, nonce, to: contract ?? recipient, value, data, gasLimit: gas,
+    ...fees.type === 0 ? { type: 0, gasPrice: fees.price } :
+      { type: 2, accessList: [], maxFeePerGas: fees.price, maxPriorityFeePerGas: fees.priority },
   });
   return {
-    recipient, fee, digest: getBytes(tx.unsignedHash), spendKey: `ethereum:${sender}:${nonce}`,
+    recipient, fee, digest: getBytes(tx.unsignedHash), spendKey: `evm:${chainId}:${sender}:${nonce}`,
     details: [
-      `EIP-1559 · Chain ID 1 · Nonce ${nonce} · Gas limit ${GAS}`,
-      `Max fee ${maxPrice} wei/gas · Priority fee ${priority} wei/gas`,
+      `${fees.type === 2 ? "EIP-1559" : "EIP-155"} · Chain ID ${chainId} · Nonce ${nonce} · Gas limit ${gas}`,
+      fees.type === 2 ? `Max fee ${fees.price} wei/gas · Priority fee ${fees.priority} wei/gas` : `Gas price ${fees.price} wei/gas`,
     ],
     async revalidate() {
-      const current = await ethereumState(sender, recipient);
-      if (current.nonce !== nonce || current.balance < amount + fee || current.next + priority > maxPrice) {
-        throw new Error("Ethereum nonce, balance or fees changed. Review again.");
+      const current = await read();
+      if (current.nonce !== nonce || current.balance < value + fee || current.fees.required > fees.price || current.gas > gas) {
+        throw new Error("Nonce, balance or fees changed. Review again.");
       }
     },
     finalize(signature) {
-      // The card returns only (r, s). Accept the parity that recovers its reviewed address.
       const r = hexlify(signature.subarray(0, 32));
       const s = hexlify(signature.subarray(32));
       for (const yParity of [0, 1] as const) {
         const candidate = Signature.from({ r, s, yParity });
         if (recoverAddress(tx.unsignedHash, candidate) !== sender) continue;
         tx.signature = candidate;
-        if (!tx.hash || tx.from !== sender) break;
+        if (!tx.hash || tx.from !== sender || tx.chainId !== BigInt(chainId)) break;
         const raw = tx.serialized;
         return { txHash: tx.hash, submit: () => rpc("eth_sendRawTransaction", [raw]) };
       }
-      throw new Error("Cannot recover the reviewed Ethereum sender");
+      throw new Error("Cannot recover the reviewed EVM sender");
     },
   };
 }

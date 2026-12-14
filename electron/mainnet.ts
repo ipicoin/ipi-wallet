@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { prepareBitcoin } from "./mainnet-bitcoin.js";
+import { sameTarget, transferCurrency } from "./evm-assets.js";
 import { prepareEthereum } from "./mainnet-ethereum.js";
 import type { MainnetIdentity, MainnetResult, MainnetReview } from "./mainnet-types.js";
 import { displayAmountToUint128, validateReviewId } from "./security.js";
@@ -47,7 +48,7 @@ export class MainnetTransfers {
     if (this.#executing) throw new Error("A Mainnet transfer is in progress");
     const generation = ++this.#generation;
     this.#pending = undefined;
-    const identity = { ...account };
+    const identity = structuredClone(account);
     const { chain, address, credentialSalt, publicKey } = identity;
     if ((chain !== "ethereum" && chain !== "bitcoin") || typeof credentialSalt !== "string"
         || !/^[0-9a-f]{32}$/i.test(credentialSalt) || typeof publicKey !== "string"
@@ -55,9 +56,11 @@ export class MainnetTransfers {
       throw new Error("Invalid Mainnet card profile");
     }
     const key = secp256k1.Point.fromBytes(Buffer.from(publicKey, "hex")).toBytes(true);
-    const amount = BigInt(displayAmountToUint128(rawAmount, chain === "bitcoin" ? 8 : 18));
-    const prepare = chain === "bitcoin" ? prepareBitcoin : prepareEthereum;
-    const plan = await prepare(address, key, recipient, amount);
+    if (chain === "bitcoin" && identity.target !== undefined) throw new Error("Invalid Bitcoin network");
+    const asset = chain === "ethereum" ? transferCurrency(identity.target) : undefined;
+    const amount = BigInt(displayAmountToUint128(rawAmount, asset?.decimals ?? 8));
+    const plan = asset ? await prepareEthereum(address, key, recipient, amount, asset)
+      : await prepareBitcoin(address, key, recipient, amount);
     this.#assertCurrent(generation);
     if (this.#attempted.has(plan.spendKey)) {
       throw new Error("This nonce or input was already submitted. Check the previous transaction before continuing.");
@@ -65,8 +68,9 @@ export class MainnetTransfers {
     const review: MainnetReview = {
       reviewId: randomUUID(),
       expiresAt: new Date(Date.now() + TTL_MS).toISOString(),
+      ...(asset ? { asset } : {}),
       chain, sender: address, recipient: plan.recipient, amount: amount.toString(),
-      fee: plan.fee.toString(), total: (amount + plan.fee).toString(), details: plan.details,
+      fee: plan.fee.toString(), total: ((asset?.contract ? 0n : amount) + plan.fee).toString(), details: plan.details,
     };
     this.#pending = { review, identity, plan };
     return structuredClone(review);
@@ -86,7 +90,7 @@ export class MainnetTransfers {
     const generation = this.#generation;
     const session = this.#session;
     this.#assertCurrent(generation, review);
-    if (identity.chain !== account.chain || identity.address !== account.address
+    if (identity.chain !== account.chain || !sameTarget(identity.target, account.target) || identity.address !== account.address
         || identity.publicKey !== account.publicKey || identity.credentialSalt !== account.credentialSalt) {
       throw new Error("Mainnet card changed after review");
     }

@@ -1,13 +1,17 @@
+import type { EvmCurrency, EvmTarget } from "./evm-types.js";
+
 export type MainnetIdentity = {
   chain: "ethereum" | "bitcoin";
   address: string;
   publicKey: string;
   credentialSalt: string;
+  target?: EvmTarget;
 };
 
-// Monetary fields use decimal strings of wei or satoshis. ETH fees are upper bounds.
+// Amounts use asset base units. Fees and total refer to the native coin only.
 export type MainnetReview = {
   reviewId: string;
+  asset?: EvmCurrency;
   expiresAt: string;
   chain: MainnetIdentity["chain"];
   sender: string;
