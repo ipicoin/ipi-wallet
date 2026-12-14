@@ -181,6 +181,8 @@ function checkoutDetails({ request: r, fee, total }: CheckoutReview): string {
 }
 
 export function bindCheckout(account: AccountStatus, send: OpenSend, restart: () => void, afterSign: () => void): void {
+  if (!account.address) return;
+  const buyer = account.address;
   const root = document.querySelector<HTMLElement>("#checkout")!;
   const panel = root.querySelector<HTMLElement>("[data-checkout-form]")!;
   const form = panel.querySelector("form")!;
@@ -198,7 +200,7 @@ export function bindCheckout(account: AccountStatus, send: OpenSend, restart: ()
   async function load(): Promise<void> {
     const id = ++refreshId;
     try {
-      const rows = await bridge.checkoutHistory();
+      const rows = await bridge.checkoutHistory(buyer);
       if (id !== refreshId || !root.isConnected) return;
       receipts.innerHTML = rows.map(receipt).join("") || "No checkout payments this session.";
       receipts.querySelectorAll<HTMLButtonElement>("[data-check]").forEach(button => {
@@ -206,7 +208,7 @@ export function bindCheckout(account: AccountStatus, send: OpenSend, restart: ()
           button.disabled = true;
           feedback.textContent = "Checking the indexed transaction and settlement…";
           try {
-            const result = await bridge.checkCheckout(rows[Number(button.dataset.check)].checkoutId);
+            const result = await bridge.checkCheckout(buyer, rows[Number(button.dataset.check)].checkoutId);
             feedback.textContent = result.state === "settled" ? "Settlement verified." : "Status updated.";
           } catch {
             feedback.textContent = "Settlement could not be verified yet. Keep the transaction ID and check again later.";

@@ -38,6 +38,6 @@ export interface PaymentBridge {
   mainnetHistory(chain: Exclude<Asset, "ipi">): Promise<import("./mainnet-types.js").MainnetResult[]>;
   reviewCheckout(raw: string): Promise<CheckoutReview>;
   executeCheckout(id: string, credential: string, salt: string): Promise<CheckoutOutcome>;
-  checkCheckout(id: string): Promise<CheckoutOutcome>;
-  checkoutHistory(): Promise<CheckoutOutcome[]>;
+  checkCheckout(owner: string, id: string): Promise<CheckoutOutcome>;
+  checkoutHistory(owner: string): Promise<CheckoutOutcome[]>;
 }

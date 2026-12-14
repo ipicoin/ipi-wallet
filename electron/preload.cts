@@ -28,8 +28,8 @@ const payments: PaymentBridge = {
   mainnetHistory: chain => ipcRenderer.invoke("mainnet:history", chain),
   reviewCheckout: raw => ipcRenderer.invoke("checkout:review", raw),
   executeCheckout: (id, credential, salt) => ipcRenderer.invoke("checkout:execute", id, credential, salt),
-  checkCheckout: id => ipcRenderer.invoke("checkout:check", id),
-  checkoutHistory: () => ipcRenderer.invoke("checkout:history"),
+  checkCheckout: (owner, id) => ipcRenderer.invoke("checkout:check", owner, id),
+  checkoutHistory: owner => ipcRenderer.invoke("checkout:history", owner),
 };
 
 contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
@@ -64,10 +64,10 @@ contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
   getBalance: (address: string): Promise<{ address: string; amount: string }> => ipcRenderer.invoke("account:balance", address),
   reviewSend: (recipient: string, amount: string) => ipcRenderer.invoke("send:review", recipient, amount),
   executeSend: (reviewId: string): Promise<CardTransfer> => ipcRenderer.invoke("send:execute", reviewId),
-  listCardTransfers: (page = 0): Promise<CardTransfer[]> => ipcRenderer.invoke("send:history", page),
+  listCardTransfers: (owner: string, page = 0): Promise<CardTransfer[]> => ipcRenderer.invoke("send:history", owner, page),
   inspectTransfer: (owner: string, hash: string): Promise<TransferLookup> => ipcRenderer.invoke("send:inspect", owner, hash),
-  recheckCardTransfer: (hash: string): Promise<CardTransfer> => ipcRenderer.invoke("send:recheck", hash),
-  copyTransactionHash: (hash: string): Promise<void> => ipcRenderer.invoke("clipboard:write-tx-hash", hash),
+  recheckCardTransfer: (owner: string, hash: string): Promise<CardTransfer> => ipcRenderer.invoke("send:recheck", owner, hash),
+  copyTransactionHash: (owner: string, hash: string): Promise<void> => ipcRenderer.invoke("clipboard:write-tx-hash", owner, hash),
   getVaultConfiguration: (): Promise<VaultConfiguration> => ipcRenderer.invoke("vault:configuration"),
   getVaultStatus: (contractAddress: string): Promise<VaultStatus> => ipcRenderer.invoke("vault:status", contractAddress),
   getVaultRelayPoolStatus: (contractAddress: string, relays: string[]): Promise<{ vault: string; relays: string[] }> => ipcRenderer.invoke("vault:relay-pool-status", contractAddress, relays),

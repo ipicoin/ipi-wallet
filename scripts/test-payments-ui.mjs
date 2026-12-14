@@ -77,11 +77,13 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     getVaultConfiguration:async()=>({available:true,codeId:'2',chainId:'ipi-testnet-1',relayAvailable:false,relayCodeId:null,relayCount:5}),
     getBalance:async address=>({address,amount:'10000000000000000000'}),
     getChainBalance:async(chain,address)=>({chain,address,amount:chain==='ethereum'?'3100000000000000000':'8123436'}),
-    listCardTransfers:async(page=0)=>{
+    listCardTransfers:async(owner,page=0)=>{
+      guard(owner===sender,"wrong history account");
       guard([0,1].includes(page),'wrong history page');
       return structuredClone(outgoing.slice(0,window.outgoingCount).slice(page*20,(page+1)*20));
     },
-    recheckCardTransfer:async txHash=>{
+    recheckCardTransfer:async (owner,txHash)=>{
+      guard(owner===sender,"wrong recheck account");
       guard(txHash===outgoing[20].txHash,'rechecked the wrong transfer');
       return {...Object.assign(outgoing[20],{state:'confirmed',height:'12800',code:0})};
     },
@@ -140,8 +142,9 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
         stats.signs++;guard(stats.signs===1 && id===reviewId && /^[a-f0-9]{64}$/.test(credential) && salt===account.credentialSalt,'wrong checkout confirmation');
         receipt={checkoutId:checkout.checkout_id,state:'pending',txHash:hash,height:null,code:null};return {...receipt};
       },
-      checkoutHistory:async()=>receipt?[{...receipt}]:[],
-      checkCheckout:async id=>{
+      checkoutHistory:async owner=>{guard(owner===sender,"wrong checkout account");return receipt?[{...receipt}]:[];},
+      checkCheckout:async (owner,id)=>{
+        guard(owner===sender,"wrong settlement account");
         guard(id===receipt?.checkoutId,'wrong checkout status');stats.checks++;
         receipt={...receipt,state:'settled',height:'12346',code:0};return {...receipt};
       },

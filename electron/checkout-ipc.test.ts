@@ -152,12 +152,14 @@ it("binds Checkout V2 IPC to the reviewed sequence, live owner and deadline befo
   vi.resetModules();
   await import("./main.js");
   vi.setSystemTime(body.expires_at_ms + 100);
-  expect(await invoke("checkout:history")).toEqual([]);
+  await expect(invoke("checkout:history", buyer)).rejects.toThrow(/changed/);
   expect(await invoke("security:lock")).toMatchObject({ unlocked: false });
-  expect(await invoke("checkout:history")).toEqual([outcome]);
+  expect(await invoke("checkout:history", buyer)).toEqual([outcome]);
   await expect(execute(fresh)).rejects.toThrow(/Review/);
-  const confirmed = await invoke("checkout:check", "sale");
+  await expect(invoke("checkout:history", merchant)).rejects.toThrow(/changed/);
+  await expect(invoke("checkout:check", merchant, "sale")).rejects.toThrow(/changed/);
+  const confirmed = await invoke("checkout:check", buyer, "sale");
   expect(confirmed).toMatchObject({ state: "settled", txHash, height: "65", code: 0 });
-  expect(await invoke("checkout:history")).toEqual([confirmed]);
+  expect(await invoke("checkout:history", buyer)).toEqual([confirmed]);
   expect(get.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 });

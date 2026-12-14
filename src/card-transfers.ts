@@ -46,7 +46,7 @@ function bindTransfer(row: HTMLDetailsElement, transfer: CardTransfer, refreshBa
   const copy = row.querySelector<HTMLButtonElement>("[data-copy]")!;
   copy.addEventListener("click", async () => {
     try {
-      await window.ipiDesktop.copyTransactionHash(transfer.txHash);
+      await window.ipiDesktop.copyTransactionHash(transfer.sender, transfer.txHash);
       feedback.textContent = "Hash copied.";
     } catch {
       feedback.textContent = "Select the transaction hash to copy it manually.";
@@ -59,7 +59,7 @@ function bindTransfer(row: HTMLDetailsElement, transfer: CardTransfer, refreshBa
     check.textContent = "Checking…";
     feedback.textContent = "";
     try {
-      const updated = await window.ipiDesktop.recheckCardTransfer(transfer.txHash);
+      const updated = await window.ipiDesktop.recheckCardTransfer(transfer.sender, transfer.txHash);
       if (!row.isConnected) return;
       if (updated.state === "pending") {
         feedback.textContent = "Still unconfirmed. Try checking again later.";
@@ -179,7 +179,7 @@ export async function showTransfers(sender: string, refreshBalance: () => void, 
     list.textContent = "Loading transfers…";
     let entries: CardTransfer[];
     try {
-      entries = await window.ipiDesktop.listCardTransfers(target);
+      entries = await window.ipiDesktop.listCardTransfers(sender, target);
     } catch {
       if (!active() || current !== revision) return;
       if (!focus) {
@@ -200,7 +200,7 @@ export async function showTransfers(sender: string, refreshBalance: () => void, 
       if (transfer.txHash === focus?.txHash) row.querySelector("summary")!.focus();
     });
     // A full page may be the last one. Only probe local history, never the network.
-    const more = transfers.length === 20 && await window.ipiDesktop.listCardTransfers(target + 1)
+    const more = transfers.length === 20 && await window.ipiDesktop.listCardTransfers(sender, target + 1)
       .then(rows => rows.some(row => row.sender === sender), () => true);
     if (!active() || current !== revision) return;
     nav.hidden = !target && !more;

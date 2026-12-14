@@ -895,7 +895,8 @@ handleIpc("clipboard:write-address", (_event, rawAddress: unknown) => {
   clipboard.writeText(address);
 });
 
-handleIpc("clipboard:write-tx-hash", (_event, hash: unknown) => {
+handleIpc("clipboard:write-tx-hash", (_event, owner, hash: unknown) => {
+  ownerAddress(owner);
   if (typeof hash !== "string" || !cardTransfers.hasHash(hash)) {
     throw new Error("Unknown transfer for this wallet session");
   }
@@ -1261,15 +1262,22 @@ handleIpc("checkout:execute", async (_, rawId, rawCredential, expectedSalt) => {
   } finally { sendInProgress = false; }
 });
 
-handleIpc("checkout:history", () => settlements.list());
-handleIpc("checkout:check", async (_, id) => {
+handleIpc("checkout:history", (_, owner) => {
+  ownerAddress(owner);
+  return settlements.list();
+});
+handleIpc("checkout:check", async (_, owner, id) => {
+  ownerAddress(owner);
   const session = cardTransfers;
   const outcome = await settlements.check(id);
   requireCurrentSession(session);
   return outcome;
 });
 
-handleIpc("send:history", (_, page) => cardTransfers.list(page));
+handleIpc("send:history", (_, owner, page) => {
+  ownerAddress(owner);
+  return cardTransfers.list(page);
+});
 
 handleIpc("send:inspect", async (_, owner, hash) => {
   ownerAddress(owner);
@@ -1279,7 +1287,8 @@ handleIpc("send:inspect", async (_, owner, hash) => {
   return result;
 });
 
-handleIpc("send:recheck", async (_event, hash: unknown) => {
+handleIpc("send:recheck", async (_event, owner, hash: unknown) => {
+  ownerAddress(owner);
   const session = cardTransfers;
   const result = await session.recheck(hash);
   requireCurrentSession(session);
