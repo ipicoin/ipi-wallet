@@ -1,0 +1,156 @@
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { computeAddress, hexlify, keccak256, toQuantity, Transaction } from "ethers";
+import { beforeEach, expect, it, vi } from "vitest";
+import { evmNetwork } from "./evm-networks.js";
+import { type MainnetIdentity, MainnetTransfers } from "./mainnet.js";
+import { fetchJson } from "./network.js";
+
+vi.mock("./network.js", () => ({ fetchJson: vi.fn(), fetchText: vi.fn() }));
+
+const { secretKey, publicKey } = secp256k1.keygen();
+const sender = computeAddress(hexlify(publicKey));
+const recipient = computeAddress(hexlify(secp256k1.keygen().publicKey));
+const profile: MainnetIdentity = {
+  chain: "ethereum", address: sender, publicKey: hexlify(publicKey).slice(2), credentialSalt: "cd".repeat(16),
+};
+const account = (chainId: number, contract: string | null = null) => ({ ...profile, target: { chainId, contract } });
+const sign = vi.fn(async (digest: Uint8Array) =>
+  secp256k1.sign(digest, secretKey, { prehash: false, lowS: true, format: "compact" }));
+const request = vi.mocked(fetchJson);
+const gwei = 1_000_000_000n;
+const units = 1_000_000_000_000_000_001n;
+let transfers: MainnetTransfers;
+
+beforeEach(() => {
+  transfers = new MainnetTransfers();
+  sign.mockClear();
+  request.mockReset();
+});
+
+function fixture(chainId: number) {
+  const submitted: string[] = [];
+  const methods: string[] = [];
+  const estimates: unknown[] = [];
+  const state = { chainId, gas: 21_000n, price: gwei, base: gwei };
+  request.mockImplementation(async (url, init) => {
+    if (url !== evmNetwork(chainId).rpc || init?.method !== "POST") throw new Error("Unexpected RPC endpoint");
+    const { id, method, params } = JSON.parse(String(init.body));
+    const reply = (result: unknown) => ({ jsonrpc: "2.0", id, result });
+    methods.push(method);
+    switch (method) {
+      case "eth_chainId": return reply(toQuantity(state.chainId));
+      case "eth_getTransactionCount": return reply("0x7");
+      case "eth_getBalance": return reply(toQuantity(2n * units));
+      case "eth_getCode": return reply("0x");
+      case "eth_estimateGas":
+        estimates.push(params[0]);
+        return reply(toQuantity(state.gas));
+      case "eth_gasPrice": return reply(toQuantity(state.price));
+      case "eth_feeHistory": return reply({ baseFeePerGas: [toQuantity(state.base), toQuantity(state.base)] });
+      case "eth_maxPriorityFeePerGas": return reply(toQuantity(gwei));
+      case "eth_sendRawTransaction":
+        submitted.push(params[0]);
+        return reply(keccak256(params[0]));
+      default: throw new Error("Unexpected RPC method");
+    }
+  });
+  return { submitted, methods, estimates, state };
+}
+
+it.each([1, 137, 43114, 100, 56])("binds the signed native payment and its gas quote to chain %i", async chainId => {
+  const { submitted, methods, estimates } = fixture(chainId);
+  const identity = chainId === 1 ? profile : account(chainId);
+  const priority = chainId === 137 ? 25n * gwei : gwei;
+  const price = chainId === 56 ? gwei : 2n * gwei + priority;
+  const fee = 21_000n * price;
+  const { name, symbol } = evmNetwork(chainId);
+  const review = await transfers.review(identity, recipient, "1.000000000000000001");
+  expect(review).toMatchObject({
+    asset: { chainId, name, symbol, nativeSymbol: symbol, decimals: 18, contract: null },
+    sender, recipient, amount: units.toString(), fee: fee.toString(), total: (units + fee).toString(),
+  });
+  expect(review.details).toContainEqual(expect.stringContaining(`Chain ID ${chainId} ·`));
+  expect(review.asset).not.toHaveProperty("rpc");
+  expect(submitted).toHaveLength(0);
+  expect(sign).not.toHaveBeenCalled();
+  const result = await transfers.execute(review.reviewId, identity, sign);
+  expect(submitted).toHaveLength(1);
+  expect(result).toMatchObject({ state: "submitted", txHash: keccak256(submitted[0]) });
+  const tx = Transaction.from(submitted[0]);
+  expect(tx).toMatchObject({
+    type: chainId === 56 ? 0 : 2, chainId: BigInt(chainId), from: sender, to: recipient,
+    nonce: 7, data: "0x", value: units, gasLimit: 21_000n,
+  });
+  expect(sign).toHaveBeenCalledOnce();
+  expect(hexlify(sign.mock.calls[0][0])).toBe(tx.unsignedHash);
+  expect(methods.filter(method => method === "eth_chainId")).toHaveLength(2);
+  if (chainId !== 1) {
+    expect(estimates).toHaveLength(2);
+    for (const estimate of estimates) expect(estimate).toMatchObject({ from: sender, to: recipient, value: toQuantity(units) });
+  }
+  if (chainId === 56) {
+    expect(tx.gasPrice).toBe(price);
+    expect(tx.signature?.networkV).toBe(35n + 2n * BigInt(chainId) + BigInt(tx.signature!.yParity));
+    expect(methods).not.toContain("eth_feeHistory");
+    expect(methods).not.toContain("eth_maxPriorityFeePerGas");
+  } else {
+    expect(tx).toMatchObject({ maxFeePerGas: price, maxPriorityFeePerGas: priority });
+    expect(methods).not.toContain("eth_gasPrice");
+  }
+});
+
+it("allows the same nonce on different chains and blocks reuse on each chain", async () => {
+  const hashes = new Set<string>();
+  for (const id of [137, 43114]) {
+    const { submitted } = fixture(id);
+    const identity = account(id);
+    const review = await transfers.review(identity, recipient, "1");
+    hashes.add((await transfers.execute(review.reviewId, identity, sign)).txHash);
+    await expect(transfers.review(identity, recipient, "0.5")).rejects.toThrow(/already submitted/);
+    expect(submitted).toHaveLength(1);
+  }
+  expect(hashes.size).toBe(2);
+  expect(sign).toHaveBeenCalledTimes(2);
+});
+
+it("rejects a changed chain or asset even when the caller edits the original target object", async () => {
+  const { submitted } = fixture(137);
+  for (const change of [{ chainId: 43114 }, { contract: recipient }]) {
+    const identity = account(137);
+    const review = await transfers.review(identity, recipient, "1");
+    Object.assign(identity.target, change);
+    await expect(transfers.execute(review.reviewId, identity, sign)).rejects.toThrow(/changed after review/);
+  }
+  expect(sign).not.toHaveBeenCalled();
+  expect(submitted).toHaveLength(0);
+});
+
+it("stops a wrong-chain RPC before exposing an address", async () => {
+  const { methods, state } = fixture(137);
+  state.chainId = 1;
+  await expect(transfers.review(account(137), recipient, "1")).rejects.toThrow(/137/);
+  expect(methods).toEqual(["eth_chainId"]);
+  expect(sign).not.toHaveBeenCalled();
+});
+
+it.each([
+  { id: 100, change: { chainId: 1 } },
+  { id: 43114, change: { gas: 21_001n } },
+  { id: 137, change: { base: 3n * gwei } },
+  { id: 56, change: { price: 2n * gwei } },
+])("rejects changed execution requirements before signing on $id", async ({ id, change }) => {
+  const { state, submitted } = fixture(id);
+  const identity = account(id);
+  const review = await transfers.review(identity, recipient, "1");
+  Object.assign(state, change);
+  await expect(transfers.execute(review.reviewId, identity, sign)).rejects.toThrow();
+  expect(sign).not.toHaveBeenCalled();
+  expect(submitted).toHaveLength(0);
+});
+
+it("refuses a balance-only network or unlisted contract before attempting a transfer", async () => {
+  await expect(transfers.review(account(8453), recipient, "1")).rejects.toThrow(/balance checks only/i);
+  await expect(transfers.review(account(137, "0x" + "12".repeat(20)), recipient, "1")).rejects.toThrow(/balance checks only/i);
+  expect(request).not.toHaveBeenCalled();
+  expect(sign).not.toHaveBeenCalled();
+});
