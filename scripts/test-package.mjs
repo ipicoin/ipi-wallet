@@ -23,7 +23,23 @@ try {
     node: typeof window.require,
   }));
   assert.deepEqual(actual, { checkout: "function", contacts: "function", mainnet: false, node: "undefined" });
-  for (const id of ["contacts", "checkout", "send-card"]) {
+  const catalog = await page.evaluate(() => window.ipiDesktop.assets.catalog());
+  assert.equal(catalog.evm.length, 35);
+  assert.equal(catalog.tokens.length, 190);
+  assert.equal(catalog.watch.length, 38);
+  assert.ok(catalog.watch.some(n => n.id === "solana"));
+  assert.equal(catalog.evm.filter(n => n.transfers).length, 5);
+  assert.doesNotMatch(JSON.stringify(catalog), /https?:/);
+  const gates = await page.evaluate(async () => {
+    const { payments, assets } = window.ipiDesktop;
+    return [
+      await payments.mainnetEnabled({ chainId: 137, contract: null }),
+      await payments.mainnetEnabled({ chainId: 1, contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7" }),
+      typeof assets.evmBalance, typeof assets.watchBalance,
+    ];
+  });
+  assert.deepEqual(gates, [false, false, "function", "function"]);
+  for (const id of ["contacts", "checkout", "send-card", "assets"]) {
     await page.locator('[data-view="' + id + '"]').click({ timeout: 4000 });
     assert.match(await page.locator("#view-root").innerText(), /Card/i);
   }
