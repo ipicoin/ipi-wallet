@@ -31,7 +31,7 @@ function fixture(chainId: number) {
   const submitted: string[] = [];
   const methods: string[] = [];
   const estimates: unknown[] = [];
-  const state = { chainId, gas: 21_000n, price: gwei, base: gwei, priority: gwei };
+  const state = { chainId, gas: 21_000n, price: gwei, base: gwei, priority: gwei, pendingKeyType: 1 };
   request.mockImplementation(async (url, init) => {
     if (url !== evmNetwork(chainId).rpc || init?.method !== "POST") throw new Error("Unexpected RPC endpoint");
     const { id, method, params } = JSON.parse(String(init.body));
@@ -40,6 +40,9 @@ function fixture(chainId: number) {
     switch (method) {
       case "eth_chainId": return reply(toQuantity(state.chainId));
       case "eth_getTransactionCount": return reply("0x7");
+      case "kaia_getAccountKey":
+        if (params[0] !== sender || chainId !== 8217) throw new Error("Unexpected Kaia key request");
+        return reply({ keyType: params[1] === "pending" ? state.pendingKeyType : 1, key: {} });
       case "eth_getBalance": return reply(toQuantity(2n * units));
       case "eth_getCode": return reply("0x");
       case "linea_estimateGas":
@@ -60,11 +63,11 @@ function fixture(chainId: number) {
   return { submitted, methods, estimates, state };
 }
 
-it.each([1, 137, 43114, 100, 56, 14, 25, 143, 146, 1030, 1116, 1329, 80094])("binds the signed native payment and its gas quote to chain %i", async chainId => {
+it.each([1, 137, 43114, 100, 56, 14, 25, 143, 146, 1030, 1116, 1329, 2222, 8217, 80094])("binds the signed native payment and its gas quote to chain %i", async chainId => {
   const { submitted, methods, estimates } = fixture(chainId);
   const identity = chainId === 1 ? profile : account(chainId);
   const priority = chainId === 137 ? 25n * gwei : gwei;
-  const legacy = chainId === 56 || chainId === 1116;
+  const legacy = [56, 1116, 2222, 8217].includes(chainId);
   const price = legacy ? gwei : (chainId === 25 ? 1n : 2n) * gwei + priority;
   const fee = 21_000n * price;
   const { name, symbol } = evmNetwork(chainId);
@@ -232,4 +235,14 @@ it.each([42161, 42793])("requires a gas estimate including data costs on %i", as
   fixture(id);
   await expect(transfers.review(account(id), recipient, "1")).rejects.toThrow(/Rollup gas estimate/);
   expect(sign).not.toHaveBeenCalled();
+});
+
+it("checks for a pending Kaia key rotation again before signing", async () => {
+  const { state, submitted } = fixture(8217);
+  const identity = account(8217);
+  const { reviewId } = await transfers.review(identity, recipient, "1");
+  state.pendingKeyType = 2;
+  await expect(transfers.execute(reviewId, identity, sign)).rejects.toThrow(/AccountKeyLegacy/);
+  expect(sign).not.toHaveBeenCalled();
+  expect(submitted).toEqual([]);
 });

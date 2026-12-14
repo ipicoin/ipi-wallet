@@ -15,7 +15,7 @@ Treat a missing response as an unavailable balance.
 
 ## Transfer coverage
 
-Wallet offers native and [listed token transfers](TOKENS.md) on 16 networks.
+Wallet offers native and [listed token transfers](TOKENS.md) on 18 networks.
 The remaining networks provide balance checks. A preview needs a fresh
 quote from the selected RPC. Signing stays off by default. See the [payment
 checks](PAYMENTS.md) for the opt-in switches and account restrictions.
@@ -34,9 +34,11 @@ independent of market prices. Follow each network link for its fee model.
 | Polygon PoS | EIP-1559 | 500 | 150 |
 | Monad ([gas pricing](https://docs.monad.xyz/developer-essentials/gas-pricing)) | EIP-1559 | 500 | 20 |
 | Sonic ([gas pricing](https://docs.soniclabs.com/sonic/build-on-sonic/gas-pricing)) | EIP-1559 | 250 | 10 |
-| Conflux eSpace ([transactions](https://doc.confluxnetwork.org/docs/espace/build/transaction/)) | EIP-1559 | 100 | 10 |
+| Conflux eSpace ([transactions](https://doc.confluxnetwork.org/docs/espace/build/transaction/)) | EIP-1559 | 100 | 50 |
 | Core ([legacy signing and gas estimates](https://docs.coredao.org/docs/Learn/rev-plus/compatibility-guide)) | EIP-155 | 150 | — |
 | Sei EVM ([fees](https://docs.sei.io/evm/evm-parity/gas-and-fees)) | EIP-1559 | 250 | 10 |
+| Kava EVM ([EVM compatibility](https://docs.kava.io/docs/ethereum/overview/)) | EIP-155 | 10 | — |
+| Kaia ([fees](https://docs.kaia.io/learn/transaction-fees/)) | EIP-155 | 100 | — |
 | Arbitrum One | EIP-155 | 1 | — |
 | Etherlink | EIP-155 | 5 | — |
 | Avalanche C-Chain | EIP-1559 | 150 | 10 |
@@ -45,11 +47,17 @@ independent of market prices. Follow each network link for its fee model.
 
 Legacy transactions use the node's positive `eth_gasPrice` quote. Type 2
 transactions normally allow twice the next base fee plus a positive tip.
-Polygon requires at least 25 gwei in priority and can trim the extra base
-fee allowance to fit the ceiling. Cronos uses the next base fee plus tip
+Polygon requires at least 25 gwei in priority. Polygon and Flare can trim
+the extra base fee allowance to fit the ceiling. Cronos uses the next base fee plus tip
 without doubling because the entire cap can be charged. Monad charges for
 the gas limit and Flare charges for at least half the limit. Check the
 maximum debit even if a simulation reports lower gas usage.
+
+Kaia allows an account to change its signing key. The wallet verifies
+[`AccountKeyLegacy`](https://docs.kaia.io/build/transactions/basic/) for the
+sender in both latest and pending state using
+[`kaia_getAccountKey`](https://docs.kaia.io/references/json-rpc/kaia/get-account-key/).
+A missing account, different key type or unavailable method blocks signing.
 
 ### Fees on supported rollups
 

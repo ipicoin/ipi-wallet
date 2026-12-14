@@ -28,6 +28,14 @@ async function paymentState(asset: EvmCurrency, sender: string, recipient: strin
     throw new Error("Unsupported nonce or pending EVM transaction");
   }
   if (code.some(value => value !== "0x")) throw new Error("Only ordinary EVM accounts are supported");
+  if (chainId === 8217) {
+    // Kaia EOAs can rotate to a different signing key without changing
+    // their address. Only AccountKeyLegacy accepts Ethereum signatures.
+    const keys = await Promise.all(["latest", "pending"].map(block => rpc("kaia_getAccountKey", [sender, block])));
+    if (keys.some(key => !key || typeof key !== "object" || !("keyType" in key) || key.keyType !== 1)) {
+      throw new Error("Kaia transfers require an existing AccountKeyLegacy sender");
+    }
+  }
   // These two rollups express the data publication fee in gas units.
   // Keep the signed gas limit and the price per unit independently bounded.
   const rollupLimit = chainId === 42161 ? (contract ? 250_000n : 100_000n)

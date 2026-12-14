@@ -48,6 +48,7 @@ function fixture(chainId = 1, symbol = "USDC") {
     switch (method) {
       case "eth_chainId": return reply(toQuantity(chainId));
       case "eth_getTransactionCount": return reply("0x4");
+      case "kaia_getAccountKey": return reply({ keyType: 1, key: {} });
       case "eth_getBalance": return reply(toQuantity(block === "latest" ? state.latest : state.pending));
       case "eth_getCode": return reply(arg === contract ? state.code : "0x");
       case "eth_gasPrice": return reply(toQuantity(gwei));
@@ -88,13 +89,15 @@ it.each([
   { id: 1116, symbol: "LINK", display: "1", units: 10n ** 18n, price: 1n },
   { id: 1329, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 3n },
   { id: 80094, symbol: "LINK", display: "1", units: 10n ** 18n, price: 3n },
+  { id: 2222, symbol: "USDT", display: "1.000001", units: 1_000_001n, price: 1n },
+  { id: 8217, symbol: "USDT", display: "1.000001", units: 1_000_001n, price: 1n },
   { id: 42161, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 1n },
   { id: 42793, symbol: "LINK", display: "1", units: 10n ** 18n, price: 1n },
   { id: 59144, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 3n },
   { id: 56, symbol: "CAKE", display: "2.000000000000000001", units: 2_000_000_000_000_000_001n, price: 1n },
 ])("signs exactly the simulated $symbol transfer on chain $id", async ({ id, symbol, display, units, price }) => {
   const { token, account, state, simulations, estimates, submitted } = fixture(id, symbol);
-  if (symbol === "USDT") state.result = "0x";
+  if (id === 1 && symbol === "USDT") state.result = "0x";
   const fee = gasLimit * price * gwei;
   state.balance = units;
   state.pending = fee;
@@ -114,7 +117,7 @@ it.each([
   expect(result).toMatchObject({ ...original, state: "submitted", txHash: keccak256(submitted[0]) });
   const tx = Transaction.from(submitted[0]);
   expect(tx).toMatchObject({
-    from: sender, to: token.contract, chainId: BigInt(id), nonce: 4, type: [56, 1116, 42161, 42793].includes(id) ? 0 : 2, value: 0n, gasLimit,
+    from: sender, to: token.contract, chainId: BigInt(id), nonce: 4, type: [56, 1116, 2222, 8217, 42161, 42793].includes(id) ? 0 : 2, value: 0n, gasLimit,
   });
   expect(tx.gasLimit * (tx.maxFeePerGas ?? tx.gasPrice!)).toBe(fee);
   expect(sign).toHaveBeenCalledOnce();
@@ -140,6 +143,8 @@ it("consumes the same nonce for token and native transfers", async () => {
 it.each([
   { id: 1, symbol: "USDC", result: "0x" },
   { id: 43114, symbol: "USDT", result: "0x" },
+  { id: 2222, symbol: "USDT", result: "0x" },
+  { id: 8217, symbol: "USDT", result: "0x" },
   { id: 1, symbol: "USDT", result: word(0) },
   { id: 1, symbol: "USDT", result: "revert" },
   { id: 1, symbol: "USDC", result: "0x01" },

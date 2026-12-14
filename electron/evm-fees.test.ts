@@ -22,3 +22,11 @@ it.each([null, {}, { gasLimit: "0x5208", baseFeePerGas: "0x7", priorityFeePerGas
   await expect(evmFees(59144, rpc)).rejects.toThrow(/Linea/);
   expect(rpc).toHaveBeenCalledOnce();
 });
+
+it("keeps the Flare price cap even when the base is above half the ceiling", async () => {
+  const quote = (gwei: bigint) => "0x" + (gwei * 1_000_000_000n).toString(16);
+  const fees = (base: bigint) => evmFees(14, async method => method === "eth_feeHistory"
+    ? { baseFeePerGas: [quote(base), quote(base)] } : quote(1n));
+  expect(await fees(1848n)).toMatchObject({ price: 2_000_000_000_000n, required: 1_849_000_000_000n });
+  await expect(fees(2000n)).rejects.toThrow(/maximum fee/);
+});

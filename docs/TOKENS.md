@@ -21,8 +21,8 @@ guarantee value, contract safety, liquidity or future availability.
 
 ## What the wallet can send
 
-The wallet can prepare transfers for 124 bundled token deployments.
-The 66 other presets support balance checks only.
+The wallet can prepare transfers for 126 bundled token deployments.
+The 64 other presets support balance checks only.
 
 | Network | Chain ID | Eligible presets | Fee currency |
 | --- | ---: | ---: | --- |
@@ -35,6 +35,8 @@ The 66 other presets support balance checks only.
 | Sonic | 146 | 4 | S |
 | Core | 1116 | 1 | CORE |
 | Sei EVM | 1329 | 1 | SEI |
+| Kava EVM | 2222 | 1 | KAVA |
+| Kaia | 8217 | 1 | KAIA |
 | Arbitrum One | 42161 | 14 | ETH |
 | Etherlink | 42793 | 1 | XTZ |
 | Avalanche C-Chain | 43114 | 15 | AVAX |

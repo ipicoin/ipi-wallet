@@ -6,6 +6,8 @@ const gwei = 1_000_000_000n;
 const legacyPrices = new Map([
   [56, 10n], // BNB Smart Chain
   [1116, 150n], // Core
+  [2222, 10n], // Kava EVM
+  [8217, 100n], // Kaia
   [42161, 1n], // Arbitrum One
   [42793, 5n], // Etherlink
 ]);
@@ -19,7 +21,7 @@ const policies = new Map([
   [25, { maxPrice: 1_000n, maxTip: 20n, minTip: 0n }], // Cronos
   [143, { maxPrice: 500n, maxTip: 20n, minTip: 0n }], // Monad
   [146, { maxPrice: 250n, maxTip: 10n, minTip: 0n }], // Sonic
-  [1030, { maxPrice: 100n, maxTip: 10n, minTip: 0n }], // Conflux eSpace
+  [1030, { maxPrice: 100n, maxTip: 50n, minTip: 0n }], // Conflux eSpace
   [1329, { maxPrice: 250n, maxTip: 10n, minTip: 0n }], // Sei EVM
   [59144, { maxPrice: 5n, maxTip: 2n, minTip: 0n }], // Linea
   [80094, { maxPrice: 50n, maxTip: 5n, minTip: 0n }], // Berachain
@@ -70,11 +72,11 @@ export async function evmFees(chainId: number, rpc: EvmRpc, call?: PaymentCall) 
   }
   const required = next + priority;
   const ceiling = limits.maxPrice * gwei;
-  // Polygon can quote a 250 gwei base. Let only the optional headroom
-  // shrink under the cap, never the required fee or the priority payment.
+  // On Polygon and Flare the next base alone may exceed half the cap.
+  // Trim only optional headroom, never the required fee or priority.
   // Cronos may charge the entire fee cap. Do not double its base fee.
   const buffered = chainId === 25 ? required : required + next;
-  const price = chainId === 137 && buffered > ceiling ? ceiling : buffered;
+  const price = (chainId === 137 || chainId === 14) && buffered > ceiling ? ceiling : buffered;
   if (required > price || price > ceiling) throw new Error("EVM maximum fee exceeds the wallet limit");
   return { type: 2 as const, price, priority, required };
 }
