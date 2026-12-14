@@ -63,6 +63,13 @@ try {
   await page.waitForSelector("#asset-card", { timeout: 5000 });
   assert.equal(await page.locator("#asset-check").isDisabled(), true);
   assert.equal(await page.locator("#asset-transfer").count(), 0);
+  // No PC/SC daemon is available here. Keep browsing across a monitor restart
+  // (1.5 seconds) and the renderer's card debounce (0.5 seconds).
+  const search = page.locator("#network-search");
+  await search.fill("BTC");
+  await sleep(2500);
+  assert.equal(await search.inputValue(), "BTC");
+  await search.fill("");
   await page.locator('[data-filter="preview"]').click();
   const accounts = page.locator('[data-network][data-mode="card"]');
   assert.equal(await accounts.count(), 68);

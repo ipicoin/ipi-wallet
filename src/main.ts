@@ -1355,7 +1355,10 @@ document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((button) => bu
 document.querySelector("#refresh")!.addEventListener("click", () => void refreshNetwork());
 document.querySelector("#logout")!.addEventListener("click", () => void window.ipiDesktop.logout());
 document.querySelector("#dialog-close")!.addEventListener("click", () => initializationDialog.close());
-document.querySelector("#wallet-home")!.addEventListener("click", () => renderView("overview"));
+document.querySelector("#wallet-home")!.addEventListener("click", () => {
+  if (currentView() !== "overview") renderView("overview");
+  document.querySelector(".content")!.scrollTop = 0;
+});
 const toggleTheme = document.querySelector<HTMLButtonElement>("#theme-toggle")!;
 function updateThemeLabel() {
   toggleTheme.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
@@ -1370,7 +1373,10 @@ toggleTheme.addEventListener("click", () => {
 });
 document.querySelector<HTMLFormElement>("#account-form")!.addEventListener("submit", (event) => void submitAccountForm(event as SubmitEvent));
 let cardRefreshTimer: number | undefined;
-window.ipiDesktop.onCardChanged(() => {
+window.ipiDesktop.onCardChanged(monitorStopped => {
+  // Without pcscd the watcher restarts repeatedly. Disconnected sessions
+  // already poll for cards. Leave their navigation and search intact.
+  if (monitorStopped && (!account.cardConnected || checkingCard)) return;
   const revision = ++cardRevision;
   checkingCard = true;
   balanceRequest = chainBalanceRequest = vaultRequest = null;

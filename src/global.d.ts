@@ -32,7 +32,7 @@ interface Window {
     unlockCard(credential: string, expectedSalt: string | null): Promise<AccountStatus>;
     changeCardPassword(currentCredential: string, nextCredential: string, expectedSalt: string | null): Promise<AccountStatus>;
     lockCard(): Promise<AccountStatus>;
-    onCardChanged(callback: () => void): () => void;
+    onCardChanged(callback: (monitorStopped: boolean) => void): () => void;
     onSecurityLocked(callback: () => void): () => void;
     getBalance(address: string): Promise<{ address: string; amount: string }>;
     reviewSend(recipient: string, amount: string): Promise<SendReview>;

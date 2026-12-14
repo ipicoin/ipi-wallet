@@ -76,8 +76,8 @@ contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
   unlockCard: (credential: string, expectedSalt: string | null): Promise<AccountStatus> => ipcRenderer.invoke("security:unlock", credential, expectedSalt),
   changeCardPassword: (currentCredential: string, nextCredential: string, expectedSalt: string | null): Promise<AccountStatus> => ipcRenderer.invoke("security:change-password", currentCredential, nextCredential, expectedSalt),
   lockCard: (): Promise<AccountStatus> => ipcRenderer.invoke("security:lock"),
-  onCardChanged: (callback: () => void): (() => void) => {
-    const listener = () => callback();
+  onCardChanged: (callback: (monitorStopped: boolean) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, reason: unknown) => callback(reason === "monitor-stopped");
     ipcRenderer.on("card:changed", listener);
     return () => ipcRenderer.removeListener("card:changed", listener);
   },

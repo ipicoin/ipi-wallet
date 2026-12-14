@@ -302,6 +302,9 @@ try {
   assert.notEqual(initialThumb,'rgba(0, 0, 0, 0)');
   assert.equal(await page.getByRole('heading',{level:1,name:'Your wallet'}).count(),1);
   await take('overview');
+  await $('.content').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await $('#wallet-home').click();
+  assert.equal(await $('.content').evaluate(el=>el.scrollTop),0);
   await $('#theme-toggle').click();
   assert.notEqual(await $('html').getAttribute('data-theme'),theme);
   assert.notEqual(await thumb(),initialThumb);

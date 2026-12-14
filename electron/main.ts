@@ -2075,7 +2075,7 @@ function startCardWatcher(window: BrowserWindow): void {
     if (cardWatcher !== watcher) return;
     cardWatcher = null;
     if (applicationQuitting || window.isDestroyed()) return;
-    window.webContents.send("card:changed");
+    window.webContents.send("card:changed", "monitor-stopped");
     cardWatcherRestartTimer = setTimeout(() => startCardWatcher(window), 1_500);
   });
 }
