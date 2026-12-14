@@ -238,6 +238,14 @@ html[data-theme="light"] .portfolio-card { background: linear-gradient(145deg,#f
 .transfer-history > p, .transfer-list, .transfer-detail { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .transfer-history > p { margin: 6px 0 16px; }
 .transfer-history [data-pages] { margin: 12px 0; color: var(--muted); font-size: 13px; }
+#transfer-lookup { margin-bottom: 10px; }
+#transfer-lookup form { padding: 8px 0 10px; }
+#transfer-lookup textarea {
+  display: block; width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line-strong);
+  border-radius: 11px; background: var(--field-bg); color: var(--ink); font: 13px/1.5 monospace; resize: vertical;
+}
+#transfer-lookup [role="status"]:not(:empty) { margin-top: 12px; }
+#transfer-lookup .mismatch { color: var(--bad); font-weight: 700; }
 .transfer-list { border-top: 1px solid var(--line); }
 .transfer-list:not(:has(details)) { padding-top: 18px; }
 .transfer-row { border-bottom: 1px solid var(--line); }
@@ -291,8 +299,8 @@ html[data-theme="light"] .portfolio-card { background: linear-gradient(145deg,#f
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 #incoming-payments { margin-top: 20px; }
-#incoming-payments > summary, .send-locked summary { color: var(--cyan); font-weight: 650; cursor: pointer; font-size: 14px; padding-block: 8px; }
-#incoming-payments > summary:focus-visible, .send-locked summary:focus-visible, .inline-actions :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+#incoming-payments > summary, #transfer-lookup > summary, .send-locked summary { color: var(--cyan); font-weight: 650; cursor: pointer; font-size: 14px; padding-block: 8px; }
+#incoming-payments > summary:focus-visible, #transfer-lookup :focus-visible, .send-locked summary:focus-visible, .inline-actions :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 #incoming-payments .transfer-row strong { color: var(--green); }
 #incoming-payments time { max-width: 154px; }
 .inline-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 16px; }

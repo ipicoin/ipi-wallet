@@ -66,6 +66,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     amount:String(i+1),fee:'300000000000000',state:'pending',height:null,code:null,
   }));
   window.outgoingCount = 0;
+  window.lookups = [];
   let receipt,reviewId;
   window.ipiDesktop={
     onCardChanged:()=>()=>{}, onSecurityLocked:()=>()=>{},
@@ -81,6 +82,20 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     recheckCardTransfer:async txHash=>{
       guard(txHash===outgoing[20].txHash,'rechecked the wrong transfer');
       return {...Object.assign(outgoing[20],{state:'confirmed',height:'12800',code:0})};
+    },
+    inspectTransfer:async(owner,txHash)=>{
+      guard(owner===sender && /^[0-9A-F]{64}$/.test(txHash),'wrong lookup');
+      window.lookups.push(txHash);
+      const result = {txHash,height:'12801',code:0,match:'none'};
+      if(txHash===hash) return result;
+      if(txHash===outgoing[0].txHash) {
+        Object.assign(outgoing[0],{state:'confirmed',height:result.height,code:0});
+        return {...result,match:'verified'};
+      }
+      if(txHash===outgoing[1].txHash) return {...result,match:'mismatch'};
+      if(txHash===outgoing[2].txHash) return {...result,height:null,code:null,match:'hash'};
+      if(txHash===outgoing[3].txHash) return new Promise(resolve=>{window.finishLookup=()=>resolve(result);});
+      throw new Error('Unavailable');
     },
     reviewSend:async()=>guard(false,'QR or contact started an IPI review automatically'),
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
@@ -170,6 +185,39 @@ try {
   await nav('overview');
   await checkText('[data-outgoing]',one);
   assert.equal(await $('[data-pages]').isVisible(),false);
+  stage('read-only hash lookup and signed review comparison');
+  await $('#transfer-lookup summary').click();
+  const lookupStatus='#transfer-lookup [role=status]';
+  const lookup=async value=>{
+    await $('#transfer-lookup textarea').fill(value);
+    await click('#transfer-lookup','Check hash');
+  };
+  await lookup(hash+'A');
+  await checkText(lookupStatus,'64 hexadecimal characters');
+  assert.deepEqual(await page.evaluate(()=>window.lookups),[]);
+  await lookup(' '+hash.toLowerCase()+' ');
+  await checkText(lookupStatus,'Executed in block 12801');
+  await checkText(lookupStatus,'cannot confirm your payment');
+  await checkText('#transfer-lookup','A hash alone cannot verify a purchase');
+  assert.deepEqual(await page.evaluate(()=>window.lookups),[hash]);
+  await lookup('3'.padStart(64,'0'));
+  await checkText(lookupStatus,'Status unknown');
+  await checkText(lookupStatus,'hash matches');
+  await lookup('4'.padStart(64,'0'));
+  await checkText(lookupStatus,'Checking');
+  await lookup('2'.padStart(64,'0'));
+  await checkText('#transfer-lookup .mismatch','conflict');
+  await page.evaluate(()=>window.finishLookup());
+  await checkText('#transfer-lookup .mismatch','conflict');
+  assert.equal(await $('[data-outgoing] .pending').count(),20);
+  await take('lookup','#transfer-lookup');
+  await lookup('1'.padStart(64,'0'));
+  await checkText(lookupStatus,'amount and fee match');
+  await checkText('[data-outgoing] .confirmed','Confirmed');
+  await lookup('5'.padStart(64,'0'));
+  await checkText(lookupStatus,'Status unknown');
+  assert.equal((await stats()).ipiSends,0);
+  assert.equal((await stats()).signs,0);
   await page.evaluate(()=>{window.outgoingCount=0;});
   stage('IPI request from a PNG and bad chain rejection');
   await nav('receive-card');

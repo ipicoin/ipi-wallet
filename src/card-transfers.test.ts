@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { transferRow } from "./card-transfers";
+import { lookupResult, transferRow } from "./card-transfers";
 import { formatIpi } from "./format";
 
 describe("IPI amounts", () => {
@@ -13,6 +13,38 @@ describe("IPI amounts", () => {
     [(2n ** 128n - 1n).toString(), "340282366920938463463.374607431768211455 IPI"],
   ])("formats %s base units without rounding", (amount, display) => {
     expect(formatIpi(amount)).toBe(display);
+  });
+});
+
+describe("IPI transaction lookup", () => {
+  const found = { txHash: "42".repeat(32), height: "245", code: 0 };
+
+  it.each([
+    ["none", "cannot confirm your payment"],
+    ["hash", "details could not be compared"],
+    ["verified", "Sender, recipient, amount and fee match"],
+    ["mismatch", "conflict with the signed transfer"],
+  ] as const)("separates indexed execution from the local review (%s)", (match, message) => {
+    const result = lookupResult({ ...found, match });
+    expect(result).toContain("Executed in block 245 · Code 0");
+    expect(result).toContain("Card review");
+    expect(result).toContain(message);
+    expect(result.includes('class="mismatch"')).toBe(match === "mismatch");
+    expect(result).not.toContain("Check settlement");
+    expect(result).not.toContain("<button");
+  });
+
+  it("leaves the status unknown for an unindexed local hash", () => {
+    const result = lookupResult({ ...found, match: "hash", height: null, code: null });
+    expect(result).toContain("Status unknown");
+    expect(result).toContain("hash matches");
+    expect(result).not.toContain("Executed");
+  });
+
+  it("preserves failure codes even when the reviewed details match", () => {
+    const result = lookupResult({ ...found, match: "verified", code: 7 });
+    expect(result).toContain("Failed in block 245 · Code 7");
+    expect(result).toContain("match the signed transfer");
   });
 });
 

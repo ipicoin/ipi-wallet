@@ -1,3 +1,4 @@
+import type { TransferLookup } from "../electron/transfer-types";
 import { escapeHtml, formatIpi } from "./format";
 
 const labels = {
@@ -79,10 +80,74 @@ function bindTransfer(row: HTMLDetailsElement, transfer: CardTransfer, refreshBa
   });
 }
 
+export function lookupResult({ height, code, match }: TransferLookup): string {
+  const network = height === null || code === null
+    ? "Status unknown. The index may be delayed. Check again before sending."
+    : `${code === 0 ? "Executed" : "Failed"} in block ${height} · Code ${code}`;
+  const review = {
+    none: "No signed transfer with this hash is available for this card. This result cannot confirm your payment.",
+    hash: "The hash matches a signed transfer. Transfer details could not be compared.",
+    verified: "Sender, recipient, amount and fee match the signed transfer.",
+    mismatch: "The indexed details conflict with the signed transfer. Verify the original request before sending again.",
+  }[match];
+  return `<dl>
+    <dt>IPI Testnet</dt><dd>${escapeHtml(network)}</dd>
+    <dt>Card review</dt><dd class="${match === "mismatch" ? "mismatch" : ""}">${escapeHtml(review)}</dd>
+  </dl>`;
+}
+
+function bindLookup(form: HTMLFormElement, sender: string, active: () => boolean, refresh: () => void): void {
+  const input = form.querySelector("textarea")!;
+  const button = form.querySelector("button")!;
+  const status = form.querySelector<HTMLElement>("[role=status]")!;
+  let revision = 0;
+  const clear = () => {
+    revision++;
+    button.disabled = false;
+    status.textContent = "";
+  };
+  clear();
+  input.value = "";
+  input.oninput = clear;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (button.disabled || !active()) return;
+    const hash = input.value.trim().toUpperCase();
+    if (!/^[0-9A-F]{64}$/.test(hash)) {
+      status.textContent = "Enter all 64 hexadecimal characters of the transaction hash.";
+      input.focus();
+      return;
+    }
+    const current = ++revision;
+    const valid = () => active() && current === revision;
+    button.disabled = true;
+    status.textContent = "Checking IPI Testnet…";
+    try {
+      const result = await window.ipiDesktop.inspectTransfer(sender, hash);
+      if (!valid()) return;
+      if (result.txHash !== hash) throw new Error("Unexpected transaction hash");
+      status.innerHTML = lookupResult(result);
+      if (result.height && (result.match === "verified" || result.match === "hash")) refresh();
+    } catch {
+      if (valid()) status.textContent = "Status unknown. Check the hash and try again later.";
+    } finally {
+      if (valid()) button.disabled = false;
+    }
+  };
+}
+
 export const historySection = `<section class="transfer-history" id="transfer-history" aria-labelledby="history-heading">
   <h2 id="history-heading">Recent transfers</h2>
   <p>Outgoing IPI transfers from this card · IPI Testnet</p>
   <div data-recovery></div>
+  <details id="transfer-lookup"><summary>Look up a transaction by hash</summary>
+    <form class="transfer-detail">
+      <label>IPI transaction hash<textarea rows="2" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters"></textarea></label>
+      <div class="inline-actions"><button class="button secondary">Check hash</button>Read only</div>
+      <div role="status" aria-live="polite"></div>
+      <p>For Checkout purchases, open QR &amp; Checkout and select Check settlement. A hash alone cannot verify a purchase.</p>
+    </form>
+  </details>
   <nav class="inline-actions" data-pages aria-label="Outgoing transfers" hidden>
     <button class="button secondary" type="button" data-newer>Newer</button>
     <span role="status"></span>
@@ -144,5 +209,9 @@ export async function showTransfers(sender: string, refreshBalance: () => void, 
   }
   newer.onclick = () => void load(page - 1);
   older.onclick = () => void load(page + 1);
+  bindLookup(section.querySelector<HTMLFormElement>("#transfer-lookup form")!, sender, active, () => {
+    void load(page);
+    refreshBalance();
+  });
   await load(0, latest);
 }
