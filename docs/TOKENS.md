@@ -1,9 +1,10 @@
-# ERC-20 balances
+# ERC-20 balances and transfers
 
 Choose the [EVM network](EVM-NETWORKS.md) first. Then select a preset or
 enter the contract address from the issuer's documentation for that network.
-The wallet checks the token balance of the existing EVM account. A contract
-address identifies the asset. Use the holder's account address to receive it.
+The wallet checks the token balance of the existing Ethereum card profile.
+Verify that you can send the asset before accepting a deposit. The same
+public account address can link your activity across networks.
 
 The [bundled catalogue](../electron/erc20.ts) covers 190 contract deployments
 across 31 networks, with 69 distinct display labels. Other compatible
@@ -17,6 +18,38 @@ transactions or approvals. For a preset, the separate
 [transfer policy](../electron/evm-assets.ts) also checks whether the selected
 [network supports transfers](../electron/evm-fees.ts). A listing does not
 guarantee value, contract safety, liquidity or future availability.
+
+## What the wallet can send
+
+The wallet can prepare transfers for 83 bundled token deployments.
+The 107 other presets support balance checks only.
+
+| Network | Chain ID | Eligible presets | Fee currency |
+| --- | ---: | ---: | --- |
+| Ethereum | 1 | 40 | ETH |
+| BNB Smart Chain | 56 | 7 | BNB |
+| Gnosis | 100 | 8 | XDAI |
+| Polygon PoS | 137 | 13 | POL |
+| Avalanche C-Chain | 43114 | 15 | AVAX |
+
+The default installation offers fee previews. Token signing requires both
+`IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_MULTICHAIN_SEND=1` in the
+[desktop process](../electron/main.ts), the initialized Ethereum card and
+explicit confirmation. Verify the network, full contract address, recipient
+and amount on the review screen. Use the recipient's account address as the
+destination. The wallet supports ordinary accounts only.
+
+The token amount and network fee have different units. For example, sending
+USDC on Polygon PoS requires USDC for the transfer and POL for the fee.
+The maximum native debit is the maximum fee for token sends. For a native
+coin transfer it includes both the amount and the fee.
+
+The [transfer code](../electron/mainnet-ethereum.ts) simulates
+`transfer(address,uint256)` and rechecks the balances, nonce, fees and gas
+before signing. It has no allowance, swap or bridge flow. A simulation may
+fail or the provider may lack a required RPC method. If submission is
+uncertain, save the transaction ID and verify it on the selected network
+before considering another transfer. Session activity is temporary.
 
 ## What the wallet reads
 

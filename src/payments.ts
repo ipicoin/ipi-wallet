@@ -151,7 +151,7 @@ export async function bindMainnet(
   try { enabled = await bridge.mainnetEnabled(...target) === true; } catch { /* Preview only. */ }
   root.querySelector("[data-mode]")!.textContent = enabled
     ? "Real funds. Check the recipient independently. Wallet keeps these IDs only for this session."
-    : "Preview only. This installation can calculate fees but cannot sign or send mainnet funds.";
+    : "Preview only. You can check the fee. Signing is disabled for this asset.";
   if (!form || !root.isConnected) return;
   const submit = form.querySelector("button")!;
   submit.disabled = false;
