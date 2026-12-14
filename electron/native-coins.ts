@@ -2,7 +2,7 @@
 // performs its own validation and always derives addresses from card keys.
 import { COSMOS_NETWORKS, type CosmosId } from "./cosmos-networks.js";
 
-export type NativeId = CosmosId | "xrp" | "tron" | "litecoin" | "dogecoin";
+export type NativeId = CosmosId | "xrp" | "tron" | "litecoin" | "dogecoin" | "dash";
 export type NativeTarget = { native: NativeId; tag?: number; memo?: string };
 export type NativeAddresses = Partial<Record<NativeId, string>>;
 export type NativeCoin = {
@@ -25,6 +25,8 @@ export const NATIVE_COINS: readonly Readonly<NativeCoin>[] = Object.freeze([
     instructions: "Use native SegWit (ltc1q). One confirmed input must cover the amount and fee." },
   { id: "dogecoin", profile: "bitcoin", symbol: "DOGE", name: "Dogecoin", decimals: 8, hint: "D…",
     instructions: "Use a standard Dogecoin address starting with D. One confirmed input must cover the amount and fee." },
+  { id: "dash", profile: "ethereum", symbol: "DASH", name: "Dash", decimals: 8, hint: "X…",
+    instructions: "Use a standard Dash address starting with X. One confirmed regular input must cover the amount and fee." },
   ...COSMOS_NETWORKS.map(({ id, name, symbol, decimals, prefix, chainId }) => ({
     id, name, symbol, decimals, profile: "ethereum", hint: prefix + "1…", cosmosChain: chainId,
     instructions: "Send native " + symbol + " on " + chainId + " only. No IBC. Check whether the recipient requires a public memo.",

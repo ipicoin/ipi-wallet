@@ -171,7 +171,7 @@ function nativeFlags(mainnet: boolean, native: boolean, multi: boolean, token?: 
 }
 
 const providerToken = "a".repeat(32);
-const profiles = { xrp: "ethereum", tron: "ethereum", litecoin: "ethereum", dogecoin: "bitcoin" };
+const profiles = { xrp: "ethereum", tron: "ethereum", litecoin: "ethereum", dogecoin: "bitcoin", dash: "ethereum" };
 
 it.each([
   [false, false, false, undefined],
@@ -334,3 +334,70 @@ it("binds XRP tag zero to the reviewed payment, signed bytes, nonce and per-netw
   await invoke("wallet:logout");
   expect(await invoke("mainnet:history", "ethereum", target)).toEqual([]);
 });
+
+it.each([[false, false], [true, false], [false, true], [true, true]])(
+  "binds the selected Cosmos chain and memo to the card, mainnet=%s cosmos=%s", async (mainnet, cosmos) => {
+    nativeFlags(mainnet, true, true);
+    vi.stubEnv("IPI_WALLET_COSMOS_SEND", cosmos ? "1" : undefined);
+    const { invoke, credential, salt, signatures, writeText } = cardFixture(sampleKey(1));
+    const target = { native: "cosmos", memo: "001  425" };
+    const calls: string[] = [];
+    const submissions: Buffer[] = [];
+    const rpc = vi.fn(async (url: string, init?: RequestInit) => {
+      const net = COSMOS_NETWORKS.find(n => n.id === "cosmos")!;
+      expect(url.startsWith(net.origin + "/cosmos/")).toBe(true);
+      calls.push(url);
+      if (url.endsWith("/node_info")) return { default_node_info: { network: net.chainId } };
+      if (url.endsWith("/syncing")) return { syncing: false };
+      if (url.includes("/validatorsets/")) return { block_height: "3500" };
+      if (url.endsWith("/accounts/" + sender)) return { account: {
+        "@type": "/cosmos.auth.v1beta1.BaseAccount", address: sender, pub_key: null, sequence: "0", account_number: "15",
+      } };
+      if (url.endsWith(sender + "/by_denom?denom=uatom")) return { balance: { denom: "uatom", amount: "9999999" } };
+      if (url.endsWith("/simulate")) return { gas_info: { gas_used: "72500" } };
+      if (!url.endsWith("/txs")) throw new Error("Unexpected Cosmos route");
+      const bytes = Buffer.from(JSON.parse(String(init?.body)).tx_bytes, "base64");
+      submissions.push(bytes);
+      return { tx_response: { txhash: createHash("sha256").update(bytes).digest("hex"), code: 0, height: "0" } };
+    });
+    vi.doMock("./network.js", () => ({ fetchJson: rpc, fetchText: vi.fn() }));
+    const { cosmosAddress } = await import("./native-cosmos.js");
+    const { COSMOS_NETWORKS } = await import("./cosmos-networks.js");
+    const { createHash } = await import("node:crypto");
+    const { TxRaw, TxBody } = await import("cosmjs-types/cosmos/tx/v1beta1/tx");
+    const sender = cosmosAddress("cosmos", sampleKey(1).publicKey);
+    const recipient = cosmosAddress("cosmos", sampleKey(2).publicKey);
+    await import("./main.js");
+    const { account: { address: owner } } = await invoke("wallet:status") as { account: { address: string } };
+    const addresses = await invoke("assets:native-addresses", owner) as Record<string, string>;
+    for (const net of COSMOS_NETWORKS) {
+      expect(addresses[net.id]).toBe(cosmosAddress(net.id, sampleKey(1).publicKey));
+      expect(await invoke("mainnet:enabled", { native: net.id })).toBe(mainnet && cosmos);
+    }
+    await invoke("assets:copy-native", owner, "cosmos", sender);
+    expect(writeText).toHaveBeenCalledWith(sender);
+    expect(calls).toHaveLength(0);
+    const review = () => invoke("mainnet:review", "ethereum", recipient, "1.25", target) as Promise<MainnetReview>;
+    const execute = (r: MainnetReview, choice = target) =>
+      invoke("mainnet:execute", "ethereum", r.reviewId, credential, salt, choice);
+    const first = await review();
+    expect(first).toMatchObject({ coin: target, sender, recipient, amount: "1250000", fee: "2538" });
+    if (!mainnet || !cosmos) {
+      await expect(execute(first)).rejects.toThrow("disabled");
+      expect(signatures).toHaveLength(0);
+      expect(submissions).toHaveLength(0);
+      return;
+    }
+    await expect(execute(first, { ...target, memo: "001 425" })).rejects.toThrow("changed");
+    await expect(execute(await review(), { ...target, native: "osmosis" })).rejects.toThrow("changed");
+    expect(signatures).toHaveLength(0);
+    const receipt = await execute(await review());
+    expect(receipt).toMatchObject({ state: "submitted", coin: target });
+    expect(signatures).toHaveLength(1);
+    expect(signatures[0][0]).toBe("ethereum");
+    expect(submissions).toHaveLength(1);
+    expect(TxBody.decode(TxRaw.decode(submissions[0]).bodyBytes).memo).toBe(target.memo);
+    expect(await invoke("mainnet:history", "ethereum", { native: "cosmos" })).toEqual([receipt]);
+    expect(await invoke("mainnet:history", "ethereum", { native: "osmosis" })).toEqual([]);
+  },
+);

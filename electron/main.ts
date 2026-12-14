@@ -1256,7 +1256,7 @@ function signingEnabled(target?: PaymentTarget): boolean {
   if (!mainnetEnabled) return false;
   if (isNative(target)) {
     if (nativeCoin(target.native).cosmosChain) return cosmosEnabled;
-    const utxo = target.native === "dogecoin" || target.native === "litecoin";
+    const utxo = target.native === "dogecoin" || target.native === "litecoin" || target.native === "dash";
     return nativeEnabled && (!utxo || utxoBroadcastReady());
   }
   return sameTarget(target) || multichainEnabled;

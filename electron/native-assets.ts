@@ -21,7 +21,7 @@ export function nativeAddress(id: NativeId, chain: MainnetIdentity["chain"], key
   const compressed = secp256k1.Point.fromBytes(key).toBytes(true);
   if (id === "xrp") return xrpAddress(compressed);
   if (id === "tron") return tronAddress(compressed);
-  if (id === "litecoin" || id === "dogecoin") return utxoAddress(id, compressed);
+  if (id === "litecoin" || id === "dogecoin" || id === "dash") return utxoAddress(id, compressed);
   return cosmosAddress(id, compressed);
 }
 
@@ -31,6 +31,7 @@ export function prepareNative(
   switch (target.native) {
     case "xrp": return prepareXrp(sender, key, recipient, amount, target.tag);
     case "tron": return prepareTron(sender, key, recipient, amount);
+    case "dash":
     case "litecoin":
     case "dogecoin": return prepareUtxo(target.native, sender, key, recipient, amount);
     default: return prepareCosmos(target.native, sender, key, recipient, amount, target.memo);
