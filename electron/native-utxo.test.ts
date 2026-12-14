@@ -21,6 +21,11 @@ const providers = {
     minimum: 1000000, two: 226000, one: 192000, version: 1,
     network: { bech32: "doge", pubKeyHash: 30, scriptHash: 22, wif: 158 },
   },
+  dash: {
+    symbol: "DASH", genesis: "00000ffd590b1485b3caadc19b22e6379c733355108f107a430458cdf3407ab6",
+    minimum: 3000, two: 1130, one: 960, version: 2,
+    network: { bech32: "dash", pubKeyHash: 76, scriptHash: 16, wif: 204 },
+  },
 };
 type Coin = keyof typeof providers;
 const fetch = vi.mocked(fetchJson);
@@ -41,13 +46,13 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-function fixture(id: Coin, value = initial, wrongKey = false, coinbase = false) {
+function fixture(id: Coin, value = initial, wrongKey = false, coinbase = false, fundingVersion = 1) {
   const { symbol, genesis, network } = providers[id];
   const base = "https://api.blockcypher.com/v1/" + symbol.toLowerCase() + "/main";
   const sender = utxoAddress(id, key);
   const recipient = utxoAddress(id, other);
   const script = (id === "litecoin" ? p2wpkh : p2pkh)(key).script;
-  const funding = new Transaction({ version: 1 });
+  const funding = new Transaction({ version: fundingVersion });
   funding.addOutput({ amount: 1n, script: p2pkh(other).script });
   funding.addOutput({ amount: BigInt(value), script: wrongKey ? p2pkh(other).script : script });
   funding.addInput({
@@ -77,12 +82,12 @@ function fixture(id: Coin, value = initial, wrongKey = false, coinbase = false) 
     if (url === base + "/blocks/0") return state.genesis;
     if (url === base) return state.metadata;
     if (url === base + "/addrs/" + sender + "?unspentOnly=true") return state.address;
-    if (url === base + "/txs/" + funding.id + "?includeHex=true&outstart=1&limit=1") return state.tx;
+    if (url === base + "/txs/" + row.tx_hash + "?includeHex=true&outstart=1&limit=1") return state.tx;
     throw new Error("Unrecognized fixture request");
   });
   const account: MainnetIdentity = {
-    chain: id === "litecoin" ? "ethereum" : "bitcoin",
-    address: id === "litecoin" ? computeAddress(hexlify(key)) : p2wpkh(key).address, credentialSalt: "cd".repeat(16),
+    chain: id === "dogecoin" ? "bitcoin" : "ethereum",
+    address: id === "dogecoin" ? p2wpkh(key).address : computeAddress(hexlify(key)), credentialSalt: "cd".repeat(16),
     publicKey: Buffer.from(key).toString("hex"), target: { native: id },
   };
   const transfers = new MainnetTransfers();
@@ -105,14 +110,14 @@ function referenceDigest(id: Coin, prevHash: string, value: number, change: numb
   const pubkeyHash = (publicKey: Uint8Array) => createHash("ripemd160").update(sha(publicKey)).digest("hex");
   const legacy = (point: Uint8Array) => Buffer.from("1976a914" + pubkeyHash(point) + "88ac", "hex");
   const output = (point: Uint8Array, value: number) => Buffer.concat([
-    uint(value, 8), id === "dogecoin" ? legacy(point) : Buffer.from("160014" + pubkeyHash(point), "hex"),
+    uint(value, 8), id === "litecoin" ? Buffer.from("160014" + pubkeyHash(point), "hex") : legacy(point),
   ]);
   const outputs = [output(other, amount)];
   if (change) outputs.push(output(key, change));
   const outpoint = Buffer.concat([Buffer.from(prevHash, "hex").reverse(), uint(1)]);
   const sequence = uint(0xffffffff);
-  if (id === "dogecoin") {
-    return hash(Buffer.concat([uint(1), Buffer.from([1]), outpoint, legacy(key), sequence,
+  if (id !== "litecoin") {
+    return hash(Buffer.concat([uint(id === "dash" ? 2 : 1), Buffer.from([1]), outpoint, legacy(key), sequence,
       Buffer.from([outputs.length]), ...outputs, uint(0), uint(1)]));
   }
   return hash(Buffer.concat([uint(2), hash(outpoint), hash(sequence), outpoint, legacy(key),
@@ -123,11 +128,12 @@ it("derives mainnet addresses from the compressed secp256k1 generator", () => {
   const point = secp256k1.Point.BASE;
   expect(utxoAddress("litecoin", point.toBytes(true))).toBe("ltc1qw508d6qejxtdg4y5r3zarvary0c5xw7kgmn4n9");
   expect(utxoAddress("dogecoin", point.toBytes(true))).toBe("DFpN6QqFfUm3gKNaxN6tNcab1FArL9cZLE");
+  expect(utxoAddress("dash", point.toBytes(true))).toBe("XmN7PQYWKn5MJFna5fRYgP6mxT2F7xpekE");
   expect(() => utxoAddress("litecoin", point.toBytes(false))).toThrow("compressed");
   expect(() => utxoAddress("dogecoin", new Uint8Array(33))).toThrow("compressed");
 });
 
-for (const id of ["litecoin", "dogecoin"] as const) {
+for (const id of ["litecoin", "dogecoin", "dash"] as const) {
   const { one, two, minimum, version } = providers[id];
 
   it.each([initial, amount + one, amount + two + minimum])(
@@ -164,14 +170,14 @@ for (const id of ["litecoin", "dogecoin"] as const) {
   it(id + " rejects the wrong profile, network, type, checksum, dust and own address before RPC", async () => {
     const { sender, recipient, account, transfers } = fixture(id);
     for (const invalid of [sender, null, {}, p2wpkh(other).address, p2pkh(other).address,
-      utxoAddress(id === "litecoin" ? "dogecoin" : "litecoin", other),
+      ...(["litecoin", "dogecoin", "dash"] as const).filter(otherId => otherId !== id).map(otherId => utxoAddress(otherId, other)),
       recipient.slice(0, -1) + (recipient.endsWith("1") ? "2" : "1")]) {
       await expect(prepareUtxo(id, sender, key, invalid, BigInt(amount))).rejects.toThrow();
     }
     await expect(prepareUtxo(id, sender, other, recipient, BigInt(amount))).rejects.toThrow("sender");
     await expect(prepareUtxo(id, sender, key, recipient, BigInt(minimum - 1))).rejects.toThrow("between");
     await expect(prepareUtxo(id, sender, key, recipient, 1n << 63n)).rejects.toThrow("between");
-    await expect(transfers.review({ ...account, chain: id === "litecoin" ? "bitcoin" : "ethereum" }, recipient, "1")).rejects.toThrow("profile");
+    await expect(transfers.review({ ...account, chain: id === "dogecoin" ? "ethereum" : "bitcoin" }, recipient, "1")).rejects.toThrow("profile");
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -236,8 +242,8 @@ for (const id of ["litecoin", "dogecoin"] as const) {
   });
 }
 
-it("enforces the Litecoin fee cap before the address lookup and aborts on a rising rate", async () => {
-  const { review, state, execute } = fixture("litecoin");
+it.each(["litecoin", "dash"] as const)("enforces the %s fee cap before address lookup and aborts on a rising rate", async id => {
+  const { review, state, execute } = fixture(id);
   state.metadata.medium_fee_per_kb = 100_001;
   await expect(review()).rejects.toThrow("limits");
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -247,6 +253,26 @@ it("enforces the Litecoin fee cap before the address lookup and aborts on a risi
   await expect(execute(preview.reviewId)).rejects.toThrow("fees changed");
   expect(sign).not.toHaveBeenCalled();
 });
+
+it.each([1, 2, 3])("accepts normal Dash type-0 funding version %i", async version => {
+  const { sender, recipient } = fixture("dash", initial, false, false, version);
+  const review = await prepareUtxo("dash", sender, key, recipient, BigInt(amount));
+  expect(review.fee).toBe(1130n);
+  expect(review.details[0]).toContain("5 duff/B");
+});
+
+it.each(["00000000", "04000000", "03000100", "03000500", "03000800", "03000900", "020000000001"])(
+  "rejects a special, witness or unknown Dash funding header %s even with matching explorer hashes", async header => {
+    const { state, row, recipient, sender, posted } = fixture("dash");
+    const raw = Buffer.from(header + state.tx.hex.slice(8), "hex");
+    const sha = (x: Buffer) => createHash("sha256").update(x).digest();
+    row.tx_hash = sha(sha(raw)).reverse().toString("hex");
+    state.tx.hash = row.tx_hash;
+    state.tx.hex = raw.toString("hex");
+    await expect(prepareUtxo("dash", sender, key, recipient, BigInt(amount))).rejects.toThrow("Unsupported Dash funding");
+    expect(sign).not.toHaveBeenCalled();
+    expect(posted).toHaveLength(0);
+  });
 
 it("previews without a token and hides provider details on a transport error", async () => {
   const { sender, recipient, state, posted } = fixture("dogecoin");

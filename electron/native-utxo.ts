@@ -11,14 +11,24 @@ const chains = {
     genesis: "12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2",
     network: { bech32: "ltc", pubKeyHash: 48, scriptHash: 50, wif: 176 },
     minimum: 3_000n, maximum: 84_000_000n * 100_000_000n,
-    oneOutput: 110, twoOutputs: 141, type: "wpkh",
+    oneOutput: 110, twoOutputs: 141, type: "wpkh", version: 2,
+    recipient: /^ltc1q[a-z0-9]{38}$/, expected: "Expected an ltc1q Litecoin P2WPKH address",
   },
   dogecoin: {
     symbol: "DOGE", unit: "koinu", api: "https://api.blockcypher.com/v1/doge/main",
     genesis: "1a91e3dace36e2be3bf030a65679fe821aa1d6ef92e7c9902eb318182c355691",
     network: { bech32: "doge", pubKeyHash: 30, scriptHash: 22, wif: 158 },
     minimum: 1_000_000n, maximum: BigInt(Number.MAX_SAFE_INTEGER),
-    oneOutput: 192, twoOutputs: 226, type: "pkh",
+    oneOutput: 192, twoOutputs: 226, type: "pkh", version: 1,
+    recipient: /^D[1-9A-HJ-NP-Za-km-z]{33}$/, expected: "Expected a Dogecoin P2PKH address beginning with D",
+  },
+  dash: {
+    symbol: "DASH", unit: "duff", api: "https://api.blockcypher.com/v1/dash/main",
+    genesis: "00000ffd590b1485b3caadc19b22e6379c733355108f107a430458cdf3407ab6",
+    network: { bech32: "dash", pubKeyHash: 76, scriptHash: 16, wif: 204 },
+    minimum: 3_000n, maximum: 21_000_000n * 100_000_000n,
+    oneOutput: 192, twoOutputs: 226, type: "pkh", version: 2,
+    recipient: /^X[1-9A-HJ-NP-Za-km-z]{33}$/, expected: "Expected a Dash P2PKH address beginning with X",
   },
 } as const;
 type ChainId = keyof typeof chains;
@@ -42,7 +52,7 @@ function whole(value: unknown, minimum = 0): value is number {
 }
 
 function account(id: ChainId, key: Uint8Array) {
-  check(id === "litecoin" || id === "dogecoin", "Unsupported UTXO network");
+  check(typeof id === "string" && Object.hasOwn(chains, id), "Unsupported UTXO network");
   check(key.length === 33 && secp256k1.utils.isValidPublicKey(key), "Invalid compressed card key");
   return id === "litecoin" ? p2wpkh(key, chains[id].network) : p2pkh(key, chains[id].network);
 }
@@ -68,11 +78,13 @@ async function state(chain: Chain, sender: string) {
   const metadata = await read(chain.api);
   const height = metadata.height;
   check(metadata.name === chain.symbol + ".main" && whole(height, 1), "Unexpected UTXO network");
-  // Dogecoin Core recommends 0.01 DOGE per 1000 bytes, prorated by byte.
-  let rate = 1_000n;
-  if (chain.type === "wpkh") {
+  let rate: bigint;
+  if (chain === chains.dogecoin) {
+    // Dogecoin Core recommends 0.01 DOGE per 1000 bytes, prorated by byte.
+    rate = 1_000n;
+  } else {
     const quote = metadata.medium_fee_per_kb;
-    check(whole(quote, 1) && quote <= 100_000, "Litecoin fee quote outside wallet limits");
+    check(whole(quote, 1) && quote <= 100_000, chain.symbol + " fee quote outside wallet limits");
     rate = (BigInt(quote) + 999n) / 1000n;
   }
   const wallet = await read(chain.api + "/addrs/" + sender + "?unspentOnly=true");
@@ -116,6 +128,12 @@ async function verifyFunding(chain: Chain, input: Coin, script: Uint8Array) {
     "Spent or mismatched funding output");
   check(typeof info.hex === "string" && info.hex.length % 2 === 0 && /^[a-fA-F0-9]+$/.test(info.hex), "Invalid raw funding transaction");
   const raw = Buffer.from(info.hex, "hex");
+  if (chain === chains.dash) {
+    // Dash packs nType into the high 16 bits of the version word. Parse only
+    // ordinary type-0 transactions, with no DIP payload or witness marker.
+    check(raw.length >= 5 && [1, 2, 3].includes(raw.readUInt32LE(0)) && raw[4] !== 0,
+      "Unsupported Dash funding transaction");
+  }
   const funding = Transaction.fromRaw(raw, { allowUnknownOutputs: true });
   check(funding.id === input.txid && funding.inputsLength > 0 && funding.outputsLength > input.vout &&
     funding.getInput(0).index !== 0xffffffff && (chain.type === "wpkh" || !funding.hasWitnesses),
@@ -155,9 +173,8 @@ export async function prepareUtxo(
   const chain = chains[id];
   check(owner.address === sender, "UTXO sender does not match the selected card profile");
   const litecoin = id === "litecoin";
-  const expected = litecoin ? "Expected an ltc1q Litecoin P2WPKH address" : "Expected a Dogecoin P2PKH address beginning with D";
-  check(typeof recipient === "string" && recipient !== sender &&
-    (litecoin ? /^ltc1q[a-z0-9]{38}$/ : /^D[1-9A-HJ-NP-Za-km-z]{33}$/).test(recipient), expected);
+  const { expected } = chain;
+  check(typeof recipient === "string" && recipient !== sender && chain.recipient.test(recipient), expected);
   const decoded = Address(chain.network).decode(recipient);
   check(decoded.type === chain.type && decoded.hash.some(byte => byte !== 0), expected);
   check(typeof amount === "bigint" && amount >= chain.minimum && amount <= chain.maximum,
@@ -165,7 +182,7 @@ export async function prepareUtxo(
   const { coins, rate } = await state(chain, sender);
   const { input, size, fee, change } = select(chain, coins, amount, rate);
   const raw = await verifyFunding(chain, input, owner.script);
-  const tx = new Transaction({ version: litecoin ? 2 : 1 });
+  const tx = new Transaction({ version: chain.version });
   tx.addInput({
     txid: input.txid, index: input.vout, sequence: 0xffffffff, sighashType: SigHash.ALL,
     ...(litecoin ? { witnessUtxo: { amount: input.value, script: owner.script } } : { nonWitnessUtxo: raw }),
