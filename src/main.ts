@@ -1,4 +1,6 @@
 import "./styles.css";
+import { icon } from "./icons";
+import { bindWindowBar, windowBar } from "./window-bar";
 import { bindAssets } from "./assets";
 import { bindRecovery } from "./payment-recovery";
 import { historySection, showTransfers } from "./card-transfers";
@@ -126,65 +128,76 @@ const links = Object.freeze({
   webWallet: "https://wallet.ipi.io/",
 });
 
-const viewCopy: Record<ViewName, { eyebrow: string; title: string; description: string }> = {
-  overview: { eyebrow: "PORTFOLIO", title: "Your wallet", description: "Assets authorized by your IPI Card." },
-  assets: { eyebrow: "PORTFOLIO", title: "Networks & tokens", description: "Choose a card account or check an external public address. Balances load on request." },
-  "send-card": { eyebrow: "CARD TRANSFER", title: "Send from card", description: "Choose an asset, then review the recipient and network fee before signing." },
-  "receive-card": { eyebrow: "CARD ACCOUNT", title: "Receive on card", description: "The public addresses derived from the active physical card." },
-  vault: { eyebrow: "SHARED ACCOUNT", title: "Vault", description: "The shared account is shown only while the IPI Card is unlocked." },
-  "send-vault": { eyebrow: "VAULT TRANSFER", title: "Send from vault", description: "Pay through the vault's five transparent payment relays." },
-  "receive-vault": { eyebrow: "VAULT ACCOUNT", title: "Receive on vault", description: "Fund the shared CosmWasm account directly." },
-  cards: { eyebrow: "MEMBERSHIP", title: "Cards", description: "Active equal cards and invitations for this vault." },
-  contacts: { eyebrow: "ADDRESS BOOK", title: "Contacts", description: "Save recipients for this card. Check the full destination before each signature." },
-  checkout: { eyebrow: "IPI TESTNET", title: "Pay by QR", description: "Review a transfer or verify a Checkout V2 request before you sign." },
-  hardware: { eyebrow: "SECURE ELEMENT", title: "IPI Card", description: "Three card profiles protect your accounts across networks." },
-  security: { eyebrow: "CARD ACCESS", title: "Security", description: "Unlock the card or change its password-protected credential." },
-  settings: { eyebrow: "APPLICATION", title: "Settings", description: "Network, privacy and developer options." },
+const viewCopy: Record<ViewName, { title: string; description: string }> = {
+  overview: { title: "Your wallet", description: "Assets authorized by your IPI Card." },
+  assets: { title: "Networks & tokens", description: "Choose a card account or check an external public address. Balances load on request." },
+  "send-card": { title: "Send from card", description: "Choose an asset, then review the recipient and network fee before signing." },
+  "receive-card": { title: "Receive on card", description: "The public addresses derived from the active physical card." },
+  vault: { title: "Vault", description: "The shared account is shown only while the IPI Card is unlocked." },
+  "send-vault": { title: "Send from vault", description: "Pay through the vault's five transparent payment relays." },
+  "receive-vault": { title: "Receive on vault", description: "Fund the shared CosmWasm account directly." },
+  cards: { title: "Cards", description: "Active equal cards and invitations for this vault." },
+  contacts: { title: "Contacts", description: "Save recipients for this card. Check the full destination before each signature." },
+  checkout: { title: "Pay by QR", description: "Review a transfer or verify a Checkout V2 request before you sign." },
+  hardware: { title: "IPI Card", description: "Three card profiles protect your accounts across networks." },
+  security: { title: "Security", description: "Unlock the card or change its password-protected credential." },
+  settings: { title: "Settings", description: "Network, privacy and developer options." },
 };
 
-const navItems: Array<{ id: ViewName; icon: string; label: string }> = [
-  { id: "overview", icon: "⌂", label: "Overview" },
-  { id: "assets", icon: "◈", label: "Networks & tokens" },
-  { id: "send-card", icon: "↗", label: "Send from card" },
-  { id: "receive-card", icon: "↙", label: "Receive on card" },
-  { id: "vault", icon: "◇", label: "Vault" },
-  { id: "send-vault", icon: "⇢", label: "Send from vault" },
-  { id: "receive-vault", icon: "⇠", label: "Receive on vault" },
-  { id: "cards", icon: "⊕", label: "Cards" },
-  { id: "contacts", icon: "◎", label: "Contacts" },
-  { id: "checkout", icon: "◫", label: "QR & Checkout" },
-  { id: "hardware", icon: "⌁", label: "IPI Card" },
-  { id: "security", icon: "◆", label: "Security" },
-  { id: "settings", icon: "⚙", label: "Settings" },
+const navItems: Array<{ id: ViewName; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "assets", label: "Networks & tokens" },
+  { id: "send-card", label: "Send from card" },
+  { id: "receive-card", label: "Receive on card" },
+  { id: "vault", label: "Vault" },
+  { id: "send-vault", label: "Send from vault" },
+  { id: "receive-vault", label: "Receive on vault" },
+  { id: "cards", label: "Cards" },
+  { id: "contacts", label: "Contacts" },
+  { id: "checkout", label: "QR & Checkout" },
+  { id: "hardware", label: "IPI Card" },
+  { id: "security", label: "Security" },
+  { id: "settings", label: "Settings" },
 ];
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Application root is missing");
 
 app.innerHTML = `
-  <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
   <div class="shell">
+    ${windowBar()}
     <aside class="sidebar">
-      <div class="brand"><img src="./ipi-logo.svg" alt="IPI"><div><strong>IPI Wallet</strong><small>Card-only desktop</small></div></div>
-      <nav>${navItems.map((item) => `<button class="nav-item${item.id === "overview" ? " active" : ""}" data-view="${item.id}"><span>${item.icon}</span>${item.label}</button>`).join("")}</nav>
-      <div class="session-card"><strong id="card-status">Connect card</strong><button class="text-button" id="logout" type="button">Logout</button></div>
-      <div class="network-card"><div><i class="live-dot" id="network-dot"></i><span id="network-label">Checking network</span></div><strong>42424</strong><small>EVM chain ID · IPI Testnet</small></div>
-      <div class="sidebar-links"><button data-external="status">Status</button><button data-external="webWallet">Web Wallet</button></div>
+      <nav aria-label="Wallet">
+        ${navItems.map(({id, label}) => `
+          ${["vault", "contacts", "hardware"].includes(id) ? '<hr>' : ""}
+          <button class="nav-item${id === "overview" ? " active" : ""}" data-view="${id}">${icon(id)}${label}</button>`).join("")}
+      </nav>
+      <footer>
+        <div class="network-card">
+          <div><i class="live-dot" id="network-dot"></i><span id="network-label">Checking network</span></div>
+          <small>IPI Testnet · EVM 42424</small>
+        </div>
+        <div class="sidebar-links">
+          <button data-external="status">Status ${icon("external")}</button>
+          <button data-external="webWallet">Web Wallet ${icon("external")}</button>
+        </div>
+        <button id="logout" type="button" hidden>${icon("send-vault")} Log out</button>
+      </footer>
     </aside>
     <main class="workspace">
-      <header class="topbar"><div><strong>IPI Wallet</strong><small>IPI Testnet · Mainnet accounts</small></div><div class="top-actions"><button class="theme-toggle" id="theme-toggle" type="button" title="Change appearance"><span class="theme-sun">☀</span><span class="theme-moon">☾</span></button><span class="testnet-pill">MIXED NETWORKS</span></div></header>
-      <section class="content">
-        <div class="page-heading"><div><p id="eyebrow">IPI WALLET</p><h1 id="page-title">Your wallet, built around proof.</h1><span id="page-description">Independent card-only accounts for supported networks.</span></div><button class="icon-button" id="refresh" title="Refresh network">↻</button></div>
+      <section class="content" aria-labelledby="page-title">
+        <div class="page-heading"><h1 id="page-title">Your wallet</h1><p id="page-description"></p></div>
         <div id="view-root"></div>
       </section>
     </main>
   </div>
-  <dialog id="account-dialog"><form method="dialog" id="account-form"><button class="dialog-close" id="dialog-close" type="button" aria-label="Close">×</button><span class="tag">ONE PASSWORD · THREE KEYS</span><h2 id="dialog-title">Initialize secure IPI Card</h2><p id="dialog-copy">One Card Password and one Recovery Password protect all three isolated card profiles.</p><label>Card Password<input id="initialize-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Card Password<input id="initialize-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Recovery Password<input id="initialize-recovery-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Recovery Password<input id="initialize-recovery-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="notice warning"><span>!</span><div><strong>Keep the Recovery Password offline</strong><p>Each password has 10 attempts per isolated profile. Recovery resets only card access; private keys never leave the card.</p></div></div>
+  <dialog id="account-dialog"><form method="dialog" id="account-form"><button class="dialog-close" id="dialog-close" type="button" aria-label="Close">${icon("close")}</button><span class="tag">ONE PASSWORD · THREE KEYS</span><h2 id="dialog-title">Initialize secure IPI Card</h2><p id="dialog-copy">One Card Password and one Recovery Password protect all three isolated card profiles.</p><label>Card Password<input id="initialize-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Card Password<input id="initialize-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Recovery Password<input id="initialize-recovery-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Recovery Password<input id="initialize-recovery-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="notice warning"><span>!</span><div><strong>Keep the Recovery Password offline</strong><p>Each password has 10 attempts per isolated profile. Recovery resets only card access; private keys never leave the card.</p></div></div>
     <div id="resume-confirmation" hidden>
       <label><input id="original-recovery" type="checkbox"> I entered the original Recovery Password for the remaining profiles.</label>
     </div>
     <div class="dialog-error" id="dialog-error" role="alert"></div><button class="button primary wide" id="dialog-submit" value="default">Initialize all profiles</button></form></dialog>`;
 
+bindWindowBar();
 const viewRoot = document.querySelector<HTMLDivElement>("#view-root")!;
 const formatHeight = (height: number | null) => height === null ? "Unavailable" : height.toLocaleString("en-US");
 const formatUsd = (amount: string): string => {
@@ -352,10 +365,14 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
   const content = document.querySelector<HTMLElement>(".content")!;
   const previousView = document.querySelector<HTMLElement>(".nav-item.active")?.dataset.view;
   content.classList.toggle("overview-layout", view === "overview");
-  document.querySelector("#eyebrow")!.textContent = copy.eyebrow;
   document.querySelector("#page-title")!.textContent = copy.title;
   document.querySelector("#page-description")!.textContent = copy.description;
-  document.querySelectorAll(".nav-item").forEach((node) => node.classList.toggle("active", (node as HTMLElement).dataset.view === view));
+  document.querySelectorAll<HTMLElement>(".nav-item").forEach(node => {
+    const current = node.dataset.view === view;
+    node.classList.toggle("active", current);
+    if (current) node.setAttribute("aria-current", "page");
+    else node.removeAttribute("aria-current");
+  });
   if (previousView !== view) content.scrollTop = 0;
 
   if (view === "overview") {
@@ -1067,9 +1084,11 @@ async function refreshAccount(): Promise<void> {
   await refreshChainBalances();
   const cardStatus = document.querySelector<HTMLElement>("#card-status")!;
   const ready = [account.exists, chainAccounts.ethereum.initialized, chainAccounts.bitcoin.initialized].filter(Boolean).length;
+  cardStatus.dataset.connected = String(account.cardConnected);
   cardStatus.textContent = account.cardConnected
-    ? `● Card · ${ready}/3 keys`
-    : account.exists ? "○ Session · insert card to sign" : "Connect card";
+    ? `Card connected · ${ready}/3 keys`
+    : account.exists ? "View only · Insert card to sign" : "No card connected";
+  document.querySelector<HTMLButtonElement>("#logout")!.hidden = !account.exists;
 }
 
 async function refreshVault(force = false): Promise<void> {
@@ -1242,9 +1261,17 @@ document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((button) => bu
 document.querySelector("#refresh")!.addEventListener("click", () => void refreshNetwork());
 document.querySelector("#logout")!.addEventListener("click", () => void window.ipiDesktop.logout());
 document.querySelector("#dialog-close")!.addEventListener("click", () => initializationDialog.close());
-document.querySelector("#theme-toggle")!.addEventListener("click", () => {
+document.querySelector("#wallet-home")!.addEventListener("click", () => renderView("overview"));
+const toggleTheme = document.querySelector<HTMLButtonElement>("#theme-toggle")!;
+function updateThemeLabel() {
+  toggleTheme.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  toggleTheme.setAttribute("aria-label", toggleTheme.title);
+}
+updateThemeLabel();
+toggleTheme.addEventListener("click", () => {
   theme = theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = theme;
+  updateThemeLabel();
   localStorage.setItem("ipi-wallet-theme", theme);
 });
 document.querySelector<HTMLFormElement>("#account-form")!.addEventListener("submit", (event) => void submitAccountForm(event as SubmitEvent));

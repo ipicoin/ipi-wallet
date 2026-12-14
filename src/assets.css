@@ -20,14 +20,14 @@
   text-align: left;
 }
 .network-filters button { flex: 1 0 auto; padding: 8px 0; font-size: 12px; font-weight: 650; color: var(--muted); text-align: center; }
-.network-layout button[aria-pressed=true] { border-color: var(--line-strong); color: var(--cyan); background: rgba(50,197,255,.09); }
+.network-layout button[aria-pressed=true] { border-color: var(--line-strong); color: var(--accent); background: var(--accent-bg); }
 .network-layout button[aria-pressed=false]:hover, [data-check]:hover { background: var(--panel-hover); }
-.network-layout button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+.network-layout button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .network-list {
   max-height: clamp(265px, calc(100vh - 490px), 580px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-gutter: stable;
   font-size: 14px;
   color: var(--muted);
 }
@@ -40,7 +40,7 @@
 }
 .network-list button, [data-check] { padding: 10px 12px; font-weight: 650; overflow-wrap: anywhere; }
 .network-list button { scroll-margin-block: 4px; }
-.network-list [data-mode=card] small { color: var(--cyan); }
+.network-list [data-mode=card] small { color: var(--accent); }
 .network-list [data-mode=balance] small { color: var(--amber); }
 .network-list button strong { font-size: 12px; }
 .network-layout small, .network-address span { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
@@ -57,14 +57,14 @@
 .network-layout .card-address + p { font-size: 13px; }
 .network-layout .asset-caution { font-weight: 550; margin-block: 15px; }
 #asset-balance:not(:empty) { margin-top: 20px; padding: 15px; background: var(--inner-bg); border-radius: 12px; overflow-wrap: anywhere; }
-#asset-balance strong { display: block; margin-top: 5px; color: var(--cyan); font-size: 22px; }
+#asset-balance strong { display: block; margin-top: 5px; color: var(--accent); font-size: 22px; }
 .asset-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 [data-snapshots] { margin-top: 22px; }
 [data-snapshots] p { font-size: 13px; margin: 6px 0; }
 [data-check] { font-size: 14px; border-bottom: 1px solid var(--line); }
 [data-check] span:last-child { max-width: 68%; text-align: right; }
-#assets-back { margin-bottom: 18px; padding: 0; color: var(--cyan); font-size: 14px; font-weight: 650; }
-#open-assets { text-align: left; color: var(--cyan); padding: 10px 14px; font-size: 14px; font-weight: 650; }
+#assets-back { margin-bottom: 18px; padding: 0; color: var(--accent); font-size: 14px; font-weight: 650; }
+#open-assets { text-align: left; color: var(--accent); padding: 10px 14px; font-size: 14px; font-weight: 650; }
 @media (max-width: 1120px) {
   .network-layout { gap: 14px; }
   .network-layout .form-panel { padding: 16px; }
@@ -73,7 +73,7 @@
 .spl-balance { padding: 12px 0; margin-top: 12px; border-top: 1px solid var(--line); }
 #asset-balance .spl-balance strong { font-size: 16px; }
 .native-tools { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
-.native-tools button { color: var(--cyan); font-size: 13px; font-weight: 650; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line-strong); }
+.native-tools button { color: var(--accent); font-size: 13px; font-weight: 650; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line-strong); }
 .native-tools button:hover { background: var(--panel-hover); }
 .native-qr { text-align: center; margin: 12px 0; }
 .native-qr canvas { border-radius: 10px; }
