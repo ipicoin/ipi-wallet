@@ -16,6 +16,7 @@ import { SignMode } from "cosmjs-types/cosmos/tx/signing/v1beta1/signing";
 import { CARD_VAULT, CHAIN, ENDPOINTS, PAYMENT_RELAY } from "./config.js";
 import { verifiedRelaySlot, verifyContractInfo } from "./contract-info.js";
 import { validateBitcoinMainnetAddress, validateIpiAddress } from "./addresses.js";
+import { CardContactStore, type ContactsAction } from "./card-contacts.js";
 import { AddressBook } from "./contacts.js";
 import { incomingPayments } from "./incoming.js";
 import { MainnetTransfers, type MainnetIdentity, type MainnetResult } from "./mainnet.js";
@@ -89,7 +90,7 @@ const REVIEW_TTL_MS = 300_000;
 type CardSecurity = { supported: boolean; state: string; triesRemaining: number | null; retryLimit: number | null; recoverySupported: boolean; recoveryTriesRemaining: number | null; recoveryRetryLimit: number | null };
 type CardBridgeStatus = { connected: boolean; initialized: boolean; publicKey: string | null; reader: string; profile: string; credentialSalt: string | null; authCounter: number | null; security: CardSecurity };
 type ChainSelector = "ethereum" | "bitcoin";
-type CardBridgeAction = "presence" | "status" | "initialize" | "verify" | "change-password" | "recover" | "sign" | "status-profile" | "initialize-profile" | "verify-profile" | "change-password-profile" | "recover-profile" | "sign-profile";
+type CardBridgeAction = ContactsAction | "presence" | "status" | "initialize" | "verify" | "change-password" | "recover" | "sign" | "status-profile" | "initialize-profile" | "verify-profile" | "change-password-profile" | "recover-profile" | "sign-profile";
 type CardPresence = { connected: true; reader: string; atr: string };
 type SendReview = { reviewId: string; expiresAt: string; sender: string; recipient: string; amount: string; fee: string; balance: string; chainId: string; hasPendingMatch: boolean };
 type PendingReview = { review: SendReview; signDoc: SignDoc; publicKey: string; credentialSalt: string | null; expiresAt: number };
@@ -129,6 +130,19 @@ type PendingVaultReview = { review: VaultReview; routeSlots?: number[]; signDoc:
 const pendingReviews = new Map<string, PendingReview>();
 const pendingVaultReviews = new Map<string, PendingVaultReview>();
 const publicWalletSession = new PublicWalletSession();
+const cardContacts = new CardContactStore(
+  cardBridge,
+  owner => {
+    ownerAddress(owner);
+    const account = publicWalletSession.account();
+    if (!account?.publicKey || account.profile !== "secure-v3") throw new Error("Connect an initialized IPI Card v3");
+    return bytesToHex(secp256k1.Point.fromBytes(Buffer.from(account.publicKey, "hex")).toBytes(false));
+  },
+  (key, credential, salt) => verifyProfile("ipi", credential, salt, key),
+  () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send("card-contacts:locked");
+  },
+);
 let cardTransfers = new CardTransfers();
 const mainnetEnabled = process.env.IPI_WALLET_MAINNET_SEND === "1";
 const multichainEnabled = process.env.IPI_WALLET_MULTICHAIN_SEND === "1";
@@ -216,6 +230,7 @@ function clearUnlockCredential(): number {
 }
 
 function clearAllUnlocks(): void {
+  cardContacts.lock(true);
   authorizationGeneration++;
   pendingCheckout = null;
   mainnetTransfers.invalidateReview();
@@ -278,7 +293,8 @@ async function runCardBridge(action: CardBridgeAction, ...arguments_: string[]):
     let stdout = "";
     let stderr = "";
     let finished = false;
-    const maxBuffer = 64 * 1024;
+    // A full list contains 200 hex-encoded 208-byte envelopes plus JSON.
+    const maxBuffer = action === "contacts-list" ? 128 * 1024 : 64 * 1024;
     const finish = (error?: Error, result?: unknown) => {
       if (finished) return;
       finished = true;
@@ -296,7 +312,7 @@ async function runCardBridge(action: CardBridgeAction, ...arguments_: string[]):
     const timeout = setTimeout(() => {
       child.kill();
       finish(new Error("Card communication timed out"));
-    }, 15_000);
+    }, action === "contacts-list" ? 90_000 : 15_000);
     child.stdout.on("data", (chunk: Buffer) => { stdout = append(stdout, chunk); });
     child.stderr.on("data", (chunk: Buffer) => { stderr = append(stderr, chunk); });
     child.once("error", (error) => finish(error));
@@ -315,7 +331,11 @@ async function runCardBridge(action: CardBridgeAction, ...arguments_: string[]):
 }
 
 function cardBridge(action: CardBridgeAction, ...arguments_: string[]): Promise<any> {
+  const contactsEpoch = cardContacts.epoch;
   const execute = async () => {
+    if (action.startsWith("contacts-") && action !== "contacts-info" && contactsEpoch !== cardContacts.epoch) {
+      throw new Error("Card contacts locked");
+    }
     cardOperationActive = true;
     try {
       return await runCardBridge(action, ...arguments_);
@@ -354,6 +374,7 @@ async function accountSummary() {
     return connected;
   } catch {
     clearUnlockCredential();
+    cardContacts.lock(true);
     try {
       const presence = await cardBridge("presence") as CardPresence;
       activeCardReader = presence.reader;
@@ -952,9 +973,12 @@ handleIpc("wallet:logout", async () => {
 });
 
 // A resume check must never create a signing session or invoke recovery.
-handleIpc("wallet:verify-profile", async (_event, rawAsset: unknown, rawCredential: unknown, rawExpectedSalt: unknown) => {
-  const asset = rawAsset === "ipi" ? "ipi" : validateChainSelector(rawAsset);
+async function verifyProfile(asset: "ipi" | ChainSelector, rawCredential: unknown, rawExpectedSalt: unknown, expectedKey?: string) {
+  const epoch = cardContacts.epoch;
   const card = await cardBridge("status-profile", asset) as CardBridgeStatus;
+  if (expectedKey && (card.publicKey !== expectedKey || card.profile !== "secure-v3" || epoch !== cardContacts.epoch)) {
+    throw new Error("Card changed or contacts locked");
+  }
   const salt = validateExpectedSalt(rawExpectedSalt, card);
   if (!salt || !card.initialized || !card.publicKey || !card.security.recoverySupported
     || card.security.state !== "locked" || !card.security.triesRemaining) {
@@ -967,7 +991,10 @@ handleIpc("wallet:verify-profile", async (_event, rawAsset: unknown, rawCredenti
   } finally {
     credential.fill(0);
   }
-});
+}
+
+handleIpc("wallet:verify-profile", (_event, rawAsset: unknown, credential: unknown, salt: unknown) =>
+  verifyProfile(rawAsset === "ipi" ? "ipi" : validateChainSelector(rawAsset), credential, salt));
 
 handleIpc("chains:initialize", async (_event, rawChain: unknown, rawCredential: unknown, rawRecoveryCredential: unknown, rawExpectedSalt: unknown) => {
   const chain = validateChainSelector(rawChain);
@@ -1149,6 +1176,35 @@ handleIpc("payments:set-recovery", async (_, owner, enable) => {
     sweepRecovery();
   } else store.disable();
   return store.mode;
+});
+
+function requireContactsWindow(event: IpcMainInvokeEvent): void {
+  if (applicationQuitting || !walletWindow(event).isFocused()) throw new Error("Return to the wallet to open card contacts");
+}
+
+handleIpc("card-contacts:info", (event, owner) => {
+  walletWindow(event);
+  return cardContacts.info(owner);
+});
+handleIpc("card-contacts:initialize", (event, owner, salt, credential, ipiCredential, ipiSalt) => {
+  requireContactsWindow(event);
+  return cardContacts.initialize(owner, salt, credential, ipiCredential, ipiSalt);
+});
+handleIpc("card-contacts:unlock", (event, owner, salt, credential) => {
+  requireContactsWindow(event);
+  return cardContacts.unlock(owner, salt, credential);
+});
+handleIpc("card-contacts:save", (event, owner, token, item) => {
+  requireContactsWindow(event);
+  return cardContacts.save(owner, token, item);
+});
+handleIpc("card-contacts:remove", (event, owner, token, id) => {
+  requireContactsWindow(event);
+  return cardContacts.remove(owner, token, id);
+});
+handleIpc("card-contacts:lock", event => {
+  walletWindow(event);
+  cardContacts.lock();
 });
 
 function addressBook(owner: unknown): AddressBook {
@@ -2007,7 +2063,9 @@ function createWindow(): void {
   window.on("enter-full-screen", notifyState);
   window.on("leave-full-screen", notifyState);
   window.once("ready-to-show", () => window.show());
+  window.webContents.on("did-start-loading", () => cardContacts.lock());
   window.once("closed", () => {
+    cardContacts.lock();
     if (mainWindow === window) mainWindow = null;
   });
   window.webContents.once("did-finish-load", () => startCardWatcher(window));
@@ -2054,6 +2112,7 @@ function startCardWatcher(window: BrowserWindow): void {
           }
           // If this was only a reset of the active slot, renderer-side
           // debouncing coalesces it with its matching removal.
+          cardContacts.lock();
           window.webContents.send("card:changed");
         } else if (message.event === "removed") {
           if (removalConfirmationTimer) clearTimeout(removalConfirmationTimer);
@@ -2075,6 +2134,7 @@ function startCardWatcher(window: BrowserWindow): void {
     if (cardWatcher !== watcher) return;
     cardWatcher = null;
     if (applicationQuitting || window.isDestroyed()) return;
+    cardContacts.lock();
     window.webContents.send("card:changed", "monitor-stopped");
     cardWatcherRestartTimer = setTimeout(() => startCardWatcher(window), 1_500);
   });

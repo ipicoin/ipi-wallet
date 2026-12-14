@@ -26,7 +26,7 @@ async function wallet(operation = "verify-profile") {
   });
   const window = Object.assign(new EventEmitter(), {
     removeMenu: vi.fn(), loadURL: vi.fn(), isDestroyed: () => false,
-    webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), send: vi.fn() }),
+    webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), send: vi.fn(), isDestroyed: () => false }),
   });
   vi.doMock("electron", () => ({
     app, BrowserWindow: class { constructor() { return window; } }, powerMonitor: new EventEmitter(),
