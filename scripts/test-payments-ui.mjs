@@ -404,6 +404,13 @@ try {
   await take('assets','#network-search');
   await $('#assets [data-filter=watch]').click();
   assert.equal(await $('#assets [data-network]').count(),catalog.watch.length);
+  await $('[data-network=xrp]').click();
+  assert.equal(await $('#native-mode').inputValue(),'watch');
+  await $('#assets [data-filter=preview]').click();
+  assert.equal(await $('#assets [data-network]').count(),catalog.evm.filter(n=>n.transfers).length+4);
+  assert.equal(await $('[data-network=solana]').count(),0);
+  await $('[data-network=xrp]').click();
+  assert.equal(await $('#native-mode').inputValue(),'native');
   await $('#assets [data-filter=evm]').click();
   assert.equal(await $('#assets [data-network]').count(),catalog.evm.length);
   await $('#assets [data-filter=all]').click();

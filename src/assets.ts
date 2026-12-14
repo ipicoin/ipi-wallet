@@ -54,6 +54,8 @@ export async function bindAssets(
   }
   if (!root.isConnected) return;
   const networks: Network[] = [...catalog.evm, ...catalog.watch];
+  const previews = new Set(networks.filter(network => "chainId" in network
+    ? network.transfers : NATIVE_COINS.some(coin => coin.id === network.id)));
   const ethereum = profiles.ethereum;
   const evmAddress = owner && ethereum.initialized ? ethereum.address : null;
   let chosen: Network = catalog.evm[0];
@@ -279,6 +281,7 @@ export async function bindAssets(
       <label>Find a network or token<input type="search" id="network-search" autocomplete="off" spellcheck="false" placeholder="Name, symbol or chain ID"></label>
       <div class="network-filters">
         <button data-filter="all">All ${networks.length}</button>
+        <button data-filter="preview" title="Networks with transfer previews">Preview ${previews.size}</button>
         <button data-filter="evm">EVM ${catalog.evm.length}</button>
         <button data-filter="watch">Watch ${catalog.watch.length}</button>
       </div>
@@ -297,7 +300,7 @@ export async function bindAssets(
       for (const network of networks) {
         const evm = "chainId" in network;
         const native = !evm && NATIVE_COINS.some(c => c.id === network.id);
-        if (filter !== "all" && filter !== (evm ? "evm" : "watch")) continue;
+        if (filter === "preview" ? !previews.has(network) : filter !== "all" && filter !== (evm ? "evm" : "watch")) continue;
         const label = [network.name, network.symbol, evm ? String(network.chainId) : network.id];
         const match = label.some(value => value.toLowerCase().includes(term));
         const exact = label.some(value => value.toLowerCase() === term);
@@ -306,7 +309,8 @@ export async function bindAssets(
           ?? (match ? undefined : tokens.find(t => t.symbol.toLowerCase().includes(term)));
         if (!match && !token) continue;
         if (chosen === network && (!token || token.contract === selected) &&
-            (!native || filter !== "watch" || selected === "watch")) matchesCurrent = true;
+            (!native || filter !== "watch" || selected === "watch") &&
+            (filter !== "preview" || (selected !== "watch" && selected !== "custom"))) matchesCurrent = true;
         const button = document.createElement("button");
         button.dataset.network = key(network);
         button.setAttribute("aria-pressed", String(chosen === network));

@@ -35,10 +35,11 @@ try {
     return [
       await payments.mainnetEnabled({ chainId: 137, contract: null }),
       await payments.mainnetEnabled({ chainId: 1, contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7" }),
-      typeof assets.evmBalance, typeof assets.watchBalance,
+      ...await Promise.all(["xrp", "tron", "litecoin", "dogecoin"].map(native => payments.mainnetEnabled({ native }))),
+      typeof assets.evmBalance, typeof assets.watchBalance, typeof assets.solanaTokens, typeof assets.copyNative,
     ];
   });
-  assert.deepEqual(gates, [false, false, "function", "function"]);
+  assert.deepEqual(gates, [false, false, false, false, false, false, "function", "function", "function", "function"]);
   for (const id of ["contacts", "checkout", "send-card"]) {
     await page.locator('[data-view="' + id + '"]').click({ timeout: 4000 });
     assert.match(await page.locator("#view-root").innerText(), /Card/i);
@@ -47,8 +48,18 @@ try {
   await page.waitForSelector("#asset-card", { timeout: 5000 });
   assert.equal(await page.locator("#asset-check").isDisabled(), true);
   assert.equal(await page.locator("#asset-transfer").count(), 0);
+  await page.locator('[data-filter="preview"]').click();
+  assert.equal(await page.locator('[data-network]').count(), 9);
+  for (const id of ["xrp", "tron", "litecoin", "dogecoin"]) {
+    await page.locator('[data-network="' + id + '"]').click();
+    assert.match(await page.locator("#native-address").innerText(), /Open the matching card/);
+    assert.equal(await page.locator("#asset-check").isDisabled(), true);
+    assert.equal(await page.locator("#native-copy, #native-show, #asset-transfer").count(), 0);
+  }
+  await page.locator('[data-filter="all"]').click();
   await page.locator('[data-network="solana"]').click();
   await page.locator("#watch-address").fill("1".repeat(32));
+  assert.equal(await page.locator("#solana-tokens").isDisabled(), true);
   assert.equal(await page.locator("#asset-check").isDisabled(), true);
   await page.locator("#asset-card").click();
   assert.match(await page.locator("#view-root").innerText(), /Three isolated keys/);
