@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run only the compiled recovery store in disposable Linux desktop services.
+# Run the compiled transfer and recovery stores in disposable Linux desktop services.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 xvfb="${XVFB:-$(command -v Xvfb || true)}"
@@ -30,9 +30,13 @@ timeout 60s bwrap --die-with-parent --unshare-all --clearenv \
     export TEST_CREATED_AT
     check_storage() {
       # System D-Bus is intentionally absent. Show Chromium diagnostics on failure.
-      if ! TEST_PHASE="$1" /electron/electron --user-data-dir=/tmp/profile --disable-gpu \
-        --password-store="$2" /test/scripts/test-payment-keyring.mjs 2>/tmp/electron.log ||
-        [[ ! -f "/tmp/$1.ok" ]]; then
+      local status=0
+      {
+        TEST_PHASE="$1" /electron/electron --user-data-dir=/tmp/profile --disable-gpu \
+          --password-store="$2" /test/scripts/test-payment-keyring.mjs || status=$?
+      } 2>/tmp/electron.log
+      if [[ "$status" != "${3:-0}" || ! -f "/tmp/$1.ok" ]]; then
+        echo "Unexpected exit or missing checkpoint in $1 (status $status)" >&2
         cat /tmp/electron.log >&2
         exit 1
       fi
@@ -41,4 +45,9 @@ timeout 60s bwrap --die-with-parent --unshare-all --clearenv \
     check_storage fallback basic
     DBUS_SESSION_BUS_ADDRESS=unix:path=/run/disabled check_storage offline gnome-libsecret
     check_storage restart gnome-libsecret
+    for boundary in before-post after-post; do
+      # The disposable main process marks its checkpoint, then kills itself with SIGKILL.
+      check_storage "interrupt-$boundary" gnome-libsecret 137
+      check_storage "recover-$boundary" gnome-libsecret
+    done
   '
