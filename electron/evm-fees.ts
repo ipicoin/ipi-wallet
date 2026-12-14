@@ -6,6 +6,8 @@ const gwei = 1_000_000_000n;
 const legacyPrices = new Map([
   [56, 10n], // BNB Smart Chain
   [1116, 150n], // Core
+  [42161, 1n], // Arbitrum One
+  [42793, 5n], // Etherlink
 ]);
 
 const policies = new Map([
@@ -19,6 +21,7 @@ const policies = new Map([
   [146, { maxPrice: 250n, maxTip: 10n, minTip: 0n }], // Sonic
   [1030, { maxPrice: 100n, maxTip: 10n, minTip: 0n }], // Conflux eSpace
   [1329, { maxPrice: 250n, maxTip: 10n, minTip: 0n }], // Sei EVM
+  [59144, { maxPrice: 5n, maxTip: 2n, minTip: 0n }], // Linea
   [80094, { maxPrice: 50n, maxTip: 5n, minTip: 0n }], // Berachain
 ]);
 
@@ -26,7 +29,9 @@ export function supportsTransfers(chainId: number): boolean {
   return policies.has(chainId) || legacyPrices.has(chainId);
 }
 
-export async function evmFees(chainId: number, rpc: EvmRpc) {
+type PaymentCall = { from: string; to: string; value: string; data: string };
+
+export async function evmFees(chainId: number, rpc: EvmRpc, call?: PaymentCall) {
   const legacyLimit = legacyPrices.get(chainId);
   if (legacyLimit !== undefined) {
     const price = quantity(await rpc("eth_gasPrice", []));
@@ -35,6 +40,23 @@ export async function evmFees(chainId: number, rpc: EvmRpc) {
   }
   const limits = policies.get(chainId);
   if (!limits) throw new Error("Balance checks only on this network");
+  // Linea includes the publication cost in a calldata-dependent priority
+  // fee. Require the exact call for transfers. The public metadata probe
+  // omits the sender and checks a zero-value estimate only.
+  if (chainId === 59144) {
+    const quote = await rpc("linea_estimateGas", [call ?? { to: "0x" + "11".repeat(20), value: "0x0", data: "0x" }]);
+    if (!quote || typeof quote !== "object" || !("gasLimit" in quote) ||
+        !("baseFeePerGas" in quote) || !("priorityFeePerGas" in quote)) throw new Error("Invalid Linea gas estimate");
+    const estimate = quantity(quote.gasLimit);
+    const base = quantity(quote.baseFeePerGas);
+    const priority = quantity(quote.priorityFeePerGas);
+    const price = base * 2n + priority;
+    if (estimate < 21_000n || base <= 0n || priority <= 0n ||
+        priority > limits.maxTip * gwei || price > limits.maxPrice * gwei) {
+      throw new Error("Linea fee quote outside wallet limits");
+    }
+    return { type: 2 as const, price, required: base + priority, priority, estimate };
+  }
   const [fees, tip] = await Promise.all([
     rpc("eth_feeHistory", ["0x1", "latest", []]),
     rpc("eth_maxPriorityFeePerGas", []).then(quantity),

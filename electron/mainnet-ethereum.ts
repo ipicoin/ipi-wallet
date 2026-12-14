@@ -13,6 +13,7 @@ const maxTokenGas = 150_000n;
 
 async function paymentState(asset: EvmCurrency, sender: string, recipient: string, amount: bigint, data: string) {
   const { chainId, contract } = asset;
+  const call = { from: sender, to: contract ?? recipient, value: contract ? "0x0" : "0x" + amount.toString(16), data };
   const rpc = await checkedRpc(evmNetwork(chainId));
   const [nonce, pending, balance, available, code, fees] = await Promise.all([
     rpc("eth_getTransactionCount", [sender, "latest"]).then(quantity),
@@ -21,20 +22,25 @@ async function paymentState(asset: EvmCurrency, sender: string, recipient: strin
     rpc("eth_getBalance", [sender, "pending"]).then(quantity),
     Promise.all([sender, recipient].flatMap(address =>
       ["latest", "pending"].map(block => rpc("eth_getCode", [address, block])))),
-    evmFees(chainId, rpc),
+    evmFees(chainId, rpc, call),
   ]);
   if (nonce !== pending || nonce > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new Error("Unsupported nonce or pending EVM transaction");
   }
   if (code.some(value => value !== "0x")) throw new Error("Only ordinary EVM accounts are supported");
-  const call = { from: sender, to: contract ?? recipient, value: contract ? "0x0" : "0x" + amount.toString(16), data };
-  let gas = nativeGas;
+  // These two rollups express the data publication fee in gas units.
+  // Keep the signed gas limit and the price per unit independently bounded.
+  const rollupLimit = chainId === 42161 ? (contract ? 250_000n : 100_000n)
+    : chainId === 42793 ? (contract ? 2_000_000n : 1_000_000n) : null;
+  const estimateGas = () => fees.estimate !== undefined ? Promise.resolve(fees.estimate)
+    : rpc("eth_estimateGas", [call]).then(quantity);
+  let estimate = nativeGas;
   if (contract) {
-    const [bytecode, token, result, estimate] = await Promise.all([
+    const [bytecode, token, result, tokenGas] = await Promise.all([
       rpc("eth_getCode", [contract, "latest"]),
       readToken(chainId, sender, contract, rpc),
       rpc("eth_call", [call, "pending"]),
-      rpc("eth_estimateGas", [call]).then(quantity),
+      estimateGas(),
     ]);
     if (typeof bytecode !== "string" || !/^0x(?:[\da-fA-F]{2})+$/.test(bytecode) ||
         !token.known || token.decimals !== asset.decimals || BigInt(token.balance) < amount) {
@@ -44,12 +50,19 @@ async function paymentState(asset: EvmCurrency, sender: string, recipient: strin
     // explicitly simulate true. Never accept a revert, false or arbitrary data.
     const emptyUSDT = chainId === 1 && contract.toLowerCase() === "0xdac17f958d2ee523a2206206994597c13d831ec7" && result === "0x";
     if (!emptyUSDT && result !== success) throw new Error("Token transfer simulation failed");
-    gas = (estimate * 5n + 3n) / 4n;
-    if (estimate < nativeGas || gas > maxTokenGas) throw new Error("Token gas estimate outside wallet limits");
-  } else if (chainId !== 1 && quantity(await rpc("eth_estimateGas", [call])) !== nativeGas) {
-    throw new Error("Unsupported native transfer gas estimate");
+    estimate = tokenGas;
+  } else if (chainId !== 1) {
+    estimate = await estimateGas();
+    if (!rollupLimit && estimate !== nativeGas) throw new Error("Unsupported native transfer gas estimate");
   }
-  return { rpc, nonce: Number(nonce), balance: balance < available ? balance : available, fees, gas };
+  const gas = contract || rollupLimit ? (estimate * 5n + 3n) / 4n : nativeGas;
+  if (rollupLimit && (estimate <= nativeGas || gas > rollupLimit)) {
+    throw new Error("Rollup gas estimate outside wallet limits");
+  }
+  if (contract && !rollupLimit && (estimate < nativeGas || gas > maxTokenGas)) {
+    throw new Error("Token gas estimate outside wallet limits");
+  }
+  return { rpc, nonce: Number(nonce), balance: balance < available ? balance : available, fees, gas, requiredGas: rollupLimit ? estimate : gas };
 }
 
 export async function prepareEthereum(
@@ -77,13 +90,15 @@ export async function prepareEthereum(
   return {
     recipient, fee, digest: getBytes(tx.unsignedHash), spendKey: `evm:${chainId}:${sender}:${nonce}`,
     details: [
+      ...chainId === 42161 || chainId === 42793 || chainId === 59144 ? ["Maximum fee includes data publication"] : [],
       ...chainId === 143 || chainId === 25 ? ["Budget for the full gas limit even if execution uses less"] : [],
       `${fees.type === 2 ? "EIP-1559" : "EIP-155"} · Chain ID ${chainId} · Nonce ${nonce} · Gas limit ${gas}`,
       fees.type === 2 ? `Max fee ${fees.price} wei/gas · Priority fee ${fees.priority} wei/gas` : `Gas price ${fees.price} wei/gas`,
     ],
     async revalidate() {
       const current = await read();
-      if (current.nonce !== nonce || current.balance < value + fee || current.fees.required > fees.price || current.gas > gas) {
+      if (current.nonce !== nonce || current.balance < value + fee || current.fees.required > fees.price ||
+          current.requiredGas > gas || (chainId === 59144 && current.fees.priority > fees.priority)) {
         throw new Error("Nonce, balance or fees changed. Review again.");
       }
     },

@@ -14,3 +14,11 @@ it("requires a supported fee model and enforces the BSC price cap", async () => 
   await expect(evmFees(56, rpc)).rejects.toThrow(/limits/);
   expect(rpc.mock.calls).toEqual([["eth_gasPrice", []], ["eth_gasPrice", []]]);
 });
+
+it.each([null, {}, { gasLimit: "0x5208", baseFeePerGas: "0x7", priorityFeePerGas: "0x0" },
+  { gasLimit: "0x5208", baseFeePerGas: "0x7", priorityFeePerGas: "0x77359401" },
+])("rejects malformed or out-of-policy Linea quotes without a generic fallback", async quote => {
+  const rpc = vi.fn().mockResolvedValue(quote);
+  await expect(evmFees(59144, rpc)).rejects.toThrow(/Linea/);
+  expect(rpc).toHaveBeenCalledOnce();
+});

@@ -21,8 +21,8 @@ guarantee value, contract safety, liquidity or future availability.
 
 ## What the wallet can send
 
-The wallet can prepare transfers for 103 bundled token deployments.
-The 87 other presets support balance checks only.
+The wallet can prepare transfers for 124 bundled token deployments.
+The 66 other presets support balance checks only.
 
 | Network | Chain ID | Eligible presets | Fee currency |
 | --- | ---: | ---: | --- |
@@ -35,7 +35,10 @@ The 87 other presets support balance checks only.
 | Sonic | 146 | 4 | S |
 | Core | 1116 | 1 | CORE |
 | Sei EVM | 1329 | 1 | SEI |
+| Arbitrum One | 42161 | 14 | ETH |
+| Etherlink | 42793 | 1 | XTZ |
 | Avalanche C-Chain | 43114 | 15 | AVAX |
+| Linea | 59144 | 6 | ETH |
 | Berachain | 80094 | 1 | BERA |
 
 The default installation offers fee previews. Token signing requires both

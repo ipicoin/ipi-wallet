@@ -53,6 +53,9 @@ function fixture(chainId = 1, symbol = "USDC") {
       case "eth_gasPrice": return reply(toQuantity(gwei));
       case "eth_feeHistory": return reply({ baseFeePerGas: [toQuantity(gwei), toQuantity(gwei)] });
       case "eth_maxPriorityFeePerGas": return reply(toQuantity(gwei));
+      case "linea_estimateGas":
+        estimates.push(arg);
+        return reply({ baseFeePerGas: toQuantity(gwei), priorityFeePerGas: toQuantity(gwei), gasLimit: toQuantity(state.gas) });
       case "eth_estimateGas":
         estimates.push(arg);
         return reply(toQuantity(state.gas));
@@ -85,6 +88,9 @@ it.each([
   { id: 1116, symbol: "LINK", display: "1", units: 10n ** 18n, price: 1n },
   { id: 1329, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 3n },
   { id: 80094, symbol: "LINK", display: "1", units: 10n ** 18n, price: 3n },
+  { id: 42161, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 1n },
+  { id: 42793, symbol: "LINK", display: "1", units: 10n ** 18n, price: 1n },
+  { id: 59144, symbol: "USDC", display: "1.000001", units: 1_000_001n, price: 3n },
   { id: 56, symbol: "CAKE", display: "2.000000000000000001", units: 2_000_000_000_000_000_001n, price: 1n },
 ])("signs exactly the simulated $symbol transfer on chain $id", async ({ id, symbol, display, units, price }) => {
   const { token, account, state, simulations, estimates, submitted } = fixture(id, symbol);
@@ -108,7 +114,7 @@ it.each([
   expect(result).toMatchObject({ ...original, state: "submitted", txHash: keccak256(submitted[0]) });
   const tx = Transaction.from(submitted[0]);
   expect(tx).toMatchObject({
-    from: sender, to: token.contract, chainId: BigInt(id), nonce: 4, type: id === 56 || id === 1116 ? 0 : 2, value: 0n, gasLimit,
+    from: sender, to: token.contract, chainId: BigInt(id), nonce: 4, type: [56, 1116, 42161, 42793].includes(id) ? 0 : 2, value: 0n, gasLimit,
   });
   expect(tx.gasLimit * (tx.maxFeePerGas ?? tx.gasPrice!)).toBe(fee);
   expect(sign).toHaveBeenCalledOnce();

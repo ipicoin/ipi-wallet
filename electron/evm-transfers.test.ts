@@ -31,7 +31,7 @@ function fixture(chainId: number) {
   const submitted: string[] = [];
   const methods: string[] = [];
   const estimates: unknown[] = [];
-  const state = { chainId, gas: 21_000n, price: gwei, base: gwei };
+  const state = { chainId, gas: 21_000n, price: gwei, base: gwei, priority: gwei };
   request.mockImplementation(async (url, init) => {
     if (url !== evmNetwork(chainId).rpc || init?.method !== "POST") throw new Error("Unexpected RPC endpoint");
     const { id, method, params } = JSON.parse(String(init.body));
@@ -42,6 +42,9 @@ function fixture(chainId: number) {
       case "eth_getTransactionCount": return reply("0x7");
       case "eth_getBalance": return reply(toQuantity(2n * units));
       case "eth_getCode": return reply("0x");
+      case "linea_estimateGas":
+        estimates.push(params[0]);
+        return reply({ baseFeePerGas: toQuantity(state.base), priorityFeePerGas: toQuantity(state.priority), gasLimit: toQuantity(state.gas) });
       case "eth_estimateGas":
         estimates.push(params[0]);
         return reply(toQuantity(state.gas));
@@ -185,4 +188,48 @@ it.each([
 ] as const)("blocks system recipients even when bytecode is empty on %i", async (id, suffix) => {
   await expect(transfers.review(account(id), "0x" + suffix, "1")).rejects.toThrow("Unsupported EVM recipient");
   expect(request).not.toHaveBeenCalled();
+});
+
+it.each([
+  { id: 42161, gas: 22_647n, limit: 28_309n },
+  { id: 42793, gas: 623_766n, limit: 779_708n },
+  { id: 59144, gas: 21_000n, limit: 21_000n },
+])("includes publication in the signed native debit on rollup $id", async ({ id, gas, limit }) => {
+  const { submitted, methods, estimates, state } = fixture(id);
+  state.gas = gas;
+  const identity = account(id);
+  const review = await transfers.review(identity, recipient, "1");
+  const price = (id === 59144 ? 3n : 1n) * gwei;
+  expect(review.fee).toBe(String(limit * price));
+  expect(review.total).toBe(String(limit * price + 10n ** 18n));
+  if (id !== 59144) state.gas += 10n; // data prices can move inside the reviewed buffer
+  await transfers.execute(review.reviewId, identity, sign);
+  expect(submitted).toHaveLength(1);
+  const tx = Transaction.from(submitted[0]);
+  expect(tx).toMatchObject({ chainId: BigInt(id), gasLimit: limit, value: 10n ** 18n, from: sender, to: recipient });
+  expect(tx.maxFeePerGas ?? tx.gasPrice).toBe(price);
+  const call = { from: sender, to: recipient, data: "0x", value: toQuantity(10n ** 18n) };
+  expect(estimates).toEqual([call, call]);
+  expect(methods).toContain(id === 59144 ? "linea_estimateGas" : "eth_estimateGas");
+});
+
+it.each([
+  { id: 42161, gas: 22_647n, change: { gas: 28_310n } },
+  { id: 42793, gas: 623_766n, change: { gas: 800_001n } },
+  { id: 59144, gas: 21_000n, change: { priority: gwei + 1n } },
+])("refuses higher publication costs beyond the signed limits on $id", async ({ id, gas, change }) => {
+  const { state, submitted } = fixture(id);
+  state.gas = gas;
+  const identity = account(id);
+  const review = await transfers.review(identity, recipient, "1");
+  Object.assign(state, change);
+  await expect(transfers.execute(review.reviewId, identity, sign)).rejects.toThrow(/fees changed|gas estimate/);
+  expect(sign).not.toHaveBeenCalled();
+  expect(submitted).toEqual([]);
+});
+
+it.each([42161, 42793])("requires a gas estimate including data costs on %i", async id => {
+  fixture(id);
+  await expect(transfers.review(account(id), recipient, "1")).rejects.toThrow(/Rollup gas estimate/);
+  expect(sign).not.toHaveBeenCalled();
 });

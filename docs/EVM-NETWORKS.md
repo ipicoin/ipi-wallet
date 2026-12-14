@@ -15,7 +15,7 @@ Treat a missing response as an unavailable balance.
 
 ## Transfer coverage
 
-Wallet offers native and [listed token transfers](TOKENS.md) on 13 networks.
+Wallet offers native and [listed token transfers](TOKENS.md) on 16 networks.
 The remaining networks provide balance checks. A preview needs a fresh
 quote from the selected RPC. Signing stays off by default. See the [payment
 checks](PAYMENTS.md) for the opt-in switches and account restrictions.
@@ -37,7 +37,10 @@ independent of market prices. Follow each network link for its fee model.
 | Conflux eSpace ([transactions](https://doc.confluxnetwork.org/docs/espace/build/transaction/)) | EIP-1559 | 100 | 10 |
 | Core ([legacy signing and gas estimates](https://docs.coredao.org/docs/Learn/rev-plus/compatibility-guide)) | EIP-155 | 150 | — |
 | Sei EVM ([fees](https://docs.sei.io/evm/evm-parity/gas-and-fees)) | EIP-1559 | 250 | 10 |
+| Arbitrum One | EIP-155 | 1 | — |
+| Etherlink | EIP-155 | 5 | — |
 | Avalanche C-Chain | EIP-1559 | 150 | 10 |
+| Linea | EIP-1559 | 5 | 2 |
 | Berachain ([execution environment](https://docs.berachain.com/general/introduction/what-is-berachain)) | EIP-1559 | 50 | 5 |
 
 Legacy transactions use the node's positive `eth_gasPrice` quote. Type 2
@@ -48,12 +51,31 @@ without doubling because the entire cap can be charged. Monad charges for
 the gas limit and Flare charges for at least half the limit. Check the
 maximum debit even if a simulation reports lower gas usage.
 
+### Fees on supported rollups
+
+The wallet uses only routes where the signed gas limit and price cap cover
+data publication as well as execution. It obtains a second estimate for the
+same payment before signing. Other rollups stay in balance-only mode.
+
+- [Arbitrum One](https://docs.arbitrum.io/arbitrum-essentials/how-to-estimate-gas)
+  includes posting costs in `eth_estimateGas`. Wallet rounds up the estimate
+  with a 25% buffer. It caps native gas at 100,000 and token gas at 250,000.
+- [Etherlink](https://docs.etherlink.com/evm/developing/estimating-fees/)
+  includes data costs in gas units too. Wallet uses the same buffer with
+  caps of 1,000,000 for native gas and 2,000,000 for token gas. A price
+  change can still prevent inclusion. Verify the transaction independently.
+- [Linea](https://docs.linea.build/network/how-to/gas-fees) prices publication
+  in the priority fee. Wallet requires `linea_estimateGas` for the exact call,
+  checks the gas limit and signs with the quoted priority plus room for twice
+  the base fee. A higher required priority invalidates the review.
+
 ## Checking the catalogue
 
 After a local build, `node scripts/check-public-networks.mjs` makes **live**
 HTTPS requests to the public providers below. It checks each network ID,
 obtains fee quotes for networks with transfer previews and reads `decimals()`
-on each [listed contract](TOKENS.md). It discloses your IP address and the
+on each [listed contract](TOKENS.md). On Linea the fee probe uses a zero-value
+call without a sender. It discloses your IP address and the
 public contracts queried. It uses no wallet, user addresses or signatures.
 Run it separately from the offline tests. A successful response only checks
 these metadata fields at that moment. It cannot establish that a transfer
