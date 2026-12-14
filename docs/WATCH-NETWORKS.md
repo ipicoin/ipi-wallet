@@ -1,8 +1,9 @@
 # Public address balances
 
 The **Watch** filter opens external address mode. For [XRP](XRP.md),
-[TRX](TRON.md), [LTC and DOGE](LTC-DOGE.md), **My card** switches to a
-different address derived from your card. For [Solana](SOLANA.md), use
+[TRX](TRON.md), [LTC and DOGE](LTC-DOGE.md) and the [supported Cosmos SDK
+mainnets](COSMOS-NETWORKS.md), **My card** switches to the address derived
+from your card. For [Solana](SOLANA.md), use
 **Check SPL tokens** separately to look up token accounts by owner.
 
 Select the network and enter a **public address only**. Never paste recovery
@@ -52,39 +53,30 @@ and requests the [bank balance for exactly one denomination](https://github.com/
 Choose Terra or Terra Classic carefully, since their address prefix and
 base denomination match.
 
+The [native transfer registry](COSMOS-NETWORKS.md#mainnets) lists the 44
+Cosmos SDK networks that also support card addresses. Balance lookup uses
+the same provider, chain ID, address prefix, denomination and decimal places.
+
+### Additional watch-only networks
+
+The following 10 networks are available for external balances only. A matching
+Bech32 prefix alone cannot establish compatibility with the card's public key,
+account type, fee currency or signing rules.
+
 Each row links to the corresponding Cosmos chain registry snapshot.
 The chain ID, prefix, REST provider, staking denomination, symbol and
 decimals were checked against `chain.json` and `assetlist.json`.
 
 | Network | Currency | Prefix | Chain ID | Base unit | Decimals | HTTPS host |
 | --- | --- | --- | --- | --- | ---: | --- |
-| [Cosmos Hub](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/cosmoshub) | ATOM | `cosmos1` | `cosmoshub-4` | `uatom` | 6 | `cosmos-rest.publicnode.com` |
-| [Osmosis](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/osmosis) | OSMO | `osmo1` | `osmosis-1` | `uosmo` | 6 | `osmosis-rest.publicnode.com` |
-| [Akash](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/akash) | AKT | `akash1` | `akashnet-2` | `uakt` | 6 | `akash-rest.publicnode.com` |
 | [AtomOne](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/atomone) | ATONE | `atone1` | `atomone-1` | `uatone` | 6 | `atomone-rest.publicnode.com` |
-| [Axelar](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/axelar) | AXL | `axelar1` | `axelar-dojo-1` | `uaxl` | 6 | `axelar-rest.publicnode.com` |
-| [Babylon Genesis](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/babylon) | BABY | `bbn1` | `bbn-1` | `ubbn` | 6 | `babylon-rest.publicnode.com` |
-| [Celestia](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/celestia) | TIA | `celestia1` | `celestia` | `utia` | 6 | `celestia-rest.publicnode.com` |
-| [Cheqd](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/cheqd) | CHEQ | `cheqd1` | `cheqd-mainnet-1` | `ncheq` | 9 | `cheqd-rest.publicnode.com` |
-| [Chihuahua](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/chihuahua) | HUAHUA | `chihuahua1` | `chihuahua-1` | `uhuahua` | 6 | `api.chihuahua.validatus.com` |
 | [CONX](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/xpla) | XPLA | `xpla1` | `dimension_37-1` | `axpla` | 18 | `xpla-rest.publicnode.com` |
-| [Cronos POS Chain](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/cryptoorgchain) | CRO | `cro1` | `crypto-org-chain-mainnet-1` | `basecro` | 8 | `cro-chain-rest.publicnode.com` |
-| [Dora Vota](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/doravota) | DORA | `dora1` | `vota-ash` | `peaka` | 18 | `dora-rest.publicnode.com` |
-| [dYdX](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/dydx) | DYDX | `dydx1` | `dydx-mainnet-1` | `adydx` | 18 | `dydx-rest.publicnode.com` |
 | [Dymension](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/dymension) | DYM | `dym1` | `dymension_1100-1` | `adym` | 18 | `api.dymension.nodestake.org` |
-| [Fetch.ai](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/fetchhub) | FET | `fetch1` | `fetchhub-4` | `afet` | 18 | `fetch-rest.publicnode.com` |
 | [Haqq Network](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/haqq) | ISLM | `haqq1` | `haqq_11235-1` | `aISLM` | 18 | `haqq-rest.publicnode.com` |
 | [Injective](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/injective) | INJ | `inj1` | `injective-1` | `inj` | 18 | `injective-rest.publicnode.com` |
-| [Juno](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/juno) | JUNO | `juno1` | `juno-1` | `ujuno` | 6 | `juno-rest.publicnode.com` |
 | [Kava](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/kava) | KAVA | `kava1` | `kava_2222-10` | `ukava` | 6 | `kava-rest.publicnode.com` |
 | [Nibiru](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/nibiru) | NIBI | `nibi1` | `cataclysm-1` | `unibi` | 6 | `lcd.nibiru.fi` |
-| [Oraichain](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/oraichain) | ORAI | `orai1` | `Oraichain` | `orai` | 6 | `oraichain-rest.publicnode.com` |
-| [Persistence](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/persistence) | XPRT | `persistence1` | `core-1` | `uxprt` | 6 | `api.persistence.validatus.com` |
-| [Saga](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/saga) | SAGA | `saga1` | `ssc-1` | `usaga` | 6 | `saga-rest.publicnode.com` |
 | [Sei](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/sei) | SEI | `sei1` | `pacific-1` | `usei` | 6 | `sei-rest.publicnode.com` |
-| [Sentinel](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/sentinel) | P2P | `sent1` | `sentinelhub-2` | `udvpn` | 6 | `sentinel-rest.publicnode.com` |
-| [Shentu](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/shentu) | CTK | `shentu1` | `shentu-2.2` | `uctk` | 6 | `rest.shentu.org` |
-| [Terra](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/terra2) | LUNA | `terra1` | `phoenix-1` | `uluna` | 6 | `terra-rest.publicnode.com` |
 | [Terra Classic](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/terra) | LUNC | `terra1` | `columbus-5` | `uluna` | 6 | `terra-classic-lcd.publicnode.com` |
 | [TX](https://github.com/cosmos/chain-registry/tree/e9e9013ad0a1cc7cd9f1d2c85da9079324c9f4cf/coreum) | TX | `core1` | `coreum-mainnet-1` | `ucore` | 6 | `coreum-rest.publicnode.com` |
 
