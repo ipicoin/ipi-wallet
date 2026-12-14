@@ -1,10 +1,13 @@
 import { NETWORK_ORIGINS } from "./config.js";
 
+import { EVM_NETWORKS } from "./evm-networks.js";
+
+const approvedOrigins = new Set([...NETWORK_ORIGINS, ...EVM_NETWORKS.map(network => new URL(network.rpc).origin)]);
 const MAX_RESPONSE_BYTES = 1_048_576;
 
 export async function fetchText(url: string, init?: RequestInit): Promise<string> {
   const requested = new URL(url);
-  if (requested.protocol !== "https:" || !NETWORK_ORIGINS.has(requested.origin)) {
+  if (requested.protocol !== "https:" || !approvedOrigins.has(requested.origin)) {
     throw new Error("Network request target is not approved");
   }
   const controller = new AbortController();

@@ -1,0 +1,22 @@
+export type EvmTarget = { chainId: number; contract: string | null };
+export type EvmCurrency = EvmTarget & {
+  name: string;
+  nativeSymbol: string;
+  symbol: string;
+  decimals: number;
+};
+
+export type AssetCatalog = {
+  evm: { name: string; chainId: number; symbol: string; transfers: boolean }[];
+  tokens: { chainId: number; contract: string; symbol: string; decimals: number }[];
+  watch: { id: string; name: string; symbol: string; decimals: number; exampleHint: string }[];
+};
+
+export type EvmBalance = EvmCurrency & { address: string; balance: string; known: boolean };
+export type ObservedBalance = { id: string; address: string; balance: string };
+
+export interface AssetsBridge {
+  catalog(): Promise<AssetCatalog>;
+  evmBalance(owner: string, address: string, target: EvmTarget): Promise<EvmBalance>;
+  watchBalance(owner: string, id: string, address: string): Promise<ObservedBalance>;
+}

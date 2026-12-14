@@ -1,0 +1,16 @@
+import { expect, it, vi } from "vitest";
+import { evmFees } from "./evm-fees.js";
+
+it("applies the Polygon minimum tip while bounding the total per gas", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce({ baseFeePerGas: ["0x1", "0x2"] }).mockResolvedValueOnce("0x1");
+  expect(await evmFees(137, rpc)).toEqual({ type: 2, price: 25000000004n, priority: 25000000000n, required: 25000000002n });
+});
+
+it("requires a supported fee model and enforces the BSC price cap", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce("0x1").mockResolvedValueOnce("0x2540be401");
+  await expect(evmFees(8453, rpc)).rejects.toThrow(/Balance/);
+  expect(rpc).not.toHaveBeenCalled();
+  expect(await evmFees(56, rpc)).toMatchObject({ type: 0, price: 1n });
+  await expect(evmFees(56, rpc)).rejects.toThrow(/limits/);
+  expect(rpc.mock.calls).toEqual([["eth_gasPrice", []], ["eth_gasPrice", []]]);
+});
