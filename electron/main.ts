@@ -24,6 +24,7 @@ import { expirePayments, PaymentRecovery } from "./payment-recovery.js";
 import { Settlements } from "./settlement.js";
 import type { CheckoutRequest } from "./checkout-types.js";
 import type { CheckoutReview } from "./wallet-types.js";
+import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
 import { verifyRelayPaymentEvents } from "./relay-events.js";
 import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, validateCredential, validateReviewId, withCredentialHex } from "./security.js";
@@ -421,24 +422,9 @@ function validateEthereumAddress(raw: unknown): string {
   return raw;
 }
 
-async function ethereumRpc(method: string, params: unknown[]): Promise<unknown> {
-  const payload = await fetchJson(ENDPOINTS.ethereumMainnet, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  }) as Record<string, unknown>;
-  if (payload.error) throw new Error(`Ethereum Mainnet RPC rejected ${method}`);
-  return payload.result;
-}
-
 async function queryEthereumBalance(address: string): Promise<string> {
-  const [chainId, balance] = await Promise.all([
-    ethereumRpc("eth_chainId", []),
-    ethereumRpc("eth_getBalance", [address, "latest"]),
-  ]);
-  if (chainId !== "0x1") throw new Error("Ethereum endpoint is not Mainnet (chain 1)");
-  if (typeof balance !== "string" || !/^0x[0-9a-f]+$/i.test(balance)) throw new Error("Malformed Ethereum balance response");
-  return BigInt(balance).toString();
+  const rpc = await checkedRpc({ chainId: 1, rpc: ENDPOINTS.ethereumMainnet });
+  return quantity(await rpc("eth_getBalance", [address, "latest"])).toString();
 }
 
 async function queryBitcoinBalance(address: string): Promise<string> {

@@ -1,36 +1,14 @@
 import { computeAddress, getAddress, getBytes, hexlify, recoverAddress, Signature, Transaction } from "ethers";
 import { ENDPOINTS } from "./config.js";
 import type { MainnetPlan } from "./mainnet.js";
-import { fetchJson } from "./network.js";
+import { checkedRpc, quantity } from "./evm-rpc.js";
 
 const GAS = 21_000n;
 const MAX_TIP = 5_000_000_000n;
 const MAX_PRICE = 100_000_000_000n;
-let rpcId = 0;
-
-async function rpc(method: string, params: unknown[]): Promise<unknown> {
-  const id = ++rpcId;
-  const response = await fetchJson(ENDPOINTS.ethereumMainnet, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-  });
-  if (!response || typeof response !== "object" || !("jsonrpc" in response) || response.jsonrpc !== "2.0"
-      || !("id" in response) || response.id !== id || "error" in response || !("result" in response)) {
-    throw new Error(`Invalid Ethereum Mainnet response for ${method}`);
-  }
-  return response.result;
-}
-
-function quantity(value: unknown): bigint {
-  if (typeof value !== "string" || !/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})$/.test(value)) {
-    throw new Error("Malformed Ethereum quantity");
-  }
-  return BigInt(value);
-}
 
 async function ethereumState(sender: string, recipient: string) {
-  if (quantity(await rpc("eth_chainId", [])) !== 1n) throw new Error("Expected Ethereum Mainnet chain 1");
+  const rpc = await checkedRpc({ chainId: 1, rpc: ENDPOINTS.ethereumMainnet });
   const [nonce, pending, balance, available, code, fees, priority] = await Promise.all([
     rpc("eth_getTransactionCount", [sender, "latest"]).then(quantity),
     rpc("eth_getTransactionCount", [sender, "pending"]).then(quantity),
@@ -53,7 +31,7 @@ async function ethereumState(sender: string, recipient: string) {
   if (latest <= 0n || next <= 0n || priority <= 0n || priority > MAX_TIP || next + priority > MAX_PRICE) {
     throw new Error("Ethereum fee quote outside wallet limits");
   }
-  return { nonce: Number(nonce), balance: balance < available ? balance : available, next, priority };
+  return { rpc, nonce: Number(nonce), balance: balance < available ? balance : available, next, priority };
 }
 
 export async function prepareEthereum(
@@ -65,7 +43,7 @@ export async function prepareEthereum(
   }
   const recipient = getAddress(rawRecipient);
   if (BigInt(recipient) < 0x10000n || sender === recipient) throw new Error("Unsupported Ethereum recipient");
-  const { nonce, balance, next, priority } = await ethereumState(sender, recipient);
+  const { rpc, nonce, balance, next, priority } = await ethereumState(sender, recipient);
   const maxPrice = 2n * next + priority;
   if (maxPrice > MAX_PRICE) throw new Error("Ethereum maximum fee exceeds the wallet limit");
   const fee = GAS * maxPrice;
