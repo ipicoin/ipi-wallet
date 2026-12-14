@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { base58, base58xrp, bech32, createBase58check } from "@scure/base";
+import { base32nopad, base58, base58xrp, bech32, createBase58check } from "@scure/base";
 
 // Public addresses supplied by the user. No provisioned card profile, keys,
 // transaction builder or signing method belongs in this registry.
@@ -129,6 +130,77 @@ const tron: Adapter = {
   },
 };
 
+const cardano: Adapter = {
+  id: "cardano", name: "Cardano", symbol: "ADA", decimals: 6, exampleHint: "Base or enterprise · addr1…",
+  origin: "https://api.koios.rest",
+  parse(input) {
+    const bytes = decodeBech32(input, "addr", 128);
+    const kind = bytes[0] >> 4;
+    check((bytes[0] & 15) === 1);
+    check((kind <= 3 && bytes.length === 57) || ((kind === 6 || kind === 7) && bytes.length === 29));
+    return input.toLowerCase();
+  },
+  async balance(address) {
+    const chain = await get(this.origin + "/api/v1/genesis");
+    check(Array.isArray(chain) && chain.length === 1, wrongChain);
+    const genesis = record(chain[0]);
+    check(genesis.networkid === "Mainnet" && (genesis.networkmagic === "764824073" || genesis.networkmagic === 764824073), wrongChain);
+    const accounts = await get(this.origin + "/api/v1/address_info", post({ _addresses: [address] }));
+    check(Array.isArray(accounts) && accounts.length === 1);
+    const account = record(accounts[0]);
+    check(account.address === address);
+    return units(account.balance);
+  },
+};
+
+const stellar: Adapter = {
+  id: "stellar", name: "Stellar", symbol: "XLM", decimals: 7, exampleHint: "Account ID · G…",
+  origin: "https://horizon.stellar.org",
+  parse(input) {
+    const bytes = base32nopad.decode(input);
+    check(bytes.length === 35 && bytes[0] === 48 && base32nopad.encode(bytes) === input);
+    // SEP-23 stores the CRC-16/XMODEM of the version and key in little-endian order.
+    let crc = 0;
+    for (const byte of bytes.subarray(0, 33)) {
+      crc ^= byte << 8;
+      for (let bit = 0; bit < 8; bit++) crc = ((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0)) & 0xffff;
+    }
+    check(bytes[33] === (crc & 0xff) && bytes[34] === (crc >> 8));
+    return input;
+  },
+  async balance(address) {
+    const root = record(await get(this.origin + "/"));
+    check(root.network_passphrase === "Public Global Stellar Network ; September 2015", wrongChain);
+    const account = record(await get(this.origin + "/accounts/" + address));
+    check(account.account_id === address && Array.isArray(account.balances));
+    const native = account.balances.map(record).filter(item => item.asset_type === "native");
+    check(native.length === 1);
+    const { balance } = native[0];
+    check(typeof balance === "string" && /^(0|[1-9]\d{0,11})(\.\d{1,7})?$/.test(balance));
+    const [whole, fraction = ""] = balance.split(".");
+    return units((BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0"))).toString(), 63);
+  },
+};
+
+const algorand: Adapter = {
+  id: "algorand", name: "Algorand", symbol: "ALGO", decimals: 6, exampleHint: "58 Base32 characters",
+  origin: "https://mainnet-api.algonode.cloud",
+  parse(input) {
+    const bytes = base32nopad.decode(input);
+    check(bytes.length === 36 && base32nopad.encode(bytes) === input);
+    const digest = createHash("sha512-256").update(bytes.subarray(0, 32)).digest();
+    check(digest.subarray(28).equals(bytes.subarray(32)));
+    return input;
+  },
+  async balance(address) {
+    const params = record(await get(this.origin + "/v2/transactions/params"));
+    check(params["genesis-id"] === "mainnet-v1.0" && params["genesis-hash"] === "wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", wrongChain);
+    const account = record(await numericJson(this.origin + "/v2/accounts/" + address + "?exclude=all", "amount"));
+    check(account.address === address);
+    return units(account.amount);
+  },
+};
+
 function utxo(id: string, name: string, symbol: string, exampleHint: string, ...versions: number[]): Adapter {
   return {
     id, name, symbol, decimals: 8, exampleHint, origin: "https://api.blockcypher.com",
@@ -171,7 +243,7 @@ function cosmos(
 }
 
 const adapters: readonly Adapter[] = [
-  solana, xrp, tron,
+  solana, xrp, tron, cardano, stellar, algorand,
   utxo("dogecoin", "Dogecoin", "DOGE", "D… or 9…", 30, 22),
   utxo("litecoin", "Litecoin", "LTC", "L…, M… or ltc1q…", 48, 50),
   utxo("dash", "Dash", "DASH", "X… or 7…", 76, 16),

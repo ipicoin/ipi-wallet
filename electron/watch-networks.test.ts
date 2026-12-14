@@ -14,6 +14,9 @@ const genesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const classic = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
 const legacy = (prefix: number) => createBase58check(sha256).encode(Uint8Array.of(prefix, ...Buffer.alloc(20, 2)));
 const tron = legacy(0x41);
+const xlm = "G" + "A".repeat(52) + "WHF";
+const algo = "A".repeat(52) + "Y5HFKQ";
+const ada = (header: number, size = 56) => bech32.encode("addr", bech32.toWords(Uint8Array.of(header, ...Buffer.alloc(size, 1))), 128);
 const account = (prefix: string, length = 20) => bech32.encode(prefix, bech32.toWords(Buffer.alloc(length, 1)));
 const request = (init?: RequestInit) => JSON.parse(String(init?.body));
 const large = "9007199254740993";
@@ -38,6 +41,9 @@ describe("watch-only public account input", () => {
       ["xrp", mutate(classic)], ["xrp", tron], ["tron", mutate(tron)], ["dogecoin", legacy(48)],
       ["litecoin", legacy(5)], ["dash", mutate(legacy(76))], ["cosmos", account("osmo")],
       ["osmosis", account("osmo", 32)], ["cosmos", account("cosmos") + "/.."],
+      ["stellar", xlm.slice(0, -1) + "E"], ["stellar", "S" + xlm.slice(1)], ["stellar", xlm.toLowerCase()],
+      ["algorand", algo.slice(0, -2) + "LQ"], ["algorand", algo.toLowerCase()],
+      ["cardano", ada(0)], ["cardano", ada(0x61)], ["cardano", ada(0xe1, 28)], ["cardano", mutate(ada(1))],
       ["__proto__", sol], [undefined, sol], ["https://example.com", sol], ["solana", [sol]],
     ]) await expect(watchBalance(id, input)).rejects.toThrow();
     expect(json).not.toHaveBeenCalled();
@@ -99,6 +105,45 @@ describe("read-only balance requests", () => {
     });
     expect(await watchBalance("tron", tron)).toBe(large);
     expect(request(json.mock.calls[1][1])).toMatchObject({ method: "eth_getBalance", params: ["0x" + "02".repeat(20), "latest"] });
+  });
+
+  it("uses only the queried Cardano address on the mainnet genesis", async () => {
+    const genesis = [{ networkid: "Mainnet", networkmagic: "764824073" }];
+    const address = ada(1);
+    expect(watchAddress("cardano", ada(0x61, 28))).toEqual(ada(0x61, 28));
+    json.mockResolvedValueOnce(genesis).mockResolvedValueOnce([{ address, balance: large }])
+      .mockResolvedValueOnce(genesis).mockResolvedValueOnce([{ address: ada(0x31), balance: large }])
+      .mockResolvedValueOnce([{ networkid: "Mainnet", networkmagic: "1" }]);
+    expect(await watchBalance("cardano", address.toUpperCase())).toBe(large);
+    expect(request(json.mock.calls[1][1])).toEqual({ _addresses: [address] });
+    await expect(watchBalance("cardano", address)).rejects.toThrow();
+    await expect(watchBalance("cardano", address)).rejects.toThrow(/network/);
+    expect(json).toHaveBeenCalledTimes(5);
+  });
+
+  it("checks the Stellar passphrase and converts only native XLM to integral stroops", async () => {
+    const root = { network_passphrase: "Public Global Stellar Network ; September 2015" };
+    const native = { asset_type: "native", balance: "900719925.4740993" };
+    const other = { asset_type: "credit_alphanum4", balance: "0.001" };
+    json.mockResolvedValueOnce(root).mockResolvedValueOnce({ account_id: xlm, balances: [other, native] });
+    expect(await watchBalance("stellar", xlm)).toEqual(large);
+    for (const balances of [[other], [native, native], [{ ...native, balance: "1.00000001" }], [{ ...native, balance: "922337203685.4775808" }]]) {
+      json.mockResolvedValueOnce(root).mockResolvedValueOnce({ account_id: xlm, balances });
+      await expect(watchBalance("stellar", xlm)).rejects.toThrow();
+    }
+    json.mockResolvedValueOnce({ network_passphrase: "Test SDF Network ; September 2015" });
+    await expect(watchBalance("stellar", xlm)).rejects.toThrow(/network/);
+  });
+
+  it("matches the Algorand account and checks both genesis fields before querying microAlgos", async () => {
+    const params = { "genesis-id": "mainnet-v1.0", "genesis-hash": "wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=" };
+    json.mockResolvedValueOnce(params).mockResolvedValueOnce({ ...params, "genesis-hash": "other" })
+      .mockResolvedValueOnce({ ...params, "genesis-id": "testnet-v1.0" });
+    text.mockResolvedValueOnce(`{"address":"${algo}","amount":${large}}`);
+    expect(await watchBalance("algorand", algo)).toBe(large);
+    await expect(watchBalance("algorand", algo)).rejects.toThrow(/network/);
+    await expect(watchBalance("algorand", algo)).rejects.toThrow(/network/);
+    expect(text).toHaveBeenCalledTimes(1);
   });
 
   it.each([["dogecoin", "DOGE", 30], ["litecoin", "LTC", 48], ["dash", "DASH", 76]] as const)(
