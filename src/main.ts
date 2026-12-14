@@ -23,7 +23,7 @@ if (!window.ipiDesktop) {
   if (!previewAllowed) throw new Error("The secure IPI Wallet desktop bridge is unavailable");
   const desktopOnly = async (): Promise<never> => { throw new Error("Open IPI Wallet on Linux to use this feature"); };
   window.ipiDesktop = {
-    assets: { catalog: desktopOnly, nativeAddresses: desktopOnly, evmBalance: desktopOnly, watchBalance: desktopOnly },
+    assets: { catalog: desktopOnly, nativeAddresses: desktopOnly, solanaTokens: desktopOnly, evmBalance: desktopOnly, watchBalance: desktopOnly },
     payments: {
       recovery: desktopOnly, setRecovery: desktopOnly,
       incoming: desktopOnly, contacts: desktopOnly, saveContact: desktopOnly, removeContact: desktopOnly,
@@ -128,7 +128,7 @@ const links = Object.freeze({
 
 const viewCopy: Record<ViewName, { eyebrow: string; title: string; description: string }> = {
   overview: { eyebrow: "PORTFOLIO", title: "Your wallet", description: "Assets authorized by your IPI Card." },
-  assets: { eyebrow: "PORTFOLIO", title: "Networks & tokens", description: "Use your Ethereum card address on EVM networks or check a public address on another network." },
+  assets: { eyebrow: "PORTFOLIO", title: "Networks & tokens", description: "Choose a card account or check an external public address. Balances load on request." },
   "send-card": { eyebrow: "CARD TRANSFER", title: "Send from card", description: "Choose an asset, then review the recipient and network fee before signing." },
   "receive-card": { eyebrow: "CARD ACCOUNT", title: "Receive on card", description: "The public addresses derived from the active physical card." },
   vault: { eyebrow: "SHARED ACCOUNT", title: "Vault", description: "The shared account is shown only while the IPI Card is unlocked." },
@@ -376,7 +376,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
       ${selectedAsset === "ipi" && account.exists ? historySection : ""}`;
   } else if (view === "assets") {
     viewRoot.innerHTML = '<div id="assets">Loading networks…</div>';
-    void bindAssets(viewRoot.firstElementChild as HTMLElement, account.address, chainAccounts.ethereum,
+    void bindAssets(viewRoot.firstElementChild as HTMLElement, account.address, chainAccounts,
       account.cardConnected, () => renderView("hardware"));
   } else if (view === "send-card") {
     const active = assetDetails();

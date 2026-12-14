@@ -15,9 +15,12 @@ export type AssetCatalog = {
 export type EvmBalance = EvmCurrency & { address: string; balance: string; known: boolean };
 export type ObservedBalance = { id: string; address: string; balance: string };
 
+export type SolanaToken = { mint: string; program: "SPL" | "Token-2022"; decimals: number; balance: string };
+
 export interface AssetsBridge {
   catalog(): Promise<AssetCatalog>;
   nativeAddresses(owner: string): Promise<import("./native-coins.js").NativeAddresses>;
   evmBalance(owner: string, address: string, target: EvmTarget): Promise<EvmBalance>;
+  solanaTokens(owner: string, address: string): Promise<SolanaToken[]>;
   watchBalance(owner: string, id: string, address: string): Promise<ObservedBalance>;
 }

@@ -33,6 +33,7 @@ import type { PaymentTarget } from "./mainnet-types.js";
 import { isNative, nativeAddress, samePaymentTarget } from "./native-assets.js";
 import { NATIVE_COINS, nativeCoin, nativeTarget, type NativeAddresses } from "./native-coins.js";
 import { utxoBroadcastReady } from "./native-utxo.js";
+import { solanaTokens } from "./solana-tokens.js";
 import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
@@ -1189,6 +1190,15 @@ handleIpc("assets:evm-balance", async (_, owner, address, target) => {
   requireCurrentSession(session);
   walletEvmAddress(owner, address);
   return result;
+});
+
+handleIpc("assets:solana-tokens", async (_, owner, raw) => {
+  const session = cardTransfers;
+  ownerAddress(owner);
+  const rows = await solanaTokens(raw);
+  requireCurrentSession(session);
+  ownerAddress(owner);
+  return rows;
 });
 
 handleIpc("assets:watch-balance", async (_, owner, id, raw) => {

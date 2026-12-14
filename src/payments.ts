@@ -85,7 +85,7 @@ export function mainnetPanel(chain: MainnetReview["chain"], ready: boolean, asse
       "One confirmed input. Use a native SegWit bc1q recipient. Change returns to this card."}</p>
     ${ready ? `<form id="mainnet-form">
       <label>Recipient address<input id="send-recipient" autocomplete="off" spellcheck="false" maxlength="90" placeholder="${html(coin?.hint ?? (evm ? "0x…" : "bc1q…"))}" required></label>
-      ${coin?.id === "xrp" ? '<label>Destination tag (optional)<input id="send-tag" name="tag" autocomplete="off" inputmode="numeric" maxlength="10" placeholder="Leave empty only if no tag is required"></label>' : ""}
+      ${coin?.id === "xrp" ? '<label>Destination tag (optional)<input id="send-tag" name="tag" autocomplete="off" inputmode="numeric" placeholder="Leave empty only if no tag is required"></label>' : ""}
       <label>Amount in ${symbol}<input name="amount" inputmode="decimal" maxlength="80" autocomplete="off" required></label>
       <button class="button primary wide" disabled>Review ${symbol} transfer</button>
       <div class="dialog-error" role="alert"></div></form>` : "<p>Connect an initialized card to prepare a transfer.</p>"}

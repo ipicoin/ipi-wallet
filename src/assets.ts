@@ -1,4 +1,5 @@
 import "./assets.css";
+import { NATIVE_COINS, type NativeCoin, type NativeAddresses } from "../electron/native-coins";
 import type { AssetCatalog, EvmCurrency } from "../electron/evm-types";
 import { escapeHtml as html, formatUnits } from "./format";
 import { bindMainnet, mainnetPanel } from "./payments";
@@ -31,12 +32,14 @@ function assetPicker(network: CardNetwork, tokens: Token[], selected: string) {
 }
 
 export async function bindAssets(
-  root: HTMLElement, owner: string | null, profile: ChainAccountStatus, connected: boolean, openCard: () => void,
+  root: HTMLElement, owner: string | null, profiles: Record<"ethereum" | "bitcoin", ChainAccountStatus>, connected: boolean, openCard: () => void,
 ) {
   const api = window.ipiDesktop.assets;
   let catalog: AssetCatalog;
+  let addresses: NativeAddresses = {};
   try {
     catalog = await api.catalog();
+    if (owner) addresses = await api.nativeAddresses(owner);
     if (!catalog.evm.length) throw new Error("Missing network catalogue");
   } catch {
     root.textContent = "Network list unavailable. Open the desktop wallet and try again.";
@@ -44,17 +47,19 @@ export async function bindAssets(
   }
   if (!root.isConnected) return;
   const networks: Network[] = [...catalog.evm, ...catalog.watch];
-  const address = owner && profile.initialized ? profile.address : null;
+  const ethereum = profiles.ethereum;
+  const evmAddress = owner && ethereum.initialized ? ethereum.address : null;
   let chosen: Network = catalog.evm[0];
   let selected = "native";
   let filter = "all";
   let query = "";
   let snapshots: Snapshot[] = [];
 
-  function openTransfer(asset: EvmCurrency) {
+  function openTransfer(asset: EvmCurrency | NativeCoin, address: string) {
     if (!owner || !address) return;
+    const profile = "id" in asset ? { ...profiles[asset.profile], address } : ethereum;
     root.innerHTML = `<button type="button" class="text-button" id="assets-back">← Networks &amp; tokens</button>
-      ${mainnetPanel("ethereum", connected && !!address, asset)}`;
+      ${mainnetPanel(profile.chain, connected && profile.initialized, asset)}`;
     root.querySelector<HTMLButtonElement>("#assets-back")!.onclick = () => explore();
     void bindMainnet(owner, profile, explore, () => { snapshots = []; }, asset);
     root.scrollIntoView({ block: "nearest" });
@@ -67,7 +72,7 @@ export async function bindAssets(
       <p>These snapshots clear when you leave this page. Select one to check it again.</p>
       ${snapshots.map((s, i) => `<button type="button" data-check="${i}">
         <span>${html(s.network.name)}<small>${html(s.time)}</small></span>
-        <span>${html(s.amount)}<small>${html(s.input || (s.currency === "native" ? "Native coin" : s.currency))}</small></span>
+        <span>${html(s.amount)}<small>${html(s.input || (s.currency === "native" ? "Card account" : s.currency))}</small></span>
       </button>`).join("")}`;
     section.querySelector("button")!.onclick = () => { snapshots = []; recent(); };
     section.querySelectorAll<HTMLButtonElement>("[data-check]").forEach((button, i) => {
@@ -89,13 +94,20 @@ export async function bindAssets(
     const tokens = evm ? tokensFor(catalog, network) : [];
     const preset = tokens.find(t => t.contract === selected);
     const custom = evm && selected === "custom";
-    const payable = evm && network.transfers && (selected === "native" || !!preset);
+    const coin = evm ? undefined : NATIVE_COINS.find(c => c.id === network.id);
+    const card = coin && selected !== "watch" ? coin : undefined;
+    const address = evm ? evmAddress : card ? addresses[card.id] : undefined;
+    const payable = evm ? network.transfers && (selected === "native" || !!preset) : !!card;
+    const needsCard = !owner || ((evm || !!card) && !address);
     const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
     panel.innerHTML = `
       <div class="network-heading"><h2>${html(network.name)}</h2>
-      <span class="tag">${evm ? "CHAIN ID " + network.chainId : "WATCH ONLY"}</span></div>
+      <span class="tag">${evm ? "CHAIN ID " + network.chainId : card ? "CARD ACCOUNT" : "WATCH ONLY"}</span></div>
       <form autocomplete="off">
-      ${evm ? assetPicker(network, tokens, selected) : ""}
+      ${evm ? assetPicker(network, tokens, selected) : coin ? `<label>Account<select id="native-mode">
+        <option value="native" ${card ? "selected" : ""}>My card · ${html(coin.symbol)}</option>
+        <option value="watch" ${card ? "" : "selected"}>Watch an external address</option>
+      </select></label>` : ""}
       ${preset ? `<div class="network-address"><span>Token contract</span><code>${html(preset.contract)}</code></div>` : ""}
       ${custom ? `<label>ERC-20 contract address<input id="asset-contract" spellcheck="false" placeholder="0x…" maxlength="42" required></label>
         <p>Verify the contract with the issuer. Anyone can copy a token symbol.</p>` : ""}
@@ -104,16 +116,22 @@ export async function bindAssets(
         <p>The same public address links your activity across EVM networks.</p>
         ${payable ? '<p class="asset-caution" data-enabled>Check transfer availability before receiving funds.</p>'
         : '<p class="asset-caution">Balance only. Wallet cannot send this asset. Avoid deposits.</p>'}`
-        : `<p>Check an existing ${html(network.symbol)} account. Your card cannot create or sign for this address.</p>
+        : card ? `<div class="network-address"><span>${html(card.symbol)} address · ${card.profile === "ethereum" ? "Ethereum" : "Bitcoin"} card profile</span>
+          <code id="native-address">${html(address ?? "Open the matching card profile first.")}</code></div>
+          <p>Wallet derives this address from an existing card key. Activity on these networks can be linked.</p>
+          <p>${html(card.instructions)}</p>
+          <p class="asset-caution" data-enabled>Check transfer availability before receiving funds.</p>`
+        : `<p>Check an existing ${html(network.symbol)} account. Wallet cannot sign for an external address.</p>
         <label>Public address<input id="watch-address" spellcheck="false" placeholder="${html(network.exampleHint)}" maxlength="128" required></label>
         <p class="asset-caution">Only paste a public address. Never enter private keys or recovery words.</p>`}
       <div id="asset-balance" role="status"></div>
-      ${!owner || (evm && !address) ? `<p>${evm
+      ${needsCard ? `<p>${card ? "Open an initialized IPI Card or set up all three profiles." : evm
         ? "Open an initialized IPI Card or set up all three profiles. One Ethereum key provides your address across EVM networks."
         : "Connect an initialized IPI Card to check external balances."}</p>` : ""}
       <div class="asset-actions">
-        <button id="asset-check" class="button primary" ${!owner || (evm && !address) ? "disabled" : ""}>Check balance</button>
-        ${!owner || (evm && !address) ? '<button type="button" class="button secondary" id="asset-card">Open IPI Card →</button>' : ""}
+        <button id="asset-check" class="button primary" ${needsCard ? "disabled" : ""}>Check balance</button>
+        ${needsCard ? '<button type="button" class="button secondary" id="asset-card">Open IPI Card →</button>' : ""}
+        ${!evm && network.id === "solana" ? `<button id="solana-tokens" class="button secondary" type="button" ${needsCard ? "disabled" : ""}>Check SPL tokens</button>` : ""}
         ${payable && address ? '<button type="button" id="asset-transfer" class="button secondary">Transfer details →</button>' : ""}
       </div>
       <p class="asset-privacy">Checking shares this public address with the selected network provider.</p>
@@ -131,11 +149,12 @@ export async function bindAssets(
       panel.querySelector("select")?.focus();
     };
     const transfer = form.querySelector<HTMLButtonElement>("#asset-transfer");
-    if (transfer && payable) {
-      const asset = currency(network, preset);
-      transfer.onclick = () => openTransfer(asset);
+    if (transfer && payable && address && (evm || card)) {
+      const asset = evm ? currency(network, preset) : card!;
+      const selection = "id" in asset ? { native: asset.id } : { chainId: asset.chainId, contract: asset.contract };
+      transfer.onclick = () => openTransfer(asset, address);
       const mode = form.querySelector<HTMLElement>("[data-enabled]")!;
-      void window.ipiDesktop.payments.mainnetEnabled({ chainId: asset.chainId, contract: asset.contract })
+      void window.ipiDesktop.payments.mainnetEnabled(selection)
         .then(enabled => {
           if (!form.isConnected) return;
           if (!enabled) {
@@ -148,25 +167,38 @@ export async function bindAssets(
           }
         }).catch(() => { mode.textContent = "Transfer status unavailable. Avoid deposits."; });
     }
+    const spl = form.querySelector<HTMLButtonElement>("#solana-tokens");
     let version = 0;
+    function loading(busy: boolean) {
+      check.disabled = busy || needsCard;
+      if (spl) spl.disabled = busy || needsCard;
+    }
     if (field) {
       field.value = input;
       field.oninput = () => {
         version++;
         result.textContent = "";
-        check.disabled = !owner || (evm && !address);
+        loading(false);
       };
     }
 
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (check.disabled || !owner) return;
+    async function read(tokensOnly: boolean) {
+      if (check.disabled || !owner || !form.reportValidity()) return;
       const request = ++version;
-      const raw = field?.value.trim() ?? "";
+      const raw = field?.value.trim() ?? address ?? "";
       const active = () => form.isConnected && request === version;
-      check.disabled = true;
+      loading(true);
       result.textContent = "Checking…";
       try {
+        if (tokensOnly) {
+          if (evm || network.id !== "solana") return;
+          const rows = await api.solanaTokens(owner, raw);
+          if (!active()) return;
+          result.innerHTML = rows.length ? `<small>Token balances · verify each mint independently</small>
+            <code>${html(raw)}</code>` + rows.map(row => `<div class="spl-balance"><strong>${html(formatUnits(row.balance, row.decimals, row.program))}</strong>
+              <code>${html(row.mint)}</code></div>`).join("") : "No nonzero SPL token balances found.";
+          return;
+        }
         let amount: string;
         let reference: string;
         if (evm) {
@@ -179,7 +211,7 @@ export async function bindAssets(
           reference = row.contract ?? "";
         } else {
           const row = await api.watchBalance(owner, network.id, raw);
-          if (row.id !== network.id) throw new Error("Unexpected network response");
+          if (row.id !== network.id || (card && row.address !== address)) throw new Error("Unexpected network response");
           amount = formatUnits(row.balance, network.decimals, network.symbol);
           reference = row.address;
         }
@@ -193,9 +225,14 @@ export async function bindAssets(
       } catch (error) {
         if (active()) result.textContent = "Balance unavailable. " + paymentError(error);
       } finally {
-        if (active()) check.disabled = false;
+        if (active()) loading(false);
       }
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      void read(false);
     };
+    if (spl) spl.onclick = () => void read(true);
   }
 
   function explore(input = "") {
@@ -220,6 +257,7 @@ export async function bindAssets(
       let matchesCurrent = false;
       for (const network of networks) {
         const evm = "chainId" in network;
+        const native = !evm && NATIVE_COINS.some(c => c.id === network.id);
         if (filter !== "all" && filter !== (evm ? "evm" : "watch")) continue;
         const label = [network.name, network.symbol, evm ? String(network.chainId) : network.id];
         const match = label.some(value => value.toLowerCase().includes(term));
@@ -228,15 +266,16 @@ export async function bindAssets(
         const token = tokens.find(t => t.symbol.toLowerCase() === term || t.contract.toLowerCase() === term)
           ?? (match ? undefined : tokens.find(t => t.symbol.toLowerCase().includes(term)));
         if (!match && !token) continue;
-        if (chosen === network && (!token || token.contract === selected)) matchesCurrent = true;
+        if (chosen === network && (!token || token.contract === selected) &&
+            (!native || filter !== "watch" || selected === "watch")) matchesCurrent = true;
         const button = document.createElement("button");
         button.dataset.network = key(network);
         button.setAttribute("aria-pressed", String(chosen === network));
-        button.innerHTML = `<span>${html(network.name)}<small>${evm ? "EVM · " + network.chainId : "Watch only"}</small></span>
+        button.innerHTML = `<span>${html(network.name)}<small>${evm ? "EVM · " + network.chainId : native ? "Card or watch" : "Watch only"}</small></span>
           <strong>${html(token?.symbol ?? network.symbol)}</strong>`;
         button.onclick = () => {
           chosen = network;
-          selected = token?.contract ?? "native";
+          selected = native && filter === "watch" ? "watch" : token?.contract ?? "native";
           list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
           button.setAttribute("aria-pressed", "true");
           details();
