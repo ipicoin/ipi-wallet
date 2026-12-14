@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Fix loading the packaged renderer from the ASAR with a restricted Wallet
+  origin. Add an isolated startup test for the extracted Debian application.
+- Check an outgoing IPI signature against the native Tokenomy Go verifier
+  through the independent integration test runner.
+- Add incoming IPI payments, per-account contacts and QR amount requests.
+- Verify Checkout V2 terminal messages, ownership, replay status and settlement.
+- Add ETH and BTC fee previews and explicit opt-in mainnet signing with one
+  isolated card profile per network.
+- Update Electron to 44.12.2, refresh the build toolchain and resolve the
+  pinned Electron binary during clean Linux packaging.
+- Show up to 20 personal IPI transfers for the current card session. Recheck
+  unresolved transfers by hash without signing again, and keep receipts
+  available if refreshing the balance fails.
+- Display every significant IPI decimal, the transfer fee and the total debit.
+  Refresh the review after edits and warn about matching unconfirmed transfers.
+- Resume interrupted initialization by verifying each completed profile's
+  Card Password. Require explicit confirmation of the original Recovery
+  Password before creating the remaining profiles.
+- Validate the exact reviewed relay slots and both plain and Base64 public
+  receipts. Reject ambiguous contract responses and invalid code IDs.
 - Separated personal card accounts from shared Vault, Cards, Send from vault
   and Receive on vault views; shared details require an unlocked IPI session.
 - Added five verified immutable Payment Relays, cryptographic route shuffling,

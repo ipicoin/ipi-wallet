@@ -10,10 +10,11 @@ IPI Wallet is an Electron desktop application with three trust boundaries:
 
 The application never generates or exports a private key. Each supported
 network uses an isolated card applet and key pair. The IPI Testnet adapter can
-build and broadcast `SIGN_MODE_DIRECT` transfers. Ethereum Mainnet and Bitcoin
-Mainnet are receive-only until transaction-intent validation is designed and
-reviewed. Protocol v3 password recovery changes only the signing credential;
-the private keys and addresses stay unchanged inside their applets.
+build and broadcast `SIGN_MODE_DIRECT` transfers. ETH and BTC payments use
+separate main-process transaction builders with a launch-time signing gate.
+See [payment formats and checks](PAYMENTS.md) for the execution boundaries.
+Protocol v3 password recovery changes only the signing credential. The keys
+and addresses remain unchanged inside their applets.
 
 ## Wallet identity session
 
@@ -33,6 +34,47 @@ reviews and one-use unlock authorization. Application exit discards everything.
 Card firmware, CAP builds, card inspection and issuance belong to the separate
 private `ipi-pokedex` repository. The protocol boundary between the repositories
 is the versioned APDU contract implemented by the bridge and applets.
+
+## Personal transfer receipts
+
+A review belongs to one form. Changing the recipient or amount discards the
+renderer reference. The main process rechecks the review, balance and active
+card before signing. It verifies the signature locally and releases the signing
+credential before broadcasting. The transfer hash is SHA-256 of the encoded
+`TxRaw`.
+
+`CardTransfers` records public review fields, hash, time and result in memory
+before the single synchronous broadcast. It retains up to 20 entries, evicting
+the oldest terminal result first. It never stores signed bytes, credentials or
+raw network replies in the list. A new card identity invalidates pending work
+and drops late responses. A lock or card removal preserves view-only access.
+
+A successful synchronous response starts a bounded wait for block inclusion.
+A lost reply, mismatched hash, malformed result or timeout leaves an unresolved
+payment. The renderer can request a GET for an unresolved session hash through
+`send:recheck`. The process checks the returned hash, block height and result
+code. The configured REST node supplies the receipt. Wallet does not verify a
+consensus proof. Balance refresh happens independently. Vault actions share
+receipt validation and have their own event checks outside this list.
+
+## Interrupted initialization
+
+The renderer binds the dialog to a snapshot of the three Wallet v3 profiles.
+Before resuming, it compares the connected reader, profile names, salts and
+public keys to the snapshot. Every completed profile must pass a dedicated
+`wallet:verify-profile` request before any factory profile receives credentials.
+The main process uses the applet's `VERIFY` command without creating a signing
+session. Success resets that profile's Card Password attempts and advances its
+authentication counter. Failure spends one attempt and stops the operation.
+The renderer checks the snapshot again after verification. The bridge checks
+the expected salt and factory state when initializing each remaining profile.
+
+The v3 applets have no separate Recovery Password verification command.
+`RECOVER` would replace the Card Password and reset both retry counters.
+Resuming never invokes it. The user must confirm reuse of the original
+Recovery Password, as the application cannot detect a different value on
+already initialized profiles. Blocked cards require explicit recovery in
+**Security** before resuming.
 
 ## IPI Card Vault
 
@@ -64,11 +106,24 @@ It cryptographically shuffles all five addresses and builds one atomic
 transaction: vault-to-controller execution followed by a funded execution of
 the first relay. Recursive contract messages forward the exact amount until the
 final relay performs the recipient bank send. The review shows the exact route
-and payment ID; confirmation verifies every public relay event. A saved relay
-set is untrusted local input and is revalidated on-chain before each review.
+and payment ID. The main process retains the mapping of relays to slots for
+the reviewed route and rechecks it before signing. Confirmation checks the
+event emitter when supplied, slot, action, hop count and all payment details
+using either plain or Base64 attributes. A saved relay set is untrusted local
+input and is revalidated on-chain before each review.
 
 ## Build outputs
 
 `dist/`, `dist-electron/` and Python bytecode are generated artifacts and are
 not committed. `npm run build` recreates the web bundle, Electron main/preload
 code and the runtime copy of `card_bridge.py`.
+
+## Packaged desktop origin
+
+The packaged renderer runs at `ipi-wallet://desktop/index.html`. The main
+process reads a fixed set of renderer files from the ASAR via Electron's
+local protocol handler. IPC requires the exact entry URL and top frame.
+The application keeps the file-protocol privilege fuse disabled. Vite and
+unpacked development builds retain their own storage origins. A previous
+file-origin build's theme and remembered Vault addresses do not migrate
+automatically. Reconnect an existing Vault by its verified address.

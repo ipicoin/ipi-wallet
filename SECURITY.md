@@ -4,7 +4,11 @@ This repository is an unaudited laboratory prototype. Do not use it to protect
 material value.
 
 - IPI runs on `ipi-testnet-1`.
-- Ethereum and Bitcoin mainnet support is receive-only in the UI.
+- Mainnet transaction previews are available. The main process refuses real
+  ETH and BTC signing unless launched with `IPI_WALLET_MAINNET_SEND=1`.
+  Software tests do not establish hardware or live-chain readiness.
+- Treat QR contents and local contacts as untrusted. Check the full destination
+  and cost. An uncertain submission may already have reached the network.
 - The card has no trusted display or confirmation button; a compromised host
   can replace an opaque digest.
 - Protocol v3 has a second user-held Recovery Password that can replace the

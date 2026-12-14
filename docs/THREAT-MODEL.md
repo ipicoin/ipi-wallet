@@ -40,8 +40,16 @@ be represented as anonymity or transaction confidentiality.
 
 The signing credential is held in a zeroable main-process buffer for at most two
 minutes and one signing attempt. It is cleared on use, lock, window blur, screen
-lock, suspend, confirmed card removal and application quit. Receive-only
-Ethereum/Bitcoin profiles retain no unlock authorization.
+lock, suspend, confirmed card removal and application quit. Mainnet and
+checkout approvals use a separate credential for each attempt. The host
+derives it for the reviewed profile and clears the main-process signing
+buffer after the operation. JS strings cannot be guaranteed to be erased.
+
+The main process builds the transaction and computes its digest. IPC exposes
+only review and execution calls. Terminal signatures are checked against the
+configured node's active terminal record. A compromised node can misreport
+ownership, balances, fee estimates and settlement. No local light client
+verifies the chain. For limitations see [payment checks](PAYMENTS.md).
 
 The card remains the key boundary, but it has no trusted display. A fully
 compromised host can misrepresent intent before signing; independent review,
