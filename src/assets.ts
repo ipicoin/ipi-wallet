@@ -43,6 +43,8 @@ export function networkResults(catalog: AssetCatalog, filter: Filter, query: str
       (filter === "watch" && (evm || network === bitcoin))) continue;
     const mode = filter === "watch" ? "watch" : transfers ? "card" : evm ? "balance" : "watch";
     const labels = [network.name, network.symbol, evm ? String(network.chainId) : network.id].map(v => v.toLowerCase());
+    const cosmosChain = nativeFor(network)?.cosmosChain;
+    if (cosmosChain) labels.push(cosmosChain.toLowerCase());
     const exact = !!term && labels.includes(term);
     const match = labels.some(value => value.includes(term));
     const tokens = term && evm && !exact ? tokensFor(catalog, network) : [];
@@ -358,7 +360,9 @@ export async function bindAssets(
       for (const { network, mode, token } of results) {
         const evm = "chainId" in network;
         const label = mode === "watch" ? "Watch only" : mode === "balance" ? "Balance only" : "Card";
-        const profile = evm ? "EVM " + network.chainId : network === bitcoin || nativeFor(network)?.profile === "bitcoin" ? "BTC key" : "ETH key";
+        const coin = nativeFor(network);
+        const profile = evm ? "EVM " + network.chainId : coin?.cosmosChain ??
+          (network === bitcoin || coin?.profile === "bitcoin" ? "BTC key" : "ETH key");
         const button = document.createElement("button");
         button.dataset.network = key(network);
         button.dataset.mode = mode;
