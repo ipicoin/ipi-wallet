@@ -87,7 +87,7 @@ export function mainnetPanel(chain: MainnetReview["chain"], ready: boolean, asse
     ${ready ? `<form id="mainnet-form">
       <label>Recipient address<input id="send-recipient" autocomplete="off" spellcheck="false" maxlength="90" placeholder="${html(coin?.hint ?? (evm ? "0x…" : "bc1q…"))}" required></label>
       ${coin?.id === "xrp" ? '<label>Destination tag (optional)<input id="send-tag" name="tag" autocomplete="off" inputmode="numeric" placeholder="Leave empty only if no tag is required"></label>' : ""}
-      ${coin?.cosmosChain ? `<label>Public memo (optional)<input id="send-memo" name="memo" autocomplete="off" spellcheck="false" maxlength="128" placeholder="Exact reference required by the recipient"></label>
+      ${coin?.cosmosChain ? `<label>Public memo (optional)<input id="send-memo" name="memo" autocomplete="off" spellcheck="false" placeholder="Exact reference required by the recipient"></label>
       <p>The provider sees the memo during simulation. Never enter a password or private information.</p>` : ""}
       <label>Amount in ${symbol}<input name="amount" inputmode="decimal" maxlength="80" autocomplete="off" required></label>
       <button class="button primary wide" disabled>Review ${symbol} transfer</button>
@@ -137,7 +137,7 @@ export function mainnetReview(
     ${field("From", review.sender)}${field("Recipient", review.recipient)}
     ${coin ? field("Card profile", coin.profile === "ethereum" ? "Ethereum" : "Bitcoin") : ""}
     ${coin?.id === "xrp" ? field("Destination tag", tag === undefined ? "None" : String(tag)) : ""}
-    ${coin?.cosmosChain ? field("Public memo", memo === undefined ? "No memo" : JSON.stringify(memo)) : ""}
+    ${coin?.cosmosChain ? `<span>Public memo</span><strong class="public-memo">${memo === undefined ? "No memo" : html(JSON.stringify(memo))}</strong>` : ""}
     ${field("Amount", formatUnits(review.amount, decimals, symbol))}
     ${field(estimate ? "Estimated fee" : "Maximum fee", native(review.fee))}
     ${field(estimate ? "Estimated total" : evm?.contract ? "Native debit up to" : "Total up to", native(review.total))}</div>
@@ -150,7 +150,7 @@ function mainnetReceipt(row: MainnetResult): string {
   return `<article class="payment-result"><strong>${row.state === "submitted" ? "Submitted · Awaiting confirmation" : "Submission uncertain"}</strong>
     <p>${html(name)}</p>
     ${coin?.id === "xrp" ? `<p>Destination tag · ${html(row.coin?.tag ?? "None")}</p>` : ""}
-    ${row.coin?.memo ? `<p>Public memo <code>${html(JSON.stringify(row.coin.memo))}</code></p>` : ""}
+    ${row.coin?.memo ? `<p>Public memo <code class="public-memo">${html(JSON.stringify(row.coin.memo))}</code></p>` : ""}
     ${evm?.contract ? `<p>Token contract <code>${html(evm.contract)}</code></p>` : ""}
     <p>${html(amount)} to <code>${html(row.recipient)}</code></p>
     <code>${html(row.txHash)}</code><p>Save this ID and check it independently before sending again.</p></article>`;

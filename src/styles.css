@@ -343,6 +343,7 @@ html[data-theme="light"] .portfolio-card { background: linear-gradient(145deg,#f
   .send-layout .send-locked { grid-row: 1; }
 }
 #mainnet .review { grid-template-columns: minmax(110px, .55fr) minmax(0, 1.45fr); }
+#mainnet .public-memo { white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
 #mainnet .review strong, #checkout .review strong { user-select: text; }
 [data-recovery] .blocked summary, [data-recovery] .blocked [data-warning] { color: var(--bad); }
 [data-recovery] p:empty { display: none; }

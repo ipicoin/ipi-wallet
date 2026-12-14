@@ -37,7 +37,7 @@ const native = {
   tron:{profile:'ethereum',symbol:'TRX',fee:'267000',cost:'0.267',total:'1.267'},
   litecoin:{profile:'ethereum',symbol:'LTC',fee:'1410',cost:'0.0000141',total:'1.0000141'},
   dogecoin:{profile:'bitcoin',symbol:'DOGE',fee:'226000',cost:'0.00226',total:'1.00226'},
-  cosmos:{profile:'ethereum',symbol:'ATOM',fee:'5000',cost:'0.005',total:'1.005',memo:'Order 42 <public>'},
+  cosmos:{profile:'ethereum',symbol:'ATOM',fee:'5000',cost:'0.005',total:'1.005',memo:'Order  42 <public>'},
   osmosis:{profile:'ethereum',symbol:'OSMO',fee:'20000',cost:'0.02',total:'1.02'},
 };
 const addresses={};
@@ -642,11 +642,17 @@ try {
         await review();
         await checkText('#mainnet-form [role=alert]','ASCII');
         assert.deepEqual((await stats()).previews,before);
+        await $('#send-memo').fill('x'.repeat(129));
+        await review();
+        await checkText('#mainnet-form [role=alert]','ASCII');
+        assert.deepEqual((await stats()).previews,before);
         await $('#send-memo').fill(coin.memo);
       }else assert.equal(await $('#send-memo').inputValue(),'');
     }else assert.equal(await $('#send-memo').count(),0);
     await review();
-    if(coin.cosmosChain) await checkText('#mainnet .review',coin.memo ? JSON.stringify(coin.memo) : 'No memo');
+    if(coin.cosmosChain){
+      assert.equal(await $('#mainnet .review .public-memo').innerText(),coin.memo ? JSON.stringify(coin.memo) : 'No memo');
+    }
     for(const detail of [coin.address,coin.recipient,coin.profile==='ethereum'?'Ethereum':'Bitcoin',
       '1 '+coin.symbol,coin.cost+' '+coin.symbol,coin.total+' '+coin.symbol,
       id==='tron'?'Estimated fee':'Maximum fee',id==='tron'?'Estimated total':'Total up to']){
