@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
-import { broadcastAndConfirm, CardTransfers } from "./transactions.js";
+import { broadcastAndConfirm, CardTransfers, type CardTransfer } from "./transactions.js";
 
 vi.mock("./network.js", () => ({ fetchJson: vi.fn() }));
 
@@ -140,19 +140,61 @@ describe("personal card transfer history", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("bounds the most recent entries and forgets evicted hashes", async () => {
+  it("keeps all 21 unresolved transfers searchable behind a 20-row page", async () => {
     const ledger = new CardTransfers();
     request.mockRejectedValue(missing);
     for (let i = 0; i < 21; i++) {
       const data = Buffer.of(i);
-      await ledger.broadcast(data, hashOf(data), review);
+      await ledger.broadcast(data, hashOf(data), { ...review, amount: String(i + 1) });
     }
     const items = ledger.list();
     expect(items).toHaveLength(20);
     expect(items[0].txHash).toBe(hashOf(Buffer.of(20)));
     expect(items.at(-1)?.txHash).toBe(hashOf(Buffer.of(1)));
-    await expect(ledger.recheck(hashOf(Buffer.of(0)))).rejects.toThrow(/Unknown/);
-    expect(request).toHaveBeenCalledTimes(21);
+    const first = hashOf(Buffer.of(0));
+    expect(ledger.list(1)).toMatchObject([{ txHash: first }]);
+    expect(ledger.hasPendingMatch("bob", "1")).toBe(true);
+    expect(await ledger.broadcast(Buffer.of(0), first, review)).toMatchObject({ state: "pending" });
+    request.mockResolvedValueOnce(reply({ txhash: first, height: "19" }));
+    expect(await ledger.recheck(first)).toMatchObject({ ...confirmed, txHash: first });
+    expect(ledger.hasPendingMatch("bob", "1")).toBe(false);
+    expect(request).toHaveBeenCalledTimes(22);
+  });
+
+  it("can stop after the durable write but before POST without submitting on restart", async () => {
+    let saved: CardTransfer[] = [];
+    const ledger = new CardTransfers([], rows => {
+      saved = structuredClone(rows);
+      throw new Error("interrupted");
+    });
+    await expect(ledger.broadcast(bytes, hash, review)).rejects.toThrow("interrupted");
+    expect(request).not.toHaveBeenCalled();
+    const restarted = new CardTransfers(saved);
+    expect(restarted.list()).toMatchObject([{ ...pending, ...review }]);
+    request.mockRejectedValueOnce(missing);
+    expect(await restarted.recheck(hash)).toMatchObject(pending);
+    expect(request.mock.calls).toEqual([[`${url}/${hash}`]]);
+  });
+
+  it("restores only read-only pending data after a lost reply and delayed indexing", async () => {
+    let saved: CardTransfer[] = [];
+    const persist = (rows: CardTransfer[]) => { saved = structuredClone(rows); };
+    const ledger = new CardTransfers([], persist);
+    let atPost: unknown;
+    request.mockImplementationOnce(async () => {
+      atPost = saved;
+      throw new Error("timeout");
+    }).mockRejectedValueOnce(missing).mockResolvedValueOnce(reply({ height: "19" }));
+    const input = { ...review, credential: "secret", txBytes: bytes };
+    await ledger.broadcast(bytes, hash, input);
+    expect(atPost).toEqual([{ ...pending, ...review, createdAt: Date.now() }]);
+    ledger.reset();
+    const restarted = new CardTransfers(saved, persist);
+    expect(await restarted.recheck(hash)).toMatchObject(pending);
+    expect(saved).toHaveLength(1);
+    expect(await restarted.recheck(hash)).toMatchObject(confirmed);
+    expect(saved).toEqual([]);
+    expect(request.mock.calls.slice(1)).toEqual([[`${url}/${hash}`], [`${url}/${hash}`]]);
   });
 
   it("evicts the oldest final entry before unresolved payments", async () => {

@@ -85,13 +85,30 @@ export class CardTransfers {
   #entries: CardTransfer[] = [];
   #checks = new Map<CardTransfer, Promise<CardTransfer>>();
 
+  constructor(saved: CardTransfer[] = [], private readonly persist?: (pending: CardTransfer[]) => void) {
+    this.#entries = saved.map(row => ({ ...row }));
+  }
+
+  pending(): CardTransfer[] {
+    return this.#entries.filter(row => row.state === "pending").map(row => ({ ...row }));
+  }
+
+  hasPendingMatch(recipient: string, amount: string): boolean {
+    return this.#entries.some(row => row.state === "pending" && row.recipient === recipient && row.amount === amount);
+  }
+
+  hasHash(hash: string): boolean {
+    return this.#entries.some(row => row.txHash === hash);
+  }
+
   reset(): void {
     this.#entries = [];
     this.#checks.clear();
   }
 
-  list(): CardTransfer[] {
-    return this.#entries.map(entry => ({ ...entry }));
+  list(page = 0): CardTransfer[] {
+    if (!Number.isSafeInteger(page) || page < 0) throw new Error("Invalid transfer page");
+    return this.#entries.slice(page * historyLimit, (page + 1) * historyLimit).map(entry => ({ ...entry }));
   }
 
   // Check object identity, including after a reset followed by reuse of the same hash.
@@ -106,6 +123,7 @@ export class CardTransfers {
       entry.code = receipt.code;
       entry.height = receipt.height;
       entry.state = receipt.code === 0 ? "confirmed" : "failed";
+      this.persist?.(this.pending());
     }
     return { ...entry };
   }
@@ -133,11 +151,13 @@ export class CardTransfers {
       txHash, sender: review.sender, recipient: review.recipient, amount: review.amount, fee: review.fee,
       createdAt: Date.now(), state: "pending", height: null, code: null,
     };
+    // The durable checkpoint must finish before the only call to POST.
+    this.persist?.([{ ...entry }, ...this.pending()]);
     this.#entries.unshift(entry);
     if (this.#entries.length > historyLimit) {
       // Prefer keeping unresolved hashes available for read-only checks.
       const oldestFinal = this.#entries.map(row => row.state !== "pending").lastIndexOf(true);
-      this.#entries.splice(oldestFinal === -1 ? historyLimit : oldestFinal, 1);
+      if (oldestFinal !== -1) this.#entries.splice(oldestFinal, 1);
     }
 
     const code = await postOnce(txBytes, txHash);
@@ -146,6 +166,7 @@ export class CardTransfers {
     if (code !== 0) {
       entry.state = "rejected";
       entry.code = code;
+      this.persist?.(this.pending());
       return { ...entry };
     }
     const receipt = await waitForReceipt(txHash, () => this.#entries.includes(entry) && entry.state === "pending");

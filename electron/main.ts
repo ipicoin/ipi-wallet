@@ -858,7 +858,7 @@ handleIpc("clipboard:write-address", (_event, rawAddress: unknown) => {
 });
 
 handleIpc("clipboard:write-tx-hash", (_event, hash: unknown) => {
-  if (typeof hash !== "string" || !cardTransfers.list().some(entry => entry.txHash === hash)) {
+  if (typeof hash !== "string" || !cardTransfers.hasHash(hash)) {
     throw new Error("Unknown transfer for this wallet session");
   }
   clipboard.writeText(hash);
@@ -1211,7 +1211,7 @@ handleIpc("checkout:check", async (_, id) => {
   return outcome;
 });
 
-handleIpc("send:history", () => cardTransfers.list());
+handleIpc("send:history", (_, page) => cardTransfers.list(page));
 
 handleIpc("send:recheck", async (_event, hash: unknown) => {
   const session = cardTransfers;
@@ -1256,9 +1256,7 @@ handleIpc("send:review", async (_event, rawRecipient: unknown, rawAmount: unknow
     fee: CHAIN.feeBase,
     balance,
     chainId: CHAIN.cosmosChainId,
-    hasPendingMatch: session.list().some(entry =>
-      entry.state === "pending" && entry.recipient === recipient && entry.amount === amount
-    ),
+    hasPendingMatch: session.hasPendingMatch(recipient, amount),
   };
   requireCurrentSession(session);
   pendingReviews.clear();
