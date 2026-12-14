@@ -13,6 +13,7 @@ interface Window {
       getState(): Promise<{ maximized: boolean; fullScreen: boolean }>;
       onStateChanged(listener: (state: { maximized: boolean; fullScreen: boolean }) => void): () => void;
     };
+    cardContacts: import("../electron/wallet-types").CardContactsBridge;
     assets: import("../electron/evm-types").AssetsBridge;
     payments: import("../electron/wallet-types").PaymentBridge;
     getNetworkStatus(): Promise<NetworkStatus>;

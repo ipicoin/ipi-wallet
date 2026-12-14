@@ -44,6 +44,19 @@ export async function deriveCardCredential(rawPassword: string, profile: string,
   } else if (profile !== "secure-v1" || purpose === "recovery") {
     throw new Error("Unsupported card credential profile");
   }
+  return deriveCredential(normalizedPassword, salt);
+}
+
+export async function deriveContactsCredential(rawPassword: string, salt: string): Promise<string> {
+  if (!/^[0-9a-f]{32}$/i.test(salt)) throw new Error("Invalid contacts salt");
+  const domain = textEncoder.encode("IPI_CARD_CONTACTS_PASSWORD_V1\0");
+  const input = new Uint8Array(domain.length + 16);
+  input.set(domain);
+  input.set(hexToBytes(salt), domain.length);
+  return deriveCredential(normalizeCardPassword(rawPassword), input);
+}
+
+async function deriveCredential(normalizedPassword: string, salt: Uint8Array): Promise<string> {
   const passwordBytes = textEncoder.encode(normalizedPassword);
   try {
     const credential = await scryptAsync(passwordBytes, salt, { N: 65_536, r: 8, p: 1, dkLen: 32, maxmem: 128 * 1024 * 1024 });

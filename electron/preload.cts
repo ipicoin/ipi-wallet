@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { AssetsBridge } from "./evm-types.js";
-import type { PaymentBridge } from "./wallet-types.js";
+import type { CardContactsBridge, PaymentBridge } from "./wallet-types.js";
 import type { CardTransfer, TransferLookup } from "./transfer-types.js";
 
 export type NetworkStatus = {
@@ -38,6 +38,21 @@ const assets: AssetsBridge = {
   watchBalance: (owner, id, address) => ipcRenderer.invoke("assets:watch-balance", owner, id, address),
 };
 
+const cardContacts: CardContactsBridge = {
+  info: owner => ipcRenderer.invoke("card-contacts:info", owner),
+  initialize: (owner, salt, credential, ipiCredential, ipiSalt) =>
+    ipcRenderer.invoke("card-contacts:initialize", owner, salt, credential, ipiCredential, ipiSalt),
+  unlock: (owner, salt, credential) => ipcRenderer.invoke("card-contacts:unlock", owner, salt, credential),
+  save: (owner, session, item) => ipcRenderer.invoke("card-contacts:save", owner, session, item),
+  remove: (owner, session, id) => ipcRenderer.invoke("card-contacts:remove", owner, session, id),
+  lock: () => ipcRenderer.invoke("card-contacts:lock"),
+  onLocked(callback) {
+    const listener = () => callback();
+    ipcRenderer.on("card-contacts:locked", listener);
+    return () => { ipcRenderer.removeListener("card-contacts:locked", listener); };
+  },
+};
+
 const payments: PaymentBridge = {
   recovery: owner => ipcRenderer.invoke("payments:recovery", owner),
   setRecovery: (owner, enabled) => ipcRenderer.invoke("payments:set-recovery", owner, enabled),
@@ -57,6 +72,7 @@ const payments: PaymentBridge = {
 
 contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
   windowControls,
+  cardContacts: Object.freeze(cardContacts),
   assets: Object.freeze(assets),
   payments: Object.freeze(payments),
   getNetworkStatus: (): Promise<NetworkStatus> => ipcRenderer.invoke("network:status"),

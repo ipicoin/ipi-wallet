@@ -1,6 +1,20 @@
 import type { PaymentTarget } from "./mainnet-types.js";
 
 export type Asset = "ipi" | "ethereum" | "bitcoin";
+export type CardContactsInfo =
+  | { state: "missing" }
+  | { state: "factory" | "active" | "blocked"; salt: string; tries: number; revision: number; contactless: boolean };
+export type CardBook = { session: string; rows: Contact[] };
+export interface CardContactsBridge {
+  info(owner: string): Promise<CardContactsInfo>;
+  initialize(owner: string, salt: string, credential: string, ipiCredential: string, ipiSalt: string | null): Promise<CardBook>;
+  unlock(owner: string, salt: string, credential: string): Promise<CardBook>;
+  save(owner: string, session: string, item: NewContact): Promise<CardBook>;
+  remove(owner: string, session: string, id: string): Promise<CardBook>;
+  lock(): Promise<void>;
+  onLocked(callback: () => void): () => void;
+}
+
 export type Contact = { id: string; name: string; asset: Asset; address: string };
 export type NewContact = Omit<Contact, "id"> & { id?: string };
 export type IncomingPayment = {
