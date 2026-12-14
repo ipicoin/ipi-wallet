@@ -70,12 +70,12 @@ async function wallet(operation = "verify-profile") {
   return { invoke, card, window, actions, waiting: waiting.promise, resume: release.resolve };
 }
 
-it.each(["lock", "blur", "key", "salt", "reader"])("does not restore authorization after a mid-verification %s change", async change => {
+it.each(["lock", "blur", "minimize", "key", "salt", "reader"])("does not restore authorization after a mid-verification %s change", async change => {
   const { invoke, card, window, waiting, resume } = await wallet();
   const unlock = invoke("security:unlock", password, salt);
   await waiting;
   const lock = change === "lock" ? invoke("security:lock") : undefined;
-  if (change === "blur") window.emit("blur");
+  if (change === "blur" || change === "minimize") window.emit(change);
   if (change === "key") card.publicKey = key(2);
   if (change === "salt") card.credentialSalt = "04".repeat(16);
   if (change === "reader") card.reader = "other";

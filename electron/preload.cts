@@ -16,6 +16,19 @@ export type VaultMember = { address: string };
 export type VaultInvitation = { address: string };
 export type VaultStatus = { contractAddress: string; codeId: string; balance: string; memberCount: number; currentMember: VaultMember | null; currentInvitation: VaultInvitation | null; members: VaultMember[]; invitations: VaultInvitation[] };
 
+type WindowState = { maximized: boolean; fullScreen: boolean };
+const windowControls = Object.freeze({
+  minimize: (): Promise<void> => ipcRenderer.invoke("window:minimize"),
+  toggleMaximize: (): Promise<void> => ipcRenderer.invoke("window:toggle-maximize"),
+  close: (): Promise<void> => ipcRenderer.invoke("window:close"),
+  getState: (): Promise<WindowState> => ipcRenderer.invoke("window:get-state"),
+  onStateChanged(callback: (state: WindowState) => void): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, state: WindowState) => callback(state);
+    ipcRenderer.on("window:state-changed", listener);
+    return () => { ipcRenderer.removeListener("window:state-changed", listener); };
+  },
+});
+
 const assets: AssetsBridge = {
   catalog: () => ipcRenderer.invoke("assets:catalog"),
   nativeAddresses: owner => ipcRenderer.invoke("assets:native-addresses", owner),
@@ -43,6 +56,7 @@ const payments: PaymentBridge = {
 };
 
 contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
+  windowControls,
   assets: Object.freeze(assets),
   payments: Object.freeze(payments),
   getNetworkStatus: (): Promise<NetworkStatus> => ipcRenderer.invoke("network:status"),

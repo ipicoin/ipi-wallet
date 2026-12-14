@@ -6,6 +6,13 @@ type NetworkStatus = {
 
 interface Window {
   ipiDesktop: {
+    windowControls?: {
+      minimize(): Promise<void>;
+      toggleMaximize(): Promise<void>;
+      close(): Promise<void>;
+      getState(): Promise<{ maximized: boolean; fullScreen: boolean }>;
+      onStateChanged(listener: (state: { maximized: boolean; fullScreen: boolean }) => void): () => void;
+    };
     assets: import("../electron/evm-types").AssetsBridge;
     payments: import("../electron/wallet-types").PaymentBridge;
     getNetworkStatus(): Promise<NetworkStatus>;

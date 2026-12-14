@@ -855,6 +855,28 @@ function handleIpc(channel: string, listener: (event: IpcMainInvokeEvent, ...arg
   });
 }
 
+// A trusted URL in a different window must not control the wallet.
+function walletWindow(event: IpcMainInvokeEvent): BrowserWindow {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.sender.isDestroyed()) {
+    throw new Error("Window controls require the active wallet window");
+  }
+  return mainWindow;
+}
+
+function windowState(window: BrowserWindow) {
+  return { maximized: window.isMaximized(), fullScreen: window.isFullScreen() };
+}
+
+handleIpc("window:get-state", event => windowState(walletWindow(event)));
+handleIpc("window:minimize", event => walletWindow(event).minimize());
+handleIpc("window:close", event => walletWindow(event).close());
+handleIpc("window:toggle-maximize", event => {
+  const window = walletWindow(event);
+  if (window.isFullScreen()) window.setFullScreen(false);
+  else if (window.isMaximized()) window.unmaximize();
+  else window.maximize();
+});
+
 handleIpc("network:status", async () => {
   const checkedAt = new Date().toISOString();
   const [comet, evm, evmChain] = await Promise.allSettled([
@@ -1949,7 +1971,9 @@ function createWindow(): void {
     height: 920,
     minWidth: 1040,
     minHeight: 700,
-    backgroundColor: "#080d1d",
+    frame: false,
+    resizable: true,
+    backgroundColor: "#100f19",
     title: "IPI Wallet — Testnet",
     icon: appIconPath,
     show: false,
@@ -1969,6 +1993,19 @@ function createWindow(): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   window.on("blur", clearAllUnlocks);
+  window.on("minimize", clearAllUnlocks);
+  // Follow native changes too, including a title bar double click or window
+  // manager shortcut. Full-screen transitions can finish asynchronously.
+  const notifyState = () => {
+    if (window === mainWindow && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+      window.webContents.send("window:state-changed", windowState(window));
+    }
+  };
+  window.on("maximize", notifyState);
+  window.on("unmaximize", notifyState);
+  window.on("restore", notifyState);
+  window.on("enter-full-screen", notifyState);
+  window.on("leave-full-screen", notifyState);
   window.once("ready-to-show", () => window.show());
   window.once("closed", () => {
     if (mainWindow === window) mainWindow = null;
