@@ -75,7 +75,7 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
         const [profile, , digest] = JSON.parse(data.toString());
         expect(profile).toBe("ipi");
         actions.push(action);
-        const reply = action === "status-profile" ? card : action === "verify-profile" ? { verified: true } :
+        const reply = action === "status-profile" ? card : action === "verify-profile" ? { verified: true, reader: card.reader } :
           action === "sign-profile" ? sign(digest) : null;
         stdout.emit("data", Buffer.from(JSON.stringify(reply)));
         child.emit("close", 0);

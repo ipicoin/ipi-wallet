@@ -72,6 +72,9 @@ let applicationQuitting = false;
 let activeCardReader: string | null = null;
 let activeCardHasIpiApplet = false;
 let unlockSession: CredentialSession | null = null;
+// Clearing an IPI credential must also cancel any pending replacement,
+// without invalidating the payment review that prompted an unlock.
+let unlockGeneration = 0;
 let cardBridgeQueue: Promise<void> = Promise.resolve();
 let cardOperationActive = false;
 let ignoreCardEventsUntil = 0;
@@ -205,9 +208,10 @@ function validateChainSelector(raw: unknown): ChainSelector {
   return raw;
 }
 
-function clearUnlockCredential(): void {
+function clearUnlockCredential(): number {
   unlockSession?.destroy();
   unlockSession = null;
+  return ++unlockGeneration;
 }
 
 function clearAllUnlocks(): void {
@@ -223,9 +227,23 @@ function clearAllUnlocks(): void {
   }
 }
 
-function replaceUnlock(credential: Buffer, publicKey: string): void {
-  unlockSession?.destroy();
-  unlockSession = new CredentialSession(credential, publicKey);
+async function completeUnlock(
+  generation: number, credential: Buffer, card: CardBridgeStatus, operation: "unlock" | "initialization" | "password change",
+) {
+  const account = await accountSummary();
+  const expectedKey = card.publicKey && bytesToHex(secp256k1.Point.fromBytes(Buffer.from(card.publicKey, "hex")).toBytes(true));
+  if (!account.cardConnected || !account.publicKey || account.publicKey !== expectedKey ||
+      account.reader !== card.reader || account.profile !== card.profile || account.credentialSalt !== card.credentialSalt) {
+    if (operation === "unlock") throw new Error("Card changed during unlock");
+    throw new Error(`Card ${operation} completed, but the card changed. Check the original card before continuing.`);
+  }
+  if (generation !== unlockGeneration) {
+    if (operation === "unlock") throw new Error("Unlock cancelled. Review the card again.");
+    // The card already committed this write. A lock only cancels the session.
+    return account;
+  }
+  unlockSession = new CredentialSession(credential, account.publicKey);
+  return { ...account, unlocked: true };
 }
 
 function addressFromPublicKey(publicKey: Uint8Array): string {
@@ -1006,16 +1024,17 @@ handleIpc("chains:balance", async (_event, rawChain: unknown, rawAddress: unknow
 });
 
 handleIpc("account:initialize-card", async (_event, rawCredential: unknown, rawRecoveryCredential: unknown, rawExpectedSalt: unknown) => {
+  const generation = clearUnlockCredential();
   const card = await cardBridge("status-profile", "ipi") as CardBridgeStatus;
+  const expectedSalt = validateExpectedSalt(rawExpectedSalt, card);
   const credential = validateCredential(rawCredential);
   const recoveryCredential = validateCredential(rawRecoveryCredential);
-  const expectedSalt = validateExpectedSalt(rawExpectedSalt, card);
   try {
-    await withCredentialHex(credential, (hex) => withCredentialHex(recoveryCredential, (recoveryHex) => cardBridge("initialize-profile", "ipi", hex, recoveryHex, expectedSalt)));
-    const account = await accountSummary();
-    if (!account.publicKey) throw new Error("Card public key is unavailable after initialization");
-    replaceUnlock(credential, account.publicKey);
-    return await accountSummary();
+    const result = await withCredentialHex(credential, (hex) => withCredentialHex(recoveryCredential, (recoveryHex) => cardBridge("initialize-profile", "ipi", hex, recoveryHex, expectedSalt)));
+    if (!result?.initialized || result.reader !== card.reader || result.profile !== card.profile || !result.publicKey) {
+      throw new Error("Card initialization could not be confirmed. Check the original card before continuing.");
+    }
+    return await completeUnlock(generation, credential, { ...card, publicKey: result.publicKey }, "initialization");
   } finally {
     credential.fill(0);
     recoveryCredential.fill(0);
@@ -1040,34 +1059,34 @@ handleIpc("security:recover", async (_event, rawRecoveryCredential: unknown, raw
 handleIpc("security:unlock", async (_event, rawCredential: unknown, rawExpectedSalt: unknown) => {
   // A review is immutable and already bound to this card's public key. Keep it
   // while the user visits Security to unlock the card for the reviewed action.
-  clearUnlockCredential();
+  const generation = clearUnlockCredential();
   const card = await cardBridge("status-profile", "ipi") as CardBridgeStatus;
-  const credential = validateCredential(rawCredential);
+  if (generation !== unlockGeneration) throw new Error("Unlock cancelled. Review the card again.");
   const expectedSalt = validateExpectedSalt(rawExpectedSalt, card);
+  const credential = validateCredential(rawCredential);
   try {
-    await withCredentialHex(credential, (hex) => cardBridge("verify-profile", "ipi", hex, expectedSalt));
-    const account = await accountSummary();
-    if (!account.publicKey) throw new Error("Card public key is unavailable");
-    replaceUnlock(credential, account.publicKey);
-    return await accountSummary();
+    const result = await withCredentialHex(credential, (hex) => cardBridge("verify-profile", "ipi", hex, expectedSalt));
+    if (result?.verified !== true || result.reader !== card.reader) throw new Error("Card verification was not confirmed");
+    return await completeUnlock(generation, credential, card, "unlock");
   } finally {
     credential.fill(0);
   }
 });
 
 handleIpc("security:change-password", async (_event, rawCurrentCredential: unknown, rawNextCredential: unknown, rawExpectedSalt: unknown) => {
+  const generation = clearUnlockCredential();
   const card = await cardBridge("status-profile", "ipi") as CardBridgeStatus;
-  const oldCredential = validateCredential(rawCurrentCredential); const newCredential = validateCredential(rawNextCredential);
   const expectedSalt = validateExpectedSalt(rawExpectedSalt, card);
+  const oldCredential = validateCredential(rawCurrentCredential); const newCredential = validateCredential(rawNextCredential);
   try {
-    await withCredentialHex(oldCredential, (oldHex) => withCredentialHex(
+    const result = await withCredentialHex(oldCredential, (oldHex) => withCredentialHex(
       newCredential,
       (newHex) => cardBridge("change-password-profile", "ipi", oldHex, newHex, expectedSalt),
     ));
-    const account = await accountSummary();
-    if (!account.publicKey) throw new Error("Card public key is unavailable");
-    replaceUnlock(newCredential, account.publicKey);
-    return await accountSummary();
+    if (result?.changed !== true || result.reader !== card.reader) {
+      throw new Error("Password change could not be confirmed. Check the original card before continuing.");
+    }
+    return await completeUnlock(generation, newCredential, card, "password change");
   } finally {
     oldCredential.fill(0);
     newCredential.fill(0);
