@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { testKeyring } from "./fixtures/keyring.js";
 import { PassThrough } from "node:stream";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { base58 } from "@scure/base";
 import { computeAddress, hexlify, keccak256, Transaction } from "ethers";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import type { MainnetReview } from "./mainnet-types.js";
@@ -16,13 +17,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-it.each([
-  [1, false, false], [1, true, false], [137, false, true], [137, true, false], [137, true, true],
-] as const)("gates chain %s with mainnet=%s and multichain=%s", async (chainId, mainnet, multi) => {
-  vi.stubEnv("IPI_WALLET_MAINNET_SEND", mainnet ? "1" : undefined);
-  vi.stubEnv("IPI_WALLET_MULTICHAIN_SEND", multi ? "1" : undefined);
-  const target = chainId === 1 ? undefined : { chainId, contract: null };
-  const enabled = mainnet && (chainId === 1 || multi);
+function cardFixture(ethereum = secp256k1.keygen(), bitcoin = secp256k1.keygen()) {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
   const frame = { url: "http://127.0.0.1:5173/" };
   const invoke = async (name: string, ...args: unknown[]) =>
@@ -37,7 +32,6 @@ it.each([
   }));
 
   const personal = secp256k1.keygen();
-  const ethereum = secp256k1.keygen();
   const recipient = computeAddress(hexlify(secp256k1.keygen().publicKey));
   const credential = "33".repeat(32);
   const salt = "11".repeat(16);
@@ -50,15 +44,17 @@ it.each([
       stdin.once("data", data => {
         const args: string[] = JSON.parse(data.toString());
         const isEth = args[0] === "ethereum";
+        const isBtc = args[0] === "bitcoin";
+        const keys = isEth ? ethereum : isBtc ? bitcoin : personal;
         const card = {
-          initialized: true, connected: true, reader: "simulated", profile: isEth ? "ethereum-mainnet-v2" : "secure-v3",
-          publicKey: hexlify(isEth ? ethereum.publicKey : personal.publicKey).slice(2),
+          initialized: true, connected: true, reader: "simulated", profile: isEth || isBtc ? args[0] + "-mainnet-v2" : "secure-v3",
+          publicKey: hexlify(keys.publicKey).slice(2),
           credentialSalt: isEth ? salt : "22".repeat(16), security: { supported: true, recoverySupported: true, state: "locked" },
         };
         let response: unknown = card;
         if (action === "sign-profile") {
           signatures.push(args);
-          const der = secp256k1.sign(Buffer.from(args[2], "hex"), ethereum.secretKey, { prehash: false, format: "der" });
+          const der = secp256k1.sign(Buffer.from(args[2], "hex"), keys.secretKey, { prehash: false, format: "der" });
           response = { publicKey: card.publicKey, signatureDer: hexlify(der).slice(2) };
         }
         stdout.emit("data", Buffer.from(JSON.stringify(response)));
@@ -68,6 +64,17 @@ it.each([
     },
   }));
 
+  return { invoke, ethereum, recipient, credential, salt, signatures };
+}
+
+it.each([
+  [1, false, false], [1, true, false], [137, false, true], [137, true, false], [137, true, true],
+] as const)("gates chain %s with mainnet=%s and multichain=%s", async (chainId, mainnet, multi) => {
+  vi.stubEnv("IPI_WALLET_MAINNET_SEND", mainnet ? "1" : undefined);
+  vi.stubEnv("IPI_WALLET_MULTICHAIN_SEND", multi ? "1" : undefined);
+  const target = chainId === 1 ? undefined : { chainId, contract: null };
+  const enabled = mainnet && (chainId === 1 || multi);
+  const { invoke, ethereum, recipient, credential, salt, signatures } = cardFixture();
   const submitted: string[] = [];
   const rpc = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "https://api.mainnet.solana.com") {
@@ -153,4 +160,92 @@ it.each([
   const pending = invoke("assets:evm-balance", owner, address, asset);
   await invoke("wallet:logout");
   await expect(pending).rejects.toThrow("session changed");
+});
+
+function nativeFlags(mainnet: boolean, native: boolean, multi: boolean, token?: string) {
+  vi.stubEnv("IPI_WALLET_MAINNET_SEND", mainnet ? "1" : undefined);
+  vi.stubEnv("IPI_WALLET_NATIVE_SEND", native ? "1" : undefined);
+  vi.stubEnv("IPI_WALLET_MULTICHAIN_SEND", multi ? "1" : undefined);
+  vi.stubEnv("IPI_WALLET_BLOCKCYPHER_TOKEN", token);
+}
+
+const providerToken = "a".repeat(32);
+const profiles = { xrp: "ethereum", tron: "ethereum", litecoin: "ethereum", dogecoin: "bitcoin" };
+
+it.each([
+  [false, false, false, undefined],
+  [false, true, true, providerToken],
+  [true, false, true, providerToken],
+  [true, true, false, undefined],
+  [true, true, true, "invalid"],
+  [true, true, false, providerToken],
+] as const)("gates native IPC separately with mainnet=%s native=%s multi=%s token=%s",
+  async (mainnet, native, multi, token) => {
+    nativeFlags(mainnet, native, multi, token);
+    const { invoke, signatures, credential, salt } = cardFixture();
+    const rpc = vi.fn();
+    vi.doMock("./network.js", () => ({ fetchJson: rpc, fetchText: rpc }));
+    await import("./main.js");
+    for (const [id, profile] of Object.entries(profiles)) {
+      const expected = mainnet && native && (id === "xrp" || id === "tron" || token === providerToken);
+      const target = { native: id };
+      expect(await invoke("mainnet:enabled", target)).toBe(expected);
+      if (!expected) {
+        await expect(invoke("mainnet:execute", profile, "unused", credential, salt, target)).rejects.toThrow("disabled");
+      }
+      const wrong = profile === "ethereum" ? "bitcoin" : "ethereum";
+      await expect(invoke("mainnet:review", wrong, "invalid", "1", target)).rejects.toThrow("profile");
+    }
+    await expect(invoke("mainnet:enabled", { native: "solana" })).rejects.toThrow("Unsupported");
+    await expect(invoke("mainnet:enabled", { native: "tron", tag: 0 })).rejects.toThrow("tag");
+    expect(rpc).not.toHaveBeenCalled();
+    expect(signatures).toHaveLength(0);
+  });
+
+function sampleKey(n: number) {
+  const secretKey = Uint8Array.from([...new Uint8Array(31), n]);
+  return { secretKey, publicKey: secp256k1.getPublicKey(secretKey) };
+}
+
+const xrpSender = "rBgGZ9tc4him9KBzD8fKFiQz3fSZpaSwMH";
+
+it("returns public addresses for the matching card profiles and binds Solana reads to the active session", async () => {
+  const { invoke, signatures } = cardFixture(sampleKey(1), sampleKey(2));
+  const ownerAddress = base58.encode(Buffer.alloc(32, 3));
+  const mint = base58.encode(Buffer.alloc(32, 4));
+  const spl = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+  const rpc = vi.fn(async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.mainnet.solana.com");
+    const { id, method, params } = JSON.parse(String(init.body));
+    const reply = (result: unknown) => ({ id, jsonrpc: "2.0", result });
+    if (method === "getGenesisHash") return reply("5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d");
+    expect(method).toBe("getTokenAccountsByOwner");
+    expect(params[0]).toBe(ownerAddress);
+    const token = {
+      pubkey: base58.encode(Buffer.alloc(32, 5)),
+      account: { owner: spl, executable: false, data: { parsed: { type: "account", info: {
+        mint, owner: ownerAddress, state: "initialized", tokenAmount: { amount: "123456789", decimals: 8 },
+      } } } },
+    };
+    return reply({ context: { slot: 1 }, value: params[1].programId === spl ? [token] : [] });
+  });
+  vi.doMock("./network.js", () => ({ fetchJson: rpc, fetchText: vi.fn() }));
+  await import("./main.js");
+  const { account: { address: owner } } = await invoke("wallet:status") as { account: { address: string } };
+  await expect(invoke("assets:native-addresses", "other-card")).rejects.toThrow("changed");
+  await expect(invoke("assets:solana-tokens", "other-card", ownerAddress)).rejects.toThrow("changed");
+  await expect(invoke("assets:solana-tokens", owner, "bad key")).rejects.toThrow("address");
+  expect(await invoke("assets:native-addresses", owner)).toEqual({
+    xrp: xrpSender, tron: "TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC",
+    litecoin: "ltc1qw508d6qejxtdg4y5r3zarvary0c5xw7kgmn4n9", dogecoin: "D5kTEGxmas71USKAcAaJptKjq8NJc6EK8C",
+  });
+  expect(rpc).not.toHaveBeenCalled();
+  expect(await invoke("assets:solana-tokens", owner, ownerAddress)).toEqual([
+    { program: "SPL", mint, balance: "123456789", decimals: 8 },
+  ]);
+  expect(rpc).toHaveBeenCalledTimes(3);
+  const pending = invoke("assets:solana-tokens", owner, ownerAddress);
+  await invoke("wallet:logout");
+  await expect(pending).rejects.toThrow("session changed");
+  expect(signatures).toHaveLength(0);
 });
