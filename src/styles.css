@@ -299,8 +299,8 @@ html[data-theme="light"] .portfolio-card { background: linear-gradient(145deg,#f
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 #incoming-payments { margin-top: 20px; }
-#incoming-payments > summary, #transfer-lookup > summary, .send-locked summary { color: var(--cyan); font-weight: 650; cursor: pointer; font-size: 14px; padding-block: 8px; }
-#incoming-payments > summary:focus-visible, #transfer-lookup :focus-visible, .send-locked summary:focus-visible, .inline-actions :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+#incoming-payments > summary, #transfer-lookup > summary, [data-recovery] summary, .send-locked summary { color: var(--cyan); font-weight: 650; cursor: pointer; font-size: 14px; padding-block: 8px; }
+#incoming-payments > summary:focus-visible, #transfer-lookup :focus-visible, [data-recovery] :focus-visible, .send-locked summary:focus-visible, .inline-actions :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 #incoming-payments .transfer-row strong { color: var(--green); }
 #incoming-payments time { max-width: 154px; }
 .inline-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 16px; }
@@ -344,3 +344,7 @@ html[data-theme="light"] .portfolio-card { background: linear-gradient(145deg,#f
 }
 #mainnet .review { grid-template-columns: minmax(110px, .55fr) minmax(0, 1.45fr); }
 #mainnet .review strong, #checkout .review strong { user-select: text; }
+[data-recovery] .blocked summary, [data-recovery] .blocked [data-warning] { color: var(--bad); }
+[data-recovery] p:empty { display: none; }
+[data-recovery] .transfer-detail { max-width: 62ch; padding-bottom: 8px; }
+[data-recovery] [role="status"] { color: var(--ink); }

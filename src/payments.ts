@@ -148,7 +148,8 @@ export const checkoutView = `<div id="checkout" class="send-layout">
     </form>
   </section>
   <section class="transfer-history"><h2>Checkout receipts</h2>
-    <p>Save the transaction ID before closing Wallet. Verify settlement here without signing again.</p>
+    <p>Verify settlement here without signing again. A transaction ID alone cannot confirm a purchase.</p>
+    <div data-recovery></div>
     <div data-receipts></div><p role="status"></p></section>
   </div>`;
 

@@ -68,6 +68,8 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
   window.outgoingCount = 0;
   window.lookups = [];
   let receipt,reviewId;
+  let recovery = 'off';
+  window.recoveryChoices = [];
   window.ipiDesktop={
     onCardChanged:()=>()=>{}, onSecurityLocked:()=>()=>{},
     getNetworkStatus:async()=>({checkedAt:new Date().toISOString(),cosmos:node,evm:node}),
@@ -100,6 +102,12 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     reviewSend:async()=>guard(false,'QR or contact started an IPI review automatically'),
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
     payments:{
+      recovery:async owner=>{guard(owner===sender,'wrong recovery owner');return recovery;},
+      setRecovery:async(owner,enabled)=>{
+        guard(owner===sender && typeof enabled==='boolean','wrong recovery setting');
+        window.recoveryChoices.push(enabled);
+        return recovery = enabled?'on':'off';
+      },
       incoming:async(owner,page)=>{
         guard(owner===sender && [1,2].includes(page),'wrong incoming lookup');stats.pages.push(page);
         return {page,more:page===1,payments:[{sender:recipient,recipient:sender,amount:page===1?'1':'3200000000000000000',
@@ -157,6 +165,13 @@ try {
   await $('[data-view="contacts"]').waitFor();
   stage('incoming transfers');
   await nav('overview');
+  await checkText('[data-recovery] summary','recovery is off');
+  await $('[data-recovery] summary').click();
+  await checkText('[data-recovery]','30 days');
+  await click('[data-recovery]','Enable encrypted recovery');
+  await checkText('[data-recovery] summary','recovery is on');
+  await take('recovery','[data-recovery]');
+  await $('[data-recovery] summary').click();
   const incoming=$('#incoming-payments');
   if(!await incoming.evaluate(el=>el.open))await incoming.locator('summary').first().click();
   await checkText('[data-incoming]','+'+one+' IPI');
@@ -303,6 +318,16 @@ try {
   await checkText('[data-receipts]','Settlement verified');
   await checkText('[data-receipts]',hash);
   await take('settled','[data-receipts]');
+  stage('shared recovery setting and explicit deletion');
+  await checkText('[data-recovery] summary','recovery is on');
+  await $('[data-recovery] summary').click();
+  await click('[data-recovery]','Turn off and delete…');
+  await click('[data-recovery]','Cancel');
+  assert.deepEqual(await page.evaluate(()=>window.recoveryChoices),[true]);
+  await click('[data-recovery]','Turn off and delete…');
+  await click('[data-recovery]','Delete saved data');
+  await checkText('[data-recovery] summary','recovery is off');
+  assert.deepEqual(await page.evaluate(()=>window.recoveryChoices),[true,false]);
   const final=await stats();
   assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin'],mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});
   assert.deepEqual(failures,[]);

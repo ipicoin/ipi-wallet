@@ -1,4 +1,5 @@
 import "./styles.css";
+import { bindRecovery } from "./payment-recovery";
 import { historySection, showTransfers } from "./card-transfers";
 import { escapeHtml, formatIpi, formatNative } from "./format";
 import { bindContacts, attachRecipients, bindIncoming, contactsView, type OpenSend } from "./recipients";
@@ -479,6 +480,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     if (account.address) void attachRecipients(sendForm, account.address, "ipi");
   }
   if (account.address) bindIncoming(account.address);
+  if (account.address) void bindRecovery(account.address, account.cardConnected);
   if (account.address) void showTransfers(account.address, () => void refreshBalance(true), latest);
   document.querySelector<HTMLFormElement>("#vault-create-form")?.addEventListener("submit", (event) => void handleVaultCreate(event));
   document.querySelector<HTMLFormElement>("#vault-connect-form")?.addEventListener("submit", (event) => void handleVaultConnect(event));
