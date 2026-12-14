@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="icon.png" alt="IPI Wallet icon" width="160">
+  <img src="docs/assets/ipi-wallet.png" alt="Purple IPI Wallet and smart card with the IPI emblem" width="208">
 </p>
 
-# IPI Wallet
+<h1 align="center">IPI Wallet</h1>
 
 IPI Wallet is a Linux desktop prototype for sending and receiving IPI on
 `ipi-testnet-1`. It also supports shared vaults, terminal checkout and
