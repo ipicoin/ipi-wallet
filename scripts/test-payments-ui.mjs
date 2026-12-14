@@ -59,6 +59,7 @@ const one = '0.000000000000000001';
 const failures = [];
 const browser = await chromium.launch({
   executablePath:process.env.CHROMIUM || '/usr/bin/chromium', chromiumSandbox:true, headless:true,
+  ignoreDefaultArgs:['--hide-scrollbars'],
   args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND'],
 });
 const context = await browser.newContext({viewport:{width:1440,height:920}, serviceWorkers:'block', offline:true});
@@ -117,14 +118,15 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
   let recovery = 'off';
   window.recoveryChoices = [];
   window.ipiDesktop={
-    onCardChanged:()=>()=>{}, onSecurityLocked:()=>()=>{},
+    onCardChanged:callback=>{window.changeCard=callback;return ()=>{};},
+    onSecurityLocked:callback=>{window.lockSession=callback;return ()=>{};},
     getNetworkStatus:async()=>({checkedAt:new Date().toISOString(),cosmos:node,evm:node}),
     getWalletStatus:async()=>structuredClone({account,chains}),
     getVaultConfiguration:async()=>({available:true,codeId:'2',chainId:'ipi-testnet-1',relayAvailable:false,relayCodeId:null,relayCount:5}),
     getBalance:async address=>({address,amount:'10000000000000000000'}),
     getChainBalance:async(chain,address)=>({chain,address,amount:chain==='ethereum'?'3100000000000000000':'8123436'}),
     copyAddress:async address=>{
-      guard(address===chains.ethereum.address || address===chains.bitcoin.address,'wrong profile copied');
+      guard(address===sender || address===chains.ethereum.address || address===chains.bitcoin.address,'wrong profile copied');
       window.copiedAccount=address;
     },
     listCardTransfers:async(owner,page=0)=>{
@@ -284,7 +286,7 @@ const assertAddressQr=async expected=>{
 };
 const take=async(name,s)=>{
   if(s) await show(s);
-  const suffix=process.env.THEME==='light' && name.startsWith('assets')?'-light':'';
+  const suffix=process.env.THEME==='light'?'-light':'';
   await page.screenshot({path:join(out,'payments-'+name+suffix+'.png'),animations:'disabled'});
 };
 let step='';
@@ -292,6 +294,51 @@ const stage=s=>{step=s;console.log('Checking '+step);};
 try {
   await page.goto('https://wallet.test/index.html'+(process.env.THEME==='light'?'?theme=light':''));
   await $('[data-view="contacts"]').waitFor();
+  stage('desktop theme, account shortcuts and scrollbars');
+  await checkText('#wallet-balance','10 IPI');
+  const theme=process.env.THEME==='light'?'light':'dark';
+  const thumb=()=>$('.content').evaluate(el=>getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor);
+  const initialThumb=await thumb();
+  assert.notEqual(initialThumb,'rgba(0, 0, 0, 0)');
+  assert.equal(await page.getByRole('heading',{level:1,name:'Your wallet'}).count(),1);
+  await take('overview');
+  await $('#theme-toggle').click();
+  assert.notEqual(await $('html').getAttribute('data-theme'),theme);
+  assert.notEqual(await thumb(),initialThumb);
+  await $('#theme-toggle').click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('ipi-wallet-theme')),theme);
+  await $('#copy-wallet').click();
+  await checkText('#copy-wallet','Copied');
+  assert.equal(await page.evaluate(()=>window.copiedAccount),sender);
+  await page.setViewportSize({width:1040,height:700});
+  await $('[data-asset="bitcoin"]').press('Enter');
+  await checkText('#wallet-address',btc(3));
+  assert.equal(await $('#asset-select').inputValue(),'bitcoin');
+  await $('#asset-select').selectOption('ipi');
+  assert.equal(await $('[data-asset="ipi"]').getAttribute('aria-pressed'),'true');
+  await $('#open-assets').click();
+  await checkText('.network-heading','MAINNET');
+  await page.mouse.move(0,0);
+  assert.equal(await $('.network-list').evaluate(el=>el.scrollHeight>el.clientHeight &&
+    getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor),initialThumb);
+  const picker=$('#asset-currency');
+  if(await picker.evaluate(el=>getComputedStyle(el).appearance==='base-select')){
+    await picker.click();
+    assert.ok(await picker.evaluate(el=>el.matches(':open')));
+    await take('asset-picker');
+    await page.keyboard.press('Escape');
+    assert.equal(await picker.inputValue(),'native');
+    await picker.click();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    assert.notEqual(await picker.inputValue(),'native');
+  }
+  await nav('hardware');
+  await take('hardware');
+  await $('#wallet-home').click();
+  assert.equal(await $('[aria-current=page]').getAttribute('data-view'),'overview');
+  assert.ok(await $('.content').evaluate(el=>el.scrollTop===0 && el.scrollWidth===el.clientWidth));
+  await page.setViewportSize({width:1440,height:920});
   stage('incoming transfers');
   await nav('overview');
   await checkText('[data-recovery] summary','recovery is off');
@@ -708,6 +755,44 @@ try {
   await click('[data-recovery]','Delete saved data');
   await checkText('[data-recovery] summary','recovery is off');
   assert.deepEqual(await page.evaluate(()=>window.recoveryChoices),[true,false]);
+  stage('card swap during an outstanding balance check and session lock');
+  await nav('overview');
+  await $('[data-asset="ethereum"]').click();
+  await checkText('#wallet-balance','3.1 ETH');
+  await page.evaluate(()=>{
+    const api=window.ipiDesktop;
+    const readBalance=api.getChainBalance;
+    api.getChainBalance=(chain,address)=>chain==='bitcoin'?readBalance(chain,address)
+      :new Promise(resolve=>{window.releaseOldBalance=()=>resolve({chain,address,amount:'987'});});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(()=>window.releaseOldBalance);
+  await page.evaluate(async({eth,recipient,btc})=>{
+    const api=window.ipiDesktop;
+    const wallet=await api.getWalletStatus();
+    Object.assign(wallet.account,{address:recipient,unlocked:true});
+    wallet.chains.ethereum.address=eth;
+    wallet.chains.bitcoin.address=btc;
+    api.getWalletStatus=()=>new Promise(resolve=>{window.finishSwap=()=>resolve(wallet);});
+    api.getChainBalance=async()=>{throw new Error('Offline');};
+    window.changeCard();
+  },{eth,recipient,btc:btc(4)});
+  assert.equal(await $('#wallet-address, #copy-wallet').count(),0);
+  await nav('receive-card');
+  assert.equal(await $('#receive-qr, #copy-address').count(),0);
+  await $('#wallet-home').click();
+  assert.equal(await $('#wallet-address, #copy-wallet').count(),0);
+  await page.waitForFunction(()=>window.finishSwap);
+  await page.evaluate(()=>window.finishSwap());
+  await checkText('#wallet-address',eth);
+  await page.evaluate(()=>window.releaseOldBalance());
+  assert.equal(await $('#wallet-balance').innerText(),'— ETH');
+  assert.equal(await $('#asset-balance-bitcoin').innerText(),'— BTC');
+  await nav('security');
+  await $('#security-lock').waitFor();
+  await page.evaluate(()=>window.lockSession());
+  await $('#unlock-form').waitFor();
+  assert.equal(await $('#security-lock').count(),0);
   const final=await stats();
   assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin','bitcoin','polygon-usdc',...Object.keys(native)],
     assetReads:['custom','POL','USDC','solana','SPL','SPL'],nativeReads:Object.keys(native),mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});

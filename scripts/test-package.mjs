@@ -16,6 +16,21 @@ try {
   const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 5000 });
   await page.waitForSelector("#portfolio-send", { timeout: 10000 });
   assert.equal(page.url(), "ipi-wallet://desktop/index.html");
+  assert.deepEqual(await page.evaluate(() => window.ipiDesktop.windowControls.getState()),
+    { maximized: false, fullScreen: false });
+  assert.equal(await page.locator(".window-drag").evaluate(el => getComputedStyle(el).webkitAppRegion), "drag");
+  const controls = page.locator("button[data-window-action]");
+  assert.deepEqual(await controls.evaluateAll(buttons => buttons.map(button => button.dataset.windowAction).sort()),
+    ["close", "maximize", "minimize"]);
+  for (const button of [...await controls.all(), page.locator("#wallet-home")]) {
+    assert.ok(await button.isVisible());
+    assert.equal(await button.evaluate(el => getComputedStyle(el).webkitAppRegion), "no-drag");
+  }
+  assert.equal(await page.locator("#wallet-home img").evaluate(async image => {
+    await image.decode();
+    return image.currentSrc;
+  }), "ipi-wallet://desktop/ipi-wallet.png");
+  assert.ok(await page.locator("#logout").isHidden());
   const actual = await page.evaluate(async () => ({
     checkout: typeof window.ipiDesktop.payments.reviewCheckout,
     contacts: typeof window.ipiDesktop.payments.saveContact,
@@ -64,7 +79,9 @@ try {
   assert.equal(await page.locator("#asset-check").isDisabled(), true);
   await page.locator("#asset-card").click();
   assert.match(await page.locator("#view-root").innerText(), /Three isolated keys/);
-  console.log("Offline package test passed. Verified Debian checksum, wallet origin, IPC and mainnet signing gate.");
+  await page.locator("#wallet-home").click();
+  await page.waitForSelector("#portfolio-send", { timeout: 4000 });
+  console.log("Offline package test passed. Verified Debian checksum, wallet origin, title bar, IPC and mainnet signing gate.");
 } finally {
   await browser.close();
 }
