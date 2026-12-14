@@ -1175,6 +1175,13 @@ handleIpc("assets:native-addresses", (_, owner) => {
   return cardAddresses();
 });
 
+handleIpc("assets:copy-native", (_, owner, id, expected) => {
+  ownerAddress(owner);
+  const address = cardAddresses()[nativeCoin(id).id];
+  if (!address || address !== expected) throw new Error("Card account changed");
+  clipboard.writeText(address);
+});
+
 function walletEvmAddress(owner: unknown, expected: unknown): string {
   ownerAddress(owner);
   const account = publicWalletSession.chain("ethereum");

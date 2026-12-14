@@ -21,6 +21,7 @@ export interface AssetsBridge {
   catalog(): Promise<AssetCatalog>;
   nativeAddresses(owner: string): Promise<import("./native-coins.js").NativeAddresses>;
   evmBalance(owner: string, address: string, target: EvmTarget): Promise<EvmBalance>;
+  copyNative(owner: string, id: string, address: string): Promise<void>;
   solanaTokens(owner: string, address: string): Promise<SolanaToken[]>;
   watchBalance(owner: string, id: string, address: string): Promise<ObservedBalance>;
 }

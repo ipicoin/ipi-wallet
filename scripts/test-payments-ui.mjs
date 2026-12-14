@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { base58, bech32 } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import qr from 'qrcode';
+import jsQR from 'jsqr';
 
 const dist = resolve(import.meta.dirname, "../dist");
 const out = resolve(import.meta.dirname, "../out/preview");
@@ -140,6 +141,9 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
     assets:{
       catalog:async()=>structuredClone(catalog),
+      copyNative:async(owner,id,address)=>{
+        guard(owner===sender && native[id].address===address,'wrong card address copied');
+      },
       nativeAddresses:async owner=>{
         guard(owner===sender,'wrong native address owner');
         return Object.fromEntries(Object.entries(native).map(([id,coin])=>[id,coin.address]));
@@ -508,11 +512,21 @@ try {
     await $('#network-search').fill(coin.symbol);
     await $('[data-network="'+id+'"]').click();
     await checkText('#native-address',coin.address);
+    await $('#native-copy').click();
+    await checkText('#native-copy','Address copied');
+    await $('#native-show').click();
+    await $('.native-qr canvas').waitFor();
+    const matrix = await $('.native-qr canvas').evaluate(canvas=>({
+      pixels:[...canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data],
+      width:canvas.width, height:canvas.height,
+    }));
+    assert.equal(jsQR(new Uint8ClampedArray(matrix.pixels),matrix.width,matrix.height)?.data,coin.address);
+    await $('#native-show').click();
     const cardMode=await $('#native-mode').inputValue();
     assert.notEqual(cardMode,'watch');
     await $('#native-mode').selectOption('watch');
     await $('#watch-address').fill(coin.recipient);
-    assert.equal(await $('#asset-transfer, #native-address, #solana-tokens').count(),0);
+    assert.equal(await $('#asset-transfer, #native-address, #solana-tokens, #native-show, #native-copy').count(),0);
     await $('#native-mode').selectOption(cardMode);
     await checkText('#native-address',coin.address);
     assert.equal(await $('#watch-address').count(),0);

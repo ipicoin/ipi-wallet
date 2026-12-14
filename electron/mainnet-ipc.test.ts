@@ -25,8 +25,9 @@ function cardFixture(ethereum = secp256k1.keygen(), bitcoin = secp256k1.keygen()
   const profile = mkdtempSync(join(tmpdir(), "wallet-ipc-"));
   onTestFinished(() => rmSync(profile, { recursive: true, force: true }));
   const safeStorage = testKeyring();
+  const writeText = vi.fn();
   vi.doMock("electron", () => ({
-    safeStorage,
+    safeStorage, clipboard: { writeText },
     app: { quit: vi.fn(), getPath: () => profile, isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
     ipcMain: { handle: handlers.set.bind(handlers) },
   }));
@@ -64,7 +65,7 @@ function cardFixture(ethereum = secp256k1.keygen(), bitcoin = secp256k1.keygen()
     },
   }));
 
-  return { invoke, ethereum, recipient, credential, salt, signatures };
+  return { invoke, ethereum, recipient, credential, salt, signatures, writeText };
 }
 
 it.each([
@@ -210,7 +211,7 @@ function sampleKey(n: number) {
 const xrpSender = "rBgGZ9tc4him9KBzD8fKFiQz3fSZpaSwMH";
 
 it("returns public addresses for the matching card profiles and binds Solana reads to the active session", async () => {
-  const { invoke, signatures } = cardFixture(sampleKey(1), sampleKey(2));
+  const { invoke, signatures, writeText } = cardFixture(sampleKey(1), sampleKey(2));
   const ownerAddress = base58.encode(Buffer.alloc(32, 3));
   const mint = base58.encode(Buffer.alloc(32, 4));
   const spl = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -240,6 +241,12 @@ it("returns public addresses for the matching card profiles and binds Solana rea
     litecoin: "ltc1qw508d6qejxtdg4y5r3zarvary0c5xw7kgmn4n9", dogecoin: "D5kTEGxmas71USKAcAaJptKjq8NJc6EK8C",
   });
   expect(rpc).not.toHaveBeenCalled();
+  await expect(invoke("assets:copy-native", "other-card", "xrp", xrpSender)).rejects.toThrow("changed");
+  await expect(invoke("assets:copy-native", owner, "tron", xrpSender)).rejects.toThrow("changed");
+  await expect(invoke("assets:copy-native", owner, "solana", ownerAddress)).rejects.toThrow("Unsupported");
+  expect(writeText).not.toHaveBeenCalled();
+  await invoke("assets:copy-native", owner, "xrp", xrpSender);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(xrpSender);
   expect(await invoke("assets:solana-tokens", owner, ownerAddress)).toEqual([
     { program: "SPL", mint, balance: "123456789", decimals: 8 },
   ]);

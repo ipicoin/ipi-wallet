@@ -64,3 +64,7 @@
 }
 .spl-balance { padding: 12px 0; margin-top: 12px; border-top: 1px solid var(--line); }
 #asset-balance .spl-balance strong { font-size: 16px; }
+.native-tools { display: flex; gap: 20px; }
+.native-tools button { color: var(--cyan); font-size: 13px; font-weight: 650; padding: 5px 0; }
+.native-qr { text-align: center; margin: 12px 0; }
+.native-qr canvas { border-radius: 10px; }

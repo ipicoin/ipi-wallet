@@ -20,6 +20,7 @@ const assets: AssetsBridge = {
   catalog: () => ipcRenderer.invoke("assets:catalog"),
   nativeAddresses: owner => ipcRenderer.invoke("assets:native-addresses", owner),
   evmBalance: (owner, address, target) => ipcRenderer.invoke("assets:evm-balance", owner, address, target),
+  copyNative: (owner, id, address) => ipcRenderer.invoke("assets:copy-native", owner, id, address),
   solanaTokens: (owner, address) => ipcRenderer.invoke("assets:solana-tokens", owner, address),
   watchBalance: (owner, id, address) => ipcRenderer.invoke("assets:watch-balance", owner, id, address),
 };

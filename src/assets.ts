@@ -1,4 +1,5 @@
 import "./assets.css";
+import QRCode from "qrcode";
 import { NATIVE_COINS, type NativeCoin, type NativeAddresses } from "../electron/native-coins";
 import type { AssetCatalog, EvmCurrency } from "../electron/evm-types";
 import { escapeHtml as html, formatUnits } from "./format";
@@ -125,6 +126,11 @@ export async function bindAssets(
         : '<p class="asset-caution">Balance only. Wallet cannot send this asset. Avoid deposits.</p>'}`
         : card ? `<div class="network-address"><span>${html(card.symbol)} address · ${card.profile === "ethereum" ? "Ethereum" : "Bitcoin"} card profile</span>
           <code id="native-address">${html(address ?? "Open the matching card profile first.")}</code></div>
+          ${address ? `<div class="native-tools">
+            <button type="button" class="text-button" id="native-copy">Copy address</button>
+            <button type="button" class="text-button" id="native-show" aria-expanded="false">Show QR</button>
+          </div><div class="native-qr" hidden><canvas role="img" aria-label="${html(card.symbol)} card address"></canvas>
+            <p>${html(card.name)} · Address only. Confirm the network independently before use.</p></div>` : ""}
           <p>Wallet derives this address from an existing card key. Activity on these networks can be linked.</p>
           <p>${html(card.instructions)}</p>
           <p class="asset-caution" data-enabled>Check transfer availability before receiving funds.</p>`
@@ -144,6 +150,27 @@ export async function bindAssets(
       <p class="asset-privacy">Checking shares this public address with the selected network provider.</p>
       </form>`;
     const form = panel.querySelector("form")!;
+    if (card && address && owner) {
+      const copy = form.querySelector<HTMLButtonElement>("#native-copy")!;
+      const show = form.querySelector<HTMLButtonElement>("#native-show")!;
+      const holder = form.querySelector<HTMLElement>(".native-qr")!;
+      copy.onclick = async () => {
+        try {
+          await api.copyNative(owner, card.id, address);
+          copy.textContent = "Address copied";
+        } catch { copy.textContent = "Copy unavailable"; }
+      };
+      show.onclick = async () => {
+        show.disabled = true;
+        try {
+          if (holder.hidden) await QRCode.toCanvas(holder.querySelector("canvas")!, address, { width: 202, margin: 4 });
+          holder.hidden = !holder.hidden;
+          show.textContent = holder.hidden ? "Show QR" : "Hide QR";
+          show.setAttribute("aria-expanded", String(!holder.hidden));
+        } catch { show.textContent = "QR unavailable"; }
+        finally { show.disabled = false; }
+      };
+    }
     const setup = form.querySelector<HTMLButtonElement>("#asset-card");
     if (setup) setup.onclick = openCard;
     const field = form.querySelector("input");
