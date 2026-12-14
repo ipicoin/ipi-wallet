@@ -240,4 +240,6 @@ and packaging prerequisites, artifact verification and signing requirements.
 
 ## License
 
-Copyright 2026 IPI. Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE).
+Copyright 2026 IPI. IPI Wallet is licensed under the [GNU Affero General
+Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). See [NOTICE](NOTICE).
+Third-party components retain their own licenses.
