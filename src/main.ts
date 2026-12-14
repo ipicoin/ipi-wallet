@@ -1,4 +1,5 @@
 import "./styles.css";
+import { bindAssets } from "./assets";
 import { bindRecovery } from "./payment-recovery";
 import { historySection, showTransfers } from "./card-transfers";
 import { escapeHtml, formatIpi, formatNative } from "./format";
@@ -75,7 +76,7 @@ if (!window.ipiDesktop) {
   };
 }
 
-type ViewName = "overview" | "contacts" | "send-card" | "receive-card" | "vault" | "send-vault" | "receive-vault" | "cards" | "checkout" | "hardware" | "security" | "settings";
+type ViewName = "overview" | "assets" | "contacts" | "send-card" | "receive-card" | "vault" | "send-vault" | "receive-vault" | "cards" | "checkout" | "hardware" | "security" | "settings";
 type AssetSelector = "ipi" | "ethereum" | "bitcoin";
 let account: AccountStatus = { exists: false, installed: false, cardConnected: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, security: { supported: false, state: "disconnected", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false };
 const unavailableChain = (chain: "ethereum" | "bitcoin"): ChainAccountStatus => ({ chain, installed: false, initialized: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, authCounter: null, security: { supported: false, state: "unavailable", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false });
@@ -127,6 +128,7 @@ const links = Object.freeze({
 
 const viewCopy: Record<ViewName, { eyebrow: string; title: string; description: string }> = {
   overview: { eyebrow: "PORTFOLIO", title: "Your wallet", description: "Assets authorized by your IPI Card." },
+  assets: { eyebrow: "PORTFOLIO", title: "Networks & tokens", description: "Use your Ethereum card address on EVM networks or check a public address on another network." },
   "send-card": { eyebrow: "CARD TRANSFER", title: "Send from card", description: "Choose an asset, then review the recipient and network fee before signing." },
   "receive-card": { eyebrow: "CARD ACCOUNT", title: "Receive on card", description: "The public addresses derived from the active physical card." },
   vault: { eyebrow: "SHARED ACCOUNT", title: "Vault", description: "The shared account is shown only while the IPI Card is unlocked." },
@@ -135,13 +137,14 @@ const viewCopy: Record<ViewName, { eyebrow: string; title: string; description: 
   cards: { eyebrow: "MEMBERSHIP", title: "Cards", description: "Active equal cards and invitations for this vault." },
   contacts: { eyebrow: "ADDRESS BOOK", title: "Contacts", description: "Save recipients for this card. Check the full destination before each signature." },
   checkout: { eyebrow: "IPI TESTNET", title: "Pay by QR", description: "Review a transfer or verify a Checkout V2 request before you sign." },
-  hardware: { eyebrow: "SECURE ELEMENT", title: "IPI Card", description: "Independent card-only keys for each supported network." },
+  hardware: { eyebrow: "SECURE ELEMENT", title: "IPI Card", description: "Three card keys for IPI, Ethereum-compatible networks and Bitcoin." },
   security: { eyebrow: "CARD ACCESS", title: "Security", description: "Unlock the card or change its password-protected credential." },
   settings: { eyebrow: "APPLICATION", title: "Settings", description: "Network, privacy and developer options." },
 };
 
 const navItems: Array<{ id: ViewName; icon: string; label: string }> = [
   { id: "overview", icon: "⌂", label: "Overview" },
+  { id: "assets", icon: "◈", label: "Networks & tokens" },
   { id: "send-card", icon: "↗", label: "Send from card" },
   { id: "receive-card", icon: "↙", label: "Receive on card" },
   { id: "vault", icon: "◇", label: "Vault" },
@@ -169,14 +172,14 @@ app.innerHTML = `
       <div class="sidebar-links"><button data-external="status">Status</button><button data-external="webWallet">Web Wallet</button></div>
     </aside>
     <main class="workspace">
-      <header class="topbar"><div><strong>IPI Wallet</strong><small>IPI Testnet · Ethereum Mainnet · Bitcoin Mainnet</small></div><div class="top-actions"><button class="theme-toggle" id="theme-toggle" type="button" title="Change appearance"><span class="theme-sun">☀</span><span class="theme-moon">☾</span></button><span class="testnet-pill">MIXED NETWORKS</span></div></header>
+      <header class="topbar"><div><strong>IPI Wallet</strong><small>IPI Testnet · Bitcoin · EVM networks</small></div><div class="top-actions"><button class="theme-toggle" id="theme-toggle" type="button" title="Change appearance"><span class="theme-sun">☀</span><span class="theme-moon">☾</span></button><span class="testnet-pill">MIXED NETWORKS</span></div></header>
       <section class="content">
         <div class="page-heading"><div><p id="eyebrow">IPI WALLET</p><h1 id="page-title">Your wallet, built around proof.</h1><span id="page-description">Independent card-only accounts for supported networks.</span></div><button class="icon-button" id="refresh" title="Refresh network">↻</button></div>
         <div id="view-root"></div>
       </section>
     </main>
   </div>
-  <dialog id="account-dialog"><form method="dialog" id="account-form"><button class="dialog-close" id="dialog-close" type="button" aria-label="Close">×</button><span class="tag">ONE PASSWORD · THREE CURRENCIES</span><h2 id="dialog-title">Initialize secure IPI Card</h2><p id="dialog-copy">One Card Password and one Recovery Password protect all three isolated card profiles.</p><label>Card Password<input id="initialize-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Card Password<input id="initialize-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Recovery Password<input id="initialize-recovery-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Recovery Password<input id="initialize-recovery-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="notice warning"><span>!</span><div><strong>Keep the Recovery Password offline</strong><p>Each password has 10 attempts per isolated profile. Recovery resets only card access; private keys never leave the card.</p></div></div>
+  <dialog id="account-dialog"><form method="dialog" id="account-form"><button class="dialog-close" id="dialog-close" type="button" aria-label="Close">×</button><span class="tag">ONE PASSWORD · THREE KEYS</span><h2 id="dialog-title">Initialize secure IPI Card</h2><p id="dialog-copy">One Card Password and one Recovery Password protect all three isolated card profiles.</p><label>Card Password<input id="initialize-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Card Password<input id="initialize-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Recovery Password<input id="initialize-recovery-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat Recovery Password<input id="initialize-recovery-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="notice warning"><span>!</span><div><strong>Keep the Recovery Password offline</strong><p>Each password has 10 attempts per isolated profile. Recovery resets only card access; private keys never leave the card.</p></div></div>
     <div id="resume-confirmation" hidden>
       <label><input id="original-recovery" type="checkbox"> I entered the original Recovery Password for the remaining profiles.</label>
     </div>
@@ -369,8 +372,15 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
         <div class="portfolio-account"><div><span>${active.symbol} wallet address</span><code id="wallet-address">${escapeHtml(active.address ?? (active.installed ? "Profile not initialized" : "IPI Card or applet unavailable"))}</code></div><span class="card-state ${active.initialized && active.security.state !== "blocked" && account.cardConnected ? "online" : ""}">${cardState}</span></div>
         <div class="portfolio-actions"><button class="button primary" id="portfolio-receive" ${active.initialized ? "" : "disabled"}>Receive ${active.symbol}</button><button class="button secondary" id="portfolio-send" ${active.initialized ? "" : "disabled"}>Send ${active.symbol}</button>${active.initialized ? "" : `<button class="button secondary" id="initialize-selected" ${account.cardConnected && allWalletAppletsInstalled() ? "" : "disabled"}>Initialize entire card</button>`}</div>
       </div>
-      <div class="portfolio-grid"><div class="asset-list">${assetRow("ipi")}${assetRow("ethereum")}${assetRow("bitcoin")}</div><article class="network-summary"><div><span>Network</span><strong>${escapeHtml(active.network)}</strong></div><div><span>Chain</span><strong>${escapeHtml(active.chain)}</strong></div><div><span>Custody</span><strong>Dedicated card applet</strong></div>${selectedAsset === "ipi" ? `<div><span>Latest block</span><strong id="cosmos-height">—</strong></div><div><span>EVM head</span><strong id="evm-height">—</strong></div><button data-external="explorer">Open explorer ↗</button>` : ""}</article></div>
+      <div class="portfolio-grid"><div class="asset-list">${assetRow("ipi")}${assetRow("ethereum")}${assetRow("bitcoin")}<button class="text-button" id="open-assets">Browse networks &amp; tokens →</button></div><article class="network-summary"><div><span>Network</span><strong>${escapeHtml(active.network)}</strong></div><div><span>Chain</span><strong>${escapeHtml(active.chain)}</strong></div><div><span>Custody</span><strong>Dedicated card applet</strong></div>${selectedAsset === "ipi" ? `<div><span>Latest block</span><strong id="cosmos-height">—</strong></div><div><span>EVM head</span><strong id="evm-height">—</strong></div><button data-external="explorer">Open explorer ↗</button>` : ""}</article></div>
       ${selectedAsset === "ipi" && account.exists ? historySection : ""}`;
+  } else if (view === "assets") {
+    if (account.address) {
+      viewRoot.innerHTML = '<div id="assets">Loading networks…</div>';
+      void bindAssets(viewRoot.firstElementChild as HTMLElement, account.address, chainAccounts.ethereum, account.cardConnected);
+    } else {
+      viewRoot.innerHTML = notice("Open your wallet first", "Connect an initialized IPI Card to check balances.");
+    }
   } else if (view === "send-card") {
     const active = assetDetails();
     const panel = !account.exists ? notice("Connect your IPI Card first", "An initialized IPI Card is required to send funds.")
@@ -994,6 +1004,7 @@ function bindDynamicActions(): void {
     button.onclick = () => void openExternal(button.dataset.external as keyof typeof links);
   });
   ["initialize-selected", "receive-create", "initialize-all"].forEach((id) => document.querySelector(`#${id}`)?.addEventListener("click", openAccountDialog));
+  document.querySelector("#open-assets")?.addEventListener("click", () => renderView("assets"));
   document.querySelector("#portfolio-receive")?.addEventListener("click", () => renderView("receive-card"));
   document.querySelector("#portfolio-send")?.addEventListener("click", () => renderView("send-card"));
 }
@@ -1043,7 +1054,7 @@ async function refreshAccount(): Promise<void> {
     balanceStale = false;
     balanceRequest = null;
     document.querySelector("#transfer-history")?.remove();
-    if (document.querySelector("#send-form, #checkout, #mainnet, #edit-contact")) viewRoot.textContent = "Checking card…";
+    if (document.querySelector("#send-form, #checkout, #mainnet, #assets, #edit-contact")) viewRoot.textContent = "Checking card…";
   }
   account = wallet.account;
   chainAccounts = wallet.chains;
@@ -1243,7 +1254,7 @@ document.querySelector<HTMLFormElement>("#account-form")!.addEventListener("subm
 let cardRefreshTimer: number | undefined;
 window.ipiDesktop.onCardChanged(() => {
   document.querySelector("#transfer-history")?.remove();
-  if (document.querySelector("#send-form, #checkout, #mainnet, #edit-contact")) viewRoot.textContent = "Checking card…";
+  if (document.querySelector("#send-form, #checkout, #mainnet, #assets, #edit-contact")) viewRoot.textContent = "Checking card…";
   if (initializationDialog.open && !initializing) initializationDialog.close();
   window.clearTimeout(cardRefreshTimer);
   cardRefreshTimer = window.setTimeout(async () => {
@@ -1261,6 +1272,7 @@ window.ipiDesktop.onSecurityLocked(() => {
   pendingVaultAction = null;
   const activeView = document.querySelector<HTMLButtonElement>(".nav-item.active")?.dataset.view as ViewName || "overview";
   if (["vault", "send-card", "send-vault", "receive-vault", "cards"].includes(activeView) ||
+      (activeView === "assets" && document.querySelector("#mainnet")) ||
       (activeView === "checkout" && document.querySelector(".authorize-payment"))) renderView(activeView);
 });
 vaultConfiguration = await window.ipiDesktop.getVaultConfiguration();
