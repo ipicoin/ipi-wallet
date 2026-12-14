@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { PassThrough } from "node:stream";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
@@ -13,6 +14,26 @@ import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 
 vi.mock("./network.js", () => ({ fetchJson: vi.fn() }));
+
+// The optional offline Go harness funds this disposable public address in its
+// own application. Only the test can use this local socket, never Wallet IPC.
+async function testAccount(sender: string) {
+  const path = process.env.IPI_TEST_ACCOUNT_SOCKET;
+  if (!path) return { account_number: "17", sequence: "3", balance: "1000000000000000000" };
+  const socket = createConnection({ path });
+  socket.setTimeout(3000, () => socket.destroy(new Error("Timed out waiting for the local test account")));
+  try {
+    socket.write(sender + "\n");
+    let reply = "";
+    for await (const chunk of socket) {
+      reply += chunk;
+      if (reply.length > 1024) throw new Error("Oversized test account");
+    }
+    const { account_number, sequence, balance } = JSON.parse(reply);
+    for (const value of [account_number, sequence, balance]) expect(value).toMatch(/^(0|[1-9]\d*)$/);
+    return { account_number, sequence, balance };
+  } finally { socket.destroy(); }
+}
 
 it("recovers a signed 1 aipi card payment over IPC after a lost POST response", async () => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();
@@ -57,12 +78,13 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   }));
   await import("./main.js");
 
+  const { account_number, sequence, balance } = await testAccount(sender);
   const request = vi.mocked(fetchJson);
   const txUrl = `${ENDPOINTS.rest}/cosmos/tx/v1beta1/txs`;
   request.mockImplementation(async url => {
     if (url === `${ENDPOINTS.comet}/status`) return { result: { node_info: { network: CHAIN.cosmosChainId } } };
-    if (url.includes(`/balances/${sender}/`)) return { balance: { amount: "1000000000000000000" } };
-    if (url.endsWith(`/accounts/${sender}`)) return { account: { account_number: "17", sequence: "3" } };
+    if (url.includes(`/balances/${sender}/`)) return { balance: { amount: balance } };
+    if (url.endsWith(`/accounts/${sender}`)) return { account: { account_number, sequence } };
     throw new Error("Lost response");
   });
   const review = await invoke("send:review", recipient, "0.000000000000000001") as { reviewId: string };
@@ -82,10 +104,10 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   const { signerInfos, fee } = AuthInfo.decode(authInfoBytes);
   expect(signerInfos).toMatchObject([{
     publicKey: { typeUrl: "/cosmos.evm.crypto.v1.ethsecp256k1.PubKey", value: Uint8Array.of(10, 33, ...publicKey) },
-    modeInfo: { single: { mode: SignMode.SIGN_MODE_DIRECT } }, sequence: 3n,
+    modeInfo: { single: { mode: SignMode.SIGN_MODE_DIRECT } }, sequence: BigInt(sequence),
   }]);
   expect(fee?.amount).toEqual([{ denom: "aipi", amount: CHAIN.feeBase }]);
-  const doc = SignDoc.encode({ bodyBytes, authInfoBytes, accountNumber: 17n, chainId: CHAIN.cosmosChainId }).finish();
+  const doc = SignDoc.encode({ bodyBytes, authInfoBytes, accountNumber: BigInt(account_number), chainId: CHAIN.cosmosChainId }).finish();
   expect(signatures).toHaveLength(1);
   expect(secp256k1.verify(signatures[0], keccak_256(doc), publicKey, { prehash: false, lowS: true, format: "compact" })).toBe(true);
 
