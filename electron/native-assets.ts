@@ -2,6 +2,7 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { sameTarget } from "./evm-assets.js";
 import type { MainnetIdentity, PaymentTarget } from "./mainnet-types.js";
 import { nativeCoin, type NativeId, type NativeTarget } from "./native-coins.js";
+import { cosmosAddress, prepareCosmos } from "./native-cosmos.js";
 import { prepareTron, tronAddress } from "./native-tron.js";
 import { prepareUtxo, utxoAddress } from "./native-utxo.js";
 import { prepareXrp, xrpAddress } from "./native-xrp.js";
@@ -11,7 +12,7 @@ export function isNative(target?: PaymentTarget): target is NativeTarget {
 }
 
 export function samePaymentTarget(a?: PaymentTarget, b?: PaymentTarget): boolean {
-  if (isNative(a)) return isNative(b) && a.native === b.native && a.tag === b.tag;
+  if (isNative(a)) return isNative(b) && a.native === b.native && a.tag === b.tag && a.memo === b.memo;
   return !isNative(b) && sameTarget(a, b);
 }
 
@@ -20,7 +21,8 @@ export function nativeAddress(id: NativeId, chain: MainnetIdentity["chain"], key
   const compressed = secp256k1.Point.fromBytes(key).toBytes(true);
   if (id === "xrp") return xrpAddress(compressed);
   if (id === "tron") return tronAddress(compressed);
-  return utxoAddress(id, compressed);
+  if (id === "litecoin" || id === "dogecoin") return utxoAddress(id, compressed);
+  return cosmosAddress(id, compressed);
 }
 
 export function prepareNative(
@@ -31,5 +33,6 @@ export function prepareNative(
     case "tron": return prepareTron(sender, key, recipient, amount);
     case "litecoin":
     case "dogecoin": return prepareUtxo(target.native, sender, key, recipient, amount);
+    default: return prepareCosmos(target.native, sender, key, recipient, amount, target.memo);
   }
 }

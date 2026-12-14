@@ -1,5 +1,5 @@
 import type { EvmCurrency } from "../electron/evm-types";
-import { nativeCoin, parseTag, type NativeCoin } from "../electron/native-coins";
+import { nativeCoin, parseTag, validMemo, type NativeCoin } from "../electron/native-coins";
 import type { MainnetReview, MainnetResult, PaymentTarget } from "../electron/mainnet-types";
 import type { CheckoutReview, CheckoutOutcome } from "../electron/wallet-types";
 import { deriveCardCredential } from "./card-kdf";
@@ -68,8 +68,9 @@ function selectedAsset(chain: MainnetReview["chain"], selected?: Selection) {
   return { coin, evm, symbol, decimals, name };
 }
 
-function selector(asset?: Selection, tag?: number): [PaymentTarget?] {
+function selector(asset?: Selection, tag?: number, memo?: string): [PaymentTarget?] {
   if (!asset) return [];
+  if ("id" in asset && memo !== undefined) return [{ native: asset.id, memo }];
   if ("id" in asset) return [tag === undefined ? { native: asset.id } : { native: asset.id, tag }];
   return [{ chainId: asset.chainId, contract: asset.contract }];
 }
@@ -86,6 +87,8 @@ export function mainnetPanel(chain: MainnetReview["chain"], ready: boolean, asse
     ${ready ? `<form id="mainnet-form">
       <label>Recipient address<input id="send-recipient" autocomplete="off" spellcheck="false" maxlength="90" placeholder="${html(coin?.hint ?? (evm ? "0x…" : "bc1q…"))}" required></label>
       ${coin?.id === "xrp" ? '<label>Destination tag (optional)<input id="send-tag" name="tag" autocomplete="off" inputmode="numeric" placeholder="Leave empty only if no tag is required"></label>' : ""}
+      ${coin?.cosmosChain ? `<label>Public memo (optional)<input id="send-memo" name="memo" autocomplete="off" spellcheck="false" maxlength="128" placeholder="Exact reference required by the recipient"></label>
+      <p>The provider sees the memo during simulation. Never enter a password or private information.</p>` : ""}
       <label>Amount in ${symbol}<input name="amount" inputmode="decimal" maxlength="80" autocomplete="off" required></label>
       <button class="button primary wide" disabled>Review ${symbol} transfer</button>
       <div class="dialog-error" role="alert"></div></form>` : "<p>Connect an initialized card to prepare a transfer.</p>"}
@@ -99,7 +102,8 @@ function matchesSelection(row: MainnetReview, profile: MainnetProfile, selected?
   if (!profile.address || row.chain !== profile.chain || row.sender !== profile.address) return false;
   if (selected && "id" in selected) {
     return selected.profile === row.chain && row.coin?.native === selected.id && !row.asset &&
-      (selected.id === "xrp" || row.coin.tag === undefined);
+      (selected.id === "xrp" || row.coin.tag === undefined) &&
+      (row.coin.memo === undefined || (!!selected.cosmosChain && validMemo(row.coin.memo)));
   }
   if (row.coin) return false;
   if (row.chain === "bitcoin") return selected === undefined && row.asset === undefined;
@@ -112,12 +116,12 @@ function matchesSelection(row: MainnetReview, profile: MainnetProfile, selected?
 }
 
 export function mainnetReview(
-  review: MainnetReview, profile: MainnetProfile, recipient: string, amount: string, selected?: Selection, tag?: number,
+  review: MainnetReview, profile: MainnetProfile, recipient: string, amount: string, selected?: Selection, tag?: number, memo?: string,
 ): string {
   const { coin, name, symbol, decimals, evm } = selectedAsset(profile.chain, selected);
   const [whole, fraction = ""] = amount.split(".");
   const sameRecipient = evm ? review.recipient.toLowerCase() === recipient.toLowerCase() : review.recipient === recipient;
-  if (!matchesSelection(review, profile, selected) || review.coin?.tag !== tag || !sameRecipient || !/^\d+(?:\.\d+)?$/.test(amount) ||
+  if (!matchesSelection(review, profile, selected) || review.coin?.tag !== tag || review.coin?.memo !== memo || !sameRecipient || !/^\d+(?:\.\d+)?$/.test(amount) ||
       fraction.length > decimals || BigInt(whole + fraction.padEnd(decimals, "0")).toString() !== review.amount ||
       BigInt(review.amount) <= 0n || BigInt(review.fee) <= 0n ||
       review.total !== (BigInt(review.fee) + (evm?.contract ? 0n : BigInt(review.amount))).toString()) {
@@ -133,6 +137,7 @@ export function mainnetReview(
     ${field("From", review.sender)}${field("Recipient", review.recipient)}
     ${coin ? field("Card profile", coin.profile === "ethereum" ? "Ethereum" : "Bitcoin") : ""}
     ${coin?.id === "xrp" ? field("Destination tag", tag === undefined ? "None" : String(tag)) : ""}
+    ${coin?.cosmosChain ? field("Public memo", memo === undefined ? "No memo" : JSON.stringify(memo)) : ""}
     ${field("Amount", formatUnits(review.amount, decimals, symbol))}
     ${field(estimate ? "Estimated fee" : "Maximum fee", native(review.fee))}
     ${field(estimate ? "Estimated total" : evm?.contract ? "Native debit up to" : "Total up to", native(review.total))}</div>
@@ -145,6 +150,7 @@ function mainnetReceipt(row: MainnetResult): string {
   return `<article class="payment-result"><strong>${row.state === "submitted" ? "Submitted · Awaiting confirmation" : "Submission uncertain"}</strong>
     <p>${html(name)}</p>
     ${coin?.id === "xrp" ? `<p>Destination tag · ${html(row.coin?.tag ?? "None")}</p>` : ""}
+    ${row.coin?.memo ? `<p>Public memo <code>${html(JSON.stringify(row.coin.memo))}</code></p>` : ""}
     ${evm?.contract ? `<p>Token contract <code>${html(evm.contract)}</code></p>` : ""}
     <p>${html(amount)} to <code>${html(row.recipient)}</code></p>
     <code>${html(row.txHash)}</code><p>Save this ID and check it independently before sending again.</p></article>`;
@@ -188,10 +194,14 @@ export async function bindMainnet(
     controls.forEach(item => { item.disabled = true; });
     try {
       const tag = parseTag(form.querySelector<HTMLInputElement>("#send-tag")?.value ?? "");
-      const instruction = selector(asset, tag);
+      const memo = form.querySelector<HTMLInputElement>("#send-memo")?.value || undefined;
+      if (memo !== undefined && !validMemo(memo)) {
+        throw new Error("Use up to 128 printable ASCII characters without outer spaces in the public memo.");
+      }
+      const instruction = selector(asset, tag, memo);
       const review = await bridge.reviewMainnet(chain, recipient, amount, ...instruction);
       if (!form.isConnected) return;
-      panel.innerHTML = mainnetReview(review, profile, recipient, amount, asset, tag);
+      panel.innerHTML = mainnetReview(review, profile, recipient, amount, asset, tag, memo);
       const auth = panel.querySelector<HTMLElement>("[data-authorization]")!;
       if (!enabled) {
         auth.innerHTML = '<button class="button secondary" type="button">Close preview</button>';
@@ -202,7 +212,7 @@ export async function bindMainnet(
         const result = await bridge.executeMainnet(chain, review.reviewId, credential, salt, ...instruction);
         if (!panel.isConnected) return;
         if (result.reviewId !== review.reviewId || !matchesSelection(result, profile, asset) ||
-            result.coin?.tag !== tag || result.recipient !== review.recipient || result.amount !== review.amount) {
+            result.coin?.tag !== tag || result.coin?.memo !== memo || result.recipient !== review.recipient || result.amount !== review.amount) {
           throw new Error("Submission uncertain. Check the transaction independently before sending again.");
         }
         panel.innerHTML = mainnetReceipt(result) + '<button class="button secondary">Done</button>';

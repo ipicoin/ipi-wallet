@@ -132,6 +132,7 @@ const publicWalletSession = new PublicWalletSession();
 let cardTransfers = new CardTransfers();
 const mainnetEnabled = process.env.IPI_WALLET_MAINNET_SEND === "1";
 const multichainEnabled = process.env.IPI_WALLET_MULTICHAIN_SEND === "1";
+const cosmosEnabled = process.env.IPI_WALLET_COSMOS_SEND === "1";
 const nativeEnabled = process.env.IPI_WALLET_NATIVE_SEND === "1";
 const mainnetTransfers = new MainnetTransfers();
 const mainnetHistory: MainnetResult[] = [];
@@ -1254,6 +1255,7 @@ function paymentTarget(chain: ChainSelector | undefined, raw: unknown): PaymentT
 function signingEnabled(target?: PaymentTarget): boolean {
   if (!mainnetEnabled) return false;
   if (isNative(target)) {
+    if (nativeCoin(target.native).cosmosChain) return cosmosEnabled;
     const utxo = target.native === "dogecoin" || target.native === "litecoin";
     return nativeEnabled && (!utxo || utxoBroadcastReady());
   }

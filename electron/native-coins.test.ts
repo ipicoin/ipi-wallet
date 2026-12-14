@@ -1,10 +1,12 @@
 import { expect, it } from "vitest";
 import { NATIVE_COINS, nativeTarget, parseTag } from "./native-coins.js";
+import { COSMOS_NETWORKS } from "./cosmos-networks.js";
 import { WATCH_NETWORKS } from "./watch-networks.js";
 
-it("maps four native ledgers to existing profiles and watch precisions", () => {
+it("maps native ledgers to existing profiles and watch precisions", () => {
   expect(NATIVE_COINS.map(c => [c.id, c.profile])).toEqual([
     ["xrp", "ethereum"], ["tron", "ethereum"], ["litecoin", "ethereum"], ["dogecoin", "bitcoin"],
+    ...COSMOS_NETWORKS.map(net => [net.id, "ethereum"]),
   ]);
   for (const { id, symbol, decimals } of NATIVE_COINS) {
     expect(WATCH_NETWORKS.find(n => n.id === id)).toMatchObject({ symbol, decimals });

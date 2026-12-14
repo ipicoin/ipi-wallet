@@ -236,7 +236,8 @@ it("returns public addresses for the matching card profiles and binds Solana rea
   await expect(invoke("assets:native-addresses", "other-card")).rejects.toThrow("changed");
   await expect(invoke("assets:solana-tokens", "other-card", ownerAddress)).rejects.toThrow("changed");
   await expect(invoke("assets:solana-tokens", owner, "bad key")).rejects.toThrow("address");
-  expect(await invoke("assets:native-addresses", owner)).toEqual({
+  expect(await invoke("assets:native-addresses", owner)).toMatchObject({
+    cosmos: "cosmos1w508d6qejxtdg4y5r3zarvary0c5xw7k6ah60c",
     xrp: xrpSender, tron: "TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC",
     litecoin: "ltc1qw508d6qejxtdg4y5r3zarvary0c5xw7kgmn4n9", dogecoin: "D5kTEGxmas71USKAcAaJptKjq8NJc6EK8C",
   });
