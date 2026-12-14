@@ -114,6 +114,9 @@ class Reader:
 
 class CardContactsTests(unittest.TestCase):
     def invoke(self, action, arguments, *readers, raw=None):
+        if action == "info":
+            for reader in readers:
+                reader.commands.insert(0, reader.commands[2])
         self.out, self.err = io.StringIO(), io.StringIO()
         source = io.BytesIO(json.dumps(arguments).encode() if raw is None else raw)
         with patch.object(bridge, "readers", return_value=readers), \
@@ -142,7 +145,9 @@ class CardContactsTests(unittest.TestCase):
     def test_only_absent_contacts_select_means_missing(self):
         absent = Reader(contacts=0x6A82)
         self.assertEqual(self.invoke("info", AUTH[:1], absent), {"state": "missing"})
-        self.assertEqual([a for _, a in absent.log], [SELECT_IPI, GET_KEY, SELECT_CONTACTS])
+        self.assertEqual([a for _, a in absent.log], [SELECT_CONTACTS, SELECT_IPI, GET_KEY])
+        self.rejected("info", AUTH[:1], Reader(contacts=0x6A82, key=PUBLIC[:-1] + b"\0"))
+        self.rejected("info", AUTH[:1], Reader(contacts=0x6E00))
         for reader in (Reader(secure=0x6A82), Reader(contacts=0x6985), Reader(contacts=0x6F00),
                        Reader(key=0x6985), Reader(key=PUBLIC[:-1]), Reader(key=PUBLIC[:-1] + b"\0"),
                        Reader(contacts=OSError(KEY.hex())), Reader(atr=None)):
@@ -203,7 +208,7 @@ class CardContactsTests(unittest.TestCase):
     def test_contactless_never_reads_contacts_metadata_even_with_valid_inputs(self):
         reader = Reader(atr=bytes.fromhex("3b8a800150564a43"))
         self.assertEqual(self.invoke("info", AUTH[:1], reader), {"state": "contactless", "contactless": True})
-        self.assertEqual([a for _, a in reader.log], [SELECT_IPI, GET_KEY, SELECT_CONTACTS])
+        self.assertEqual([a for _, a in reader.log], [SELECT_CONTACTS, SELECT_IPI, GET_KEY, SELECT_CONTACTS])
         for action, args in (("init", AUTH), ("list", AUTH), ("put", AUTH + ["7", "199", BLOB.hex()]),
                              ("delete", AUTH + ["7", "199"])):
             reader = Reader((INFO, FACTORY if action == "init" else metadata()), atr=bytes.fromhex("3b8a8001"))

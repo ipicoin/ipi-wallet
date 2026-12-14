@@ -427,10 +427,20 @@ def card_contacts(action, arguments):
     if action in ("contacts-init", "contacts-put", "contacts-delete") and len(present) != 1:
         raise ContactsError("Present exactly one card to change card contacts")
     secure_aid = dict(APPLETS)["secure"]
+    select_contacts = [0x00, 0xA4, 0x04, 0x00, len(CONTACTS_AID), *CONTACTS_AID, 0x00]
     for reader, _ in present:
         connection = reader.createConnection()
         try:
             connection.connect()
+            # With IPI already selected, a J3R180 can route an unknown SELECT
+            # to that applet (6E00). Probe absence on the fresh connection,
+            # then bind even the missing result to the expected IPI identity.
+            missing = False
+            if action == "contacts-info":
+                _, sw = transmit(connection, select_contacts)
+                if sw not in (0x9000, 0x6A82):
+                    raise ContactsError("Cannot check for the card contacts applet")
+                missing = sw == 0x6A82
             _, sw = transmit(connection, [0x00, 0xA4, 0x04, 0x00, len(secure_aid), *secure_aid, 0x00])
             if sw == 0x6A82:
                 continue
@@ -441,9 +451,9 @@ def card_contacts(action, arguments):
             atr = connection.getATR()
             if len(atr) < 2 or atr[0] not in (0x3B, 0x3F):
                 raise ContactsError("Cannot determine the card interface")
-            _, sw = transmit(connection, [0x00, 0xA4, 0x04, 0x00, len(CONTACTS_AID), *CONTACTS_AID, 0x00])
-            if sw == 0x6A82 and action == "contacts-info":
+            if missing:
                 return {"state": "missing"}
+            _, sw = transmit(connection, select_contacts)
             if sw != 0x9000:
                 raise ContactsError("Cannot select the card contacts applet")
             return contacts_exchange(connection, action, arguments, is_contactless_atr(atr))
