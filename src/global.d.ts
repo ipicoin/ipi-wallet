@@ -6,6 +6,7 @@ type NetworkStatus = {
 
 interface Window {
   ipiDesktop: {
+    assets: import("../electron/evm-types").AssetsBridge;
     payments: import("../electron/wallet-types").PaymentBridge;
     getNetworkStatus(): Promise<NetworkStatus>;
     openExternal(url: string): Promise<void>;

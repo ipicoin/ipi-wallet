@@ -24,6 +24,12 @@ import { expirePayments, PaymentRecovery } from "./payment-recovery.js";
 import { Settlements } from "./settlement.js";
 import type { CheckoutRequest } from "./checkout-types.js";
 import type { CheckoutReview } from "./wallet-types.js";
+import { TOKEN_PRESETS } from "./erc20.js";
+import { evmBalance, evmTarget, sameTarget, transferCurrency } from "./evm-assets.js";
+import { supportsTransfers } from "./evm-fees.js";
+import { EVM_NETWORKS } from "./evm-networks.js";
+import type { AssetCatalog, EvmTarget } from "./evm-types.js";
+import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
 import { verifyRelayPaymentEvents } from "./relay-events.js";
@@ -117,6 +123,7 @@ const pendingVaultReviews = new Map<string, PendingVaultReview>();
 const publicWalletSession = new PublicWalletSession();
 let cardTransfers = new CardTransfers();
 const mainnetEnabled = process.env.IPI_WALLET_MAINNET_SEND === "1";
+const multichainEnabled = process.env.IPI_WALLET_MULTICHAIN_SEND === "1";
 const mainnetTransfers = new MainnetTransfers();
 const mainnetHistory: MainnetResult[] = [];
 let authorizationGeneration = 0;
@@ -1140,33 +1147,86 @@ async function signCardDigest(
   return signature;
 }
 
-handleIpc("mainnet:enabled", () => mainnetEnabled);
-handleIpc("mainnet:history", (_, rawChain) => {
-  const chain = validateChainSelector(rawChain);
-  return mainnetHistory.filter(item => item.chain === chain);
+handleIpc("assets:catalog", (): AssetCatalog => ({
+  evm: EVM_NETWORKS.map(({ name, chainId, symbol }) => ({ name, chainId, symbol, transfers: supportsTransfers(chainId) })),
+  tokens: [...TOKEN_PRESETS],
+  watch: [...WATCH_NETWORKS],
+}));
+
+function walletEvmAddress(owner: unknown, expected: unknown): string {
+  ownerAddress(owner);
+  const account = publicWalletSession.chain("ethereum");
+  if (!account?.initialized || !account.address || !account.publicKey || account.address !== expected) {
+    throw new Error("Open the matching Ethereum card profile first");
+  }
+  return account.address;
+}
+
+handleIpc("assets:evm-balance", async (_, owner, address, target) => {
+  const session = cardTransfers;
+  const result = await evmBalance(walletEvmAddress(owner, address), target);
+  requireCurrentSession(session);
+  walletEvmAddress(owner, address);
+  return result;
 });
-handleIpc("mainnet:review", async (_, rawChain, recipient, amount) => {
+
+handleIpc("assets:watch-balance", async (_, owner, id, raw) => {
+  const session = cardTransfers;
+  ownerAddress(owner);
+  const address = watchAddress(id, raw);
+  const balance = await watchBalance(id, address);
+  requireCurrentSession(session);
+  ownerAddress(owner);
+  return { id, address, balance };
+});
+
+function paymentTarget(chain: ChainSelector, raw: unknown): EvmTarget | undefined {
+  if (raw === undefined) return;
+  if (chain !== "ethereum") throw new Error("Unexpected network selection for Bitcoin");
+  const target = evmTarget(raw);
+  transferCurrency(target);
+  return target;
+}
+
+// The original BTC/ETH opt-in never authorizes other coins or tokens on its own.
+function signingEnabled(target?: EvmTarget): boolean {
+  return mainnetEnabled && (sameTarget(target) || multichainEnabled);
+}
+
+handleIpc("mainnet:enabled", (_, raw) => signingEnabled(paymentTarget("ethereum", raw)));
+handleIpc("mainnet:history", (_, rawChain, rawTarget) => {
+  const chain = validateChainSelector(rawChain);
+  const target = paymentTarget(chain, rawTarget);
+  const active = publicWalletSession.chain(chain);
+  return mainnetHistory.filter(item => item.chain === chain && item.sender === active?.address && sameTarget(item.asset, target));
+});
+handleIpc("mainnet:review", async (_, rawChain, recipient, amount, rawTarget) => {
   const generation = authorizationGeneration;
-  const identity = await currentMainnetCard(validateChainSelector(rawChain));
+  const chain = validateChainSelector(rawChain);
+  const target = paymentTarget(chain, rawTarget);
+  const identity = await currentMainnetCard(chain);
+  identity.target = target;
   if (generation !== authorizationGeneration) throw new Error("Card changed. Review the transfer again.");
   const review = await mainnetTransfers.review(identity, recipient, amount);
   const uncertain = mainnetHistory.find(item => item.state === "unknown" && item.chain === identity.chain &&
-    item.sender === identity.address && item.recipient === review.recipient && item.amount === review.amount);
+    sameTarget(item.asset, target) && item.sender === identity.address && item.recipient === review.recipient && item.amount === review.amount);
   if (uncertain) {
     review.details.unshift("An earlier payment of this amount to the same address may have succeeded. Check " + uncertain.txHash + " before sending again.");
   }
   return review;
 });
 
-handleIpc("mainnet:execute", async (_, rawChain, id, rawCredential, salt) => {
-  if (!mainnetEnabled) throw new Error("Mainnet signing is disabled in this installation");
-  if (sendInProgress) throw new Error("Another transaction is already in progress");
+handleIpc("mainnet:execute", async (_, rawChain, id, rawCredential, salt, rawTarget) => {
   const chain = validateChainSelector(rawChain);
+  const target = paymentTarget(chain, rawTarget);
+  if (!signingEnabled(target)) throw new Error("Mainnet signing is disabled in this installation");
+  if (sendInProgress) throw new Error("Another transaction is already in progress");
   const generation = authorizationGeneration;
   const session = cardTransfers;
   sendInProgress = true;
   try {
     const identity = await currentMainnetCard(chain);
+    identity.target = target;
     if (salt !== identity.credentialSalt || generation !== authorizationGeneration) throw new Error("Card changed after review");
     const result = await mainnetTransfers.execute(id, identity, async digest => {
       const current = await currentMainnetCard(chain);

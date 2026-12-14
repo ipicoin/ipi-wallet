@@ -1,8 +1,10 @@
 import { NETWORK_ORIGINS } from "./config.js";
-
 import { EVM_NETWORKS } from "./evm-networks.js";
+import { WATCH_ORIGINS } from "./watch-networks.js";
 
-const approvedOrigins = new Set([...NETWORK_ORIGINS, ...EVM_NETWORKS.map(network => new URL(network.rpc).origin)]);
+const approvedOrigins = new Set([
+  ...NETWORK_ORIGINS, ...WATCH_ORIGINS, ...EVM_NETWORKS.map(network => new URL(network.rpc).origin),
+]);
 const MAX_RESPONSE_BYTES = 1_048_576;
 
 export async function fetchText(url: string, init?: RequestInit): Promise<string> {

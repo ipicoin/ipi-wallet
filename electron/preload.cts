@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { AssetsBridge } from "./evm-types.js";
 import type { PaymentBridge } from "./wallet-types.js";
 import type { CardTransfer, TransferLookup } from "./transfer-types.js";
 
@@ -15,6 +16,12 @@ export type VaultMember = { address: string };
 export type VaultInvitation = { address: string };
 export type VaultStatus = { contractAddress: string; codeId: string; balance: string; memberCount: number; currentMember: VaultMember | null; currentInvitation: VaultInvitation | null; members: VaultMember[]; invitations: VaultInvitation[] };
 
+const assets: AssetsBridge = {
+  catalog: () => ipcRenderer.invoke("assets:catalog"),
+  evmBalance: (owner, address, target) => ipcRenderer.invoke("assets:evm-balance", owner, address, target),
+  watchBalance: (owner, id, address) => ipcRenderer.invoke("assets:watch-balance", owner, id, address),
+};
+
 const payments: PaymentBridge = {
   recovery: owner => ipcRenderer.invoke("payments:recovery", owner),
   setRecovery: (owner, enabled) => ipcRenderer.invoke("payments:set-recovery", owner, enabled),
@@ -22,10 +29,10 @@ const payments: PaymentBridge = {
   contacts: owner => ipcRenderer.invoke("contacts:list", owner),
   saveContact: (owner, value) => ipcRenderer.invoke("contacts:save", owner, value),
   removeContact: (owner, id) => ipcRenderer.invoke("contacts:remove", owner, id),
-  mainnetEnabled: () => ipcRenderer.invoke("mainnet:enabled"),
-  reviewMainnet: (chain, recipient, amount) => ipcRenderer.invoke("mainnet:review", chain, recipient, amount),
-  executeMainnet: (chain, id, credential, salt) => ipcRenderer.invoke("mainnet:execute", chain, id, credential, salt),
-  mainnetHistory: chain => ipcRenderer.invoke("mainnet:history", chain),
+  mainnetEnabled: target => ipcRenderer.invoke("mainnet:enabled", target),
+  reviewMainnet: (chain, recipient, amount, target) => ipcRenderer.invoke("mainnet:review", chain, recipient, amount, target),
+  executeMainnet: (chain, id, credential, salt, target) => ipcRenderer.invoke("mainnet:execute", chain, id, credential, salt, target),
+  mainnetHistory: (chain, target) => ipcRenderer.invoke("mainnet:history", chain, target),
   reviewCheckout: raw => ipcRenderer.invoke("checkout:review", raw),
   executeCheckout: (id, credential, salt) => ipcRenderer.invoke("checkout:execute", id, credential, salt),
   checkCheckout: (owner, id) => ipcRenderer.invoke("checkout:check", owner, id),
@@ -33,6 +40,7 @@ const payments: PaymentBridge = {
 };
 
 contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
+  assets: Object.freeze(assets),
   payments: Object.freeze(payments),
   getNetworkStatus: (): Promise<NetworkStatus> => ipcRenderer.invoke("network:status"),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke("external:open", url),
