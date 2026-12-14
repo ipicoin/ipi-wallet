@@ -81,8 +81,14 @@ function bindTransfer(row: HTMLDetailsElement, transfer: CardTransfer, refreshBa
 
 export const historySection = `<section class="transfer-history" id="transfer-history" aria-labelledby="history-heading">
   <h2 id="history-heading">Recent transfers</h2>
-  <p>Up to 20 outgoing IPI transfers from this card. Cleared when you switch cards or quit.</p>
-  <div class="transfer-list"></div>
+  <p>Outgoing IPI transfers from this card · IPI Testnet</p>
+  <div data-recovery></div>
+  <nav class="inline-actions" data-pages aria-label="Outgoing transfers" hidden>
+    <button class="button secondary" type="button" data-newer>Newer</button>
+    <span role="status"></span>
+    <button class="button secondary" type="button" data-older>Older</button>
+  </nav>
+  <div class="transfer-list" data-outgoing></div>
   <details id="incoming-payments"><summary>Incoming payments · IPI Testnet</summary>
     <div data-incoming class="transfer-list" aria-live="polite"></div>
   </details>
@@ -90,31 +96,53 @@ export const historySection = `<section class="transfer-history" id="transfer-hi
 
 let requestId = 0;
 export async function showTransfers(sender: string, refreshBalance: () => void, latest?: CardTransfer): Promise<void> {
-  const list = document.querySelector<HTMLElement>("#transfer-history .transfer-list");
-  if (!list) return;
+  const section = document.querySelector<HTMLElement>("#transfer-history");
+  if (!section) return;
+  const list = section.querySelector<HTMLElement>("[data-outgoing]")!;
+  const nav = section.querySelector<HTMLElement>("[data-pages]")!;
+  const newer = nav.querySelector<HTMLButtonElement>("[data-newer]")!;
+  const older = nav.querySelector<HTMLButtonElement>("[data-older]")!;
   const id = ++requestId;
-  let entries: CardTransfer[];
-  try {
-    entries = await window.ipiDesktop.listCardTransfers();
-  } catch {
-    if (!list.isConnected || id !== requestId) return;
-    if (!latest) {
-      list.textContent = "Could not load transfers. Reopen this view to try again.";
-      return;
+  const active = () => section.isConnected && id === requestId;
+  let page = 0;
+  let revision = 0;
+  async function load(target: number, focus?: CardTransfer): Promise<void> {
+    const current = ++revision;
+    page = target;
+    newer.disabled = older.disabled = true;
+    nav.querySelector("span")!.textContent = `Page ${target + 1}`;
+    list.textContent = "Loading transfers…";
+    let entries: CardTransfer[];
+    try {
+      entries = await window.ipiDesktop.listCardTransfers(target);
+    } catch {
+      if (!active() || current !== revision) return;
+      if (!focus) {
+        list.innerHTML = 'Could not load transfers. <button class="text-button" type="button">Try again</button>';
+        list.querySelector("button")!.onclick = () => void load(target);
+        newer.disabled = target === 0;
+        return;
+      }
+      entries = [focus];
     }
-    entries = [latest];
+    if (!active() || current !== revision) return;
+    const transfers = entries.filter(entry => entry.sender === sender);
+    list.innerHTML = transfers.map((entry, index) => transferRow(entry,
+      focus ? focus.txHash === entry.txHash : index === 0 && entry.state === "pending")).join("") || "No outgoing transfers available.";
+    list.querySelectorAll("details").forEach((row, index) => {
+      const transfer = transfers[index];
+      bindTransfer(row, transfer, refreshBalance);
+      if (transfer.txHash === focus?.txHash) row.querySelector("summary")!.focus();
+    });
+    // A full page may be the last one. Only probe local history, never the network.
+    const more = transfers.length === 20 && await window.ipiDesktop.listCardTransfers(target + 1)
+      .then(rows => rows.some(row => row.sender === sender), () => true);
+    if (!active() || current !== revision) return;
+    nav.hidden = !target && !more;
+    newer.disabled = target === 0;
+    older.disabled = !more;
   }
-  if (!list.isConnected || id !== requestId) return;
-  const transfers = entries.filter(entry => entry.sender === sender);
-  if (!transfers.length) {
-    list.textContent = "No transfers this session.";
-    return;
-  }
-  list.innerHTML = transfers.map((entry, index) => transferRow(entry,
-    latest ? latest.txHash === entry.txHash : index === 0 && entry.state === "pending")).join("");
-  list.querySelectorAll("details").forEach((row, index) => {
-    const transfer = transfers[index];
-    bindTransfer(row, transfer, refreshBalance);
-    if (transfer.txHash === latest?.txHash) row.querySelector("summary")!.focus();
-  });
+  newer.onclick = () => void load(page - 1);
+  older.onclick = () => void load(page + 1);
+  await load(0, latest);
 }

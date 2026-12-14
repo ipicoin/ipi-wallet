@@ -237,6 +237,7 @@ html[data-theme="light"] .portfolio-card { background: linear-gradient(145deg,#f
 .transfer-history h2 { margin: 0; font-size: 21px; letter-spacing: -.025em; }
 .transfer-history > p, .transfer-list, .transfer-detail { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .transfer-history > p { margin: 6px 0 16px; }
+.transfer-history [data-pages] { margin: 12px 0; color: var(--muted); font-size: 13px; }
 .transfer-list { border-top: 1px solid var(--line); }
 .transfer-list:not(:has(details)) { padding-top: 18px; }
 .transfer-row { border-bottom: 1px solid var(--line); }

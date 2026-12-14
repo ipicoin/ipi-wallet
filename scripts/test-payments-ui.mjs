@@ -61,6 +61,11 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
   const node={online:true,height:12345,error:null};
   const book=[{id:'one',name:'Demo shop',asset:'ipi',address:recipient},{id:'two',name:'BTC example',asset:'bitcoin',address:btcTo}];
   const contacts = async owner=>{guard(owner===sender,'wrong contact owner');return structuredClone(book);};
+  const outgoing = Array.from({length:21},(_,i)=>({
+    sender,recipient,createdAt:Date.now()-i*60000,txHash:(i+1).toString(16).padStart(64,'0').toUpperCase(),
+    amount:String(i+1),fee:'300000000000000',state:'pending',height:null,code:null,
+  }));
+  window.outgoingCount = 0;
   let receipt,reviewId;
   window.ipiDesktop={
     onCardChanged:()=>()=>{}, onSecurityLocked:()=>()=>{},
@@ -69,7 +74,14 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     getVaultConfiguration:async()=>({available:true,codeId:'2',chainId:'ipi-testnet-1',relayAvailable:false,relayCodeId:null,relayCount:5}),
     getBalance:async address=>({address,amount:'10000000000000000000'}),
     getChainBalance:async(chain,address)=>({chain,address,amount:chain==='ethereum'?'3100000000000000000':'8123436'}),
-    listCardTransfers:async()=>[],
+    listCardTransfers:async(page=0)=>{
+      guard([0,1].includes(page),'wrong history page');
+      return structuredClone(outgoing.slice(0,window.outgoingCount).slice(page*20,(page+1)*20));
+    },
+    recheckCardTransfer:async txHash=>{
+      guard(txHash===outgoing[20].txHash,'rechecked the wrong transfer');
+      return {...Object.assign(outgoing[20],{state:'confirmed',height:'12800',code:0})};
+    },
     reviewSend:async()=>guard(false,'QR or contact started an IPI review automatically'),
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
     payments:{
@@ -140,6 +152,25 @@ try {
   await checkText('[data-incoming]','+3.2 IPI');
   await click('[data-incoming]','Newer');
   await checkText('[data-incoming]',one);
+  stage('locked card with 21 outgoing transfers');
+  await page.evaluate(()=>{window.outgoingCount=21;});
+  await nav('send-card');
+  await checkText('[data-pages]','Page 1');
+  assert.equal(await $('[data-outgoing] .transfer-row').count(),20);
+  await click('[data-pages]','Older');
+  await checkText('[data-outgoing]','0.000000000000000021 IPI');
+  assert.equal(await $('[data-outgoing] .transfer-row').count(),1);
+  assert.equal(await $('[data-older]').isDisabled(),true);
+  await click('[data-outgoing]','Check status');
+  await checkText('[data-outgoing]','Block 12800');
+  await click('[data-pages]','Newer');
+  await checkText('[data-outgoing]',one);
+  assert.equal(await $('[data-newer]').isDisabled(),true);
+  await page.evaluate(()=>{window.outgoingCount=20;});
+  await nav('overview');
+  await checkText('[data-outgoing]',one);
+  assert.equal(await $('[data-pages]').isVisible(),false);
+  await page.evaluate(()=>{window.outgoingCount=0;});
   stage('IPI request from a PNG and bad chain rejection');
   await nav('receive-card');
   await $('#request-amount input').fill(one);
