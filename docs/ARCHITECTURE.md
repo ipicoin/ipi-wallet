@@ -28,13 +28,16 @@ constructs every request. It checks the public wallet session again
 before returning a balance. No endpoint, RPC method, transaction bytes
 or arbitrary signing payload comes from the asset picker.
 
-The [native selector](../electron/native-coins.ts) accepts four IDs and an
-optional uint32 destination tag only for XRP. The main process derives a
-network address from the selected card profile's public key and rechecks
-the selection on execution. [XRP](XRP.md), [TRON](TRON.md) and
-[Litecoin](LTC-DOGE.md) use the Ethereum profile. Dogecoin uses the
-Bitcoin profile. This keeps Bitcoin and Litecoin P2WPKH scripts on
-different keys. An external address lookup cannot supply a sender.
+The [native selector](../electron/native-coins.ts) accepts a registered
+network ID. XRP supports an optional uint32 destination tag. The
+[44 Cosmos SDK networks](COSMOS-NETWORKS.md) support an optional public
+memo. The main process derives a network address from the selected card
+profile's public key and rechecks the full selection on execution.
+[XRP](XRP.md), [TRON](TRON.md), [Litecoin](LTC-DOGE.md), [Dash](DASH.md)
+and Cosmos SDK use the Ethereum profile. Dogecoin uses the Bitcoin profile.
+This keeps the two supported P2WPKH scripts on different keys and separates
+the two legacy P2PKH signers. Bitcoin uses its dedicated mainnet path even
+when opened through the catalogue. External lookups cannot supply a sender.
 
 Three capabilities must be evaluated separately for each network.
 

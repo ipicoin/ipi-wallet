@@ -4,15 +4,14 @@ This repository is an unaudited laboratory prototype. Do not use it to protect
 material value.
 
 - IPI runs on `ipi-testnet-1`.
-- Mainnet transaction previews are available. The main process refuses real
-  ETH and BTC signing unless launched with `IPI_WALLET_MAINNET_SEND=1`.
-  Listed ERC-20s and other supported EVM networks require the additional
-  `IPI_WALLET_MULTICHAIN_SEND=1` switch. XRP, TRX, LTC and DOGE require
-  `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_NATIVE_SEND=1`. All default
-  to off. [Offline card tests](docs/NATIVE-CARD-TEST.md) do not establish
-  live-chain readiness.
-- The Ethereum key controls EVM assets, XRP, TRX and LTC. The Bitcoin
-  key also controls DOGE. Verify the network, destination tag if applicable,
+- All mainnet signing requires `IPI_WALLET_MAINNET_SEND=1`. Listed ERC-20s
+  and additional EVM networks also require `IPI_WALLET_MULTICHAIN_SEND=1`.
+  XRP, TRX, LTC, DOGE and DASH require `IPI_WALLET_NATIVE_SEND=1`. Cosmos
+  SDK transfers require `IPI_WALLET_COSMOS_SEND=1`. All default to off.
+  See [provider requirements](docs/PAYMENTS.md#mainnet-payments).
+  [Offline card tests](docs/NATIVE-CARD-TEST.md) do not establish live-chain readiness.
+- The Ethereum key controls EVM, Cosmos SDK, XRP, TRX, LTC and DASH.
+  The Bitcoin key also controls DOGE. Verify the network, tag or public memo,
   contract, recipient, amount and native fee independently. Avoid funding
   accounts on networks where spending is unavailable. External watch
   addresses give no signing rights.

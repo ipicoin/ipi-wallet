@@ -69,52 +69,54 @@ approval. The main process checks the network and spend state again, calls
 the card for one digest, verifies the normalized signature locally and constructs
 the final transaction. Changing cards or locking invalidates the plan.
 
-The native BTC and Ethereum ETH paths require `IPI_WALLET_MAINNET_SEND=1`.
-Other eligible EVM assets additionally require `IPI_WALLET_MULTICHAIN_SEND=1`.
-XRP, TRX, LTC and DOGE require `IPI_WALLET_MAINNET_SEND=1` and
-`IPI_WALLET_NATIVE_SEND=1`. LTC and DOGE also require a BlockCypher token
-to enable signing and submission. All switches default to off. The selector, sender,
-profile and credential salt must agree at execution. The renderer cannot
-authorize an altcoin by omitting the selector.
+All mainnet payments require `IPI_WALLET_MAINNET_SEND=1`. BTC and
+native ETH on Ethereum need no additional switch. Other assets also
+require their [launch settings](../.env.example).
 
-| Chain | Transaction | Maximum price in gwei | Priority range in gwei |
-| --- | --- | ---: | --- |
-| Ethereum 1 | EIP-1559 | 100 | Positive through 5 |
-| Polygon PoS 137 | EIP-1559 | 500 | 25–150 |
-| Avalanche C-Chain 43114 | EIP-1559 | 150 | Positive through 10 |
-| Gnosis 100 | EIP-1559 | 100 | Positive through 5 |
-| BNB Smart Chain 56 | EIP-155 | 10 | Uses the gas price |
+| Transfers | Additional setting |
+| --- | --- |
+| Listed ERC-20s and other eligible EVM networks | `IPI_WALLET_MULTICHAIN_SEND=1` |
+| XRP, TRX, LTC, DOGE and DASH | `IPI_WALLET_NATIVE_SEND=1`. The last three also require `IPI_WALLET_BLOCKCYPHER_TOKEN` to sign and submit. |
+| Cosmos SDK bank payments | `IPI_WALLET_COSMOS_SEND=1` |
 
-These are [Wallet limits](../electron/evm-fees.ts). For
-[EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) the quote includes twice
-the next base fee plus priority. On [Polygon](https://docs.polygon.technology/tools/gas/polygon-gas-station/)
-only the extra headroom can shrink under the cap. The base fee plus priority
-must fit. BNB uses a chain-bound [legacy signature](https://eips.ethereum.org/EIPS/eip-155)
-and a quoted gas price. Other networks stay read-only pending verification
-of the entire debit, including any [additional L2 fees](https://docs.optimism.io/op-stack/transactions/fees).
+All switches default to off. The selector, sender, profile and credential
+salt must agree at execution. The renderer cannot authorize an altcoin by
+omitting the selector.
+
+The [EVM fee table](EVM-NETWORKS.md#transfer-coverage) lists the 18
+eligible networks, local gas caps, special account checks and supported
+rollups. The [fee policy](../electron/evm-fees.ts) checks quotes for both
+[EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) and chain-bound
+[legacy signatures](https://eips.ethereum.org/EIPS/eip-155).
 
 - EVM requests check the chain ID before disclosing the sender. Both
   sender and recipient must have empty code at latest and pending state.
   Wallet excludes low addresses and the [Coreth precompile ranges](https://github.com/ava-labs/coreth/blob/master/precompile/modules/registerer.go)
-  on Avalanche. Native transfers use empty data and 21,000 gas. Outside
-  Ethereum the estimate must match. Pending nonces are rejected. Wallet
-  derives the recovery bit by matching the sender.
+  on Avalanche. Native transfers use empty data and 21,000 gas except on
+  Arbitrum One and Etherlink, where gas also covers publication. Pending
+  nonces are rejected. Wallet derives the recovery bit by matching the sender.
 - [Listed ERC-20 transfers](TOKENS.md) have zero native value and fixed
   `transfer(address,uint256)` calldata. The contract, precision, balance
   and simulation are checked before review and again before signing.
   Only ABI true is accepted, with an empty response allowed for the
   [original Ethereum USDT contract](https://tether.to/en/supported-protocols/).
   A false return always blocks signing. The gas limit includes a 25%
-  margin rounded up and cannot exceed 150,000. The reviewed native
-  maximum is displayed separately from the token amount.
+  margin rounded up and cannot exceed 150,000 except under the
+  [rollup limits](EVM-NETWORKS.md#fees-on-supported-rollups) for Arbitrum
+  One and Etherlink. The native maximum is shown separately from the token amount.
 - BTC uses [BIP-143](https://bips.dev/143/) with SIGHASH_ALL. It requires a
   mempool.space-compatible Esplora service and verifies the mainnet genesis
   hash, funding transaction ID, amount, script and unspent status. One
   confirmed P2WPKH input must cover the amount and fee. Change can only go
   to the same card. The wallet supports 1–100 sat/vB, a minimum output of
   546 sat and budgets 110 or 141 vbytes for one or two outputs.
-- [LTC and DOGE](LTC-DOGE.md) verify a confirmed funding transaction and
-  use one input. Litecoin uses native SegWit and Dogecoin uses legacy P2PKH.
+- [LTC and DOGE](LTC-DOGE.md) and [DASH](DASH.md) verify one confirmed
+  input. LTC uses native SegWit. DOGE and DASH use legacy P2PKH.
+- [Cosmos SDK](COSMOS-NETWORKS.md) transfers use one native bank message.
+  Check the chain ID and any public memo. A simulation estimates gas.
+  Before signing, Wallet rechecks the chain, account number, sequence,
+  balance, block height and gas. The transaction expires 60 blocks after
+  the first observed height. The simulation includes the proposed memo.
 - [XRP](XRP.md) binds both accounts, destination tag if present, sender
   sequence, fee, reserves and last eligible ledger to a direct Payment.
 - [TRX](TRON.md) checks both accounts, sender permissions and a solidified
@@ -125,6 +127,7 @@ A successful RPC submission is an acknowledgement. Independently check the
 locally calculated hash for confirmation. A timeout or mismatched response
 is ambiguous. Wallet never retries submission. Within one session it blocks
 reuse of an EVM nonce across assets on the same chain, a funding outpoint
-across BTC, LTC and DOGE, or an XRP account sequence. For TRX it guards
+across BTC, LTC, DOGE and DASH, an XRP account sequence or a Cosmos SDK
+sequence on the same chain and account. For TRX it guards
 against the same sender, recipient and amount. Switching cards or restarting
 clears this guard. Before retrying, verify the original result externally.

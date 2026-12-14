@@ -15,16 +15,17 @@ hash** places it on the system clipboard, where it may outlive the session.
 
 Browsing and searching the asset catalogue happens locally. The existing
 IPI, Ethereum and Bitcoin refreshes continue separately. **Check balance**
-contacts the selected [EVM provider](EVM-NETWORKS.md) or [public address
-provider](WATCH-NETWORKS.md). That service can see the public address,
+contacts the selected [EVM provider](EVM-NETWORKS.md), Bitcoin provider or
+[public address provider](WATCH-NETWORKS.md). That service can see the public address,
 time, IP address and any queried contract. EVM addresses repeat across
 chains. Providers can link those accounts or associate a watch address
 with your other requests, regardless of who controls it.
 
-The same Ethereum public key also yields the XRP, TRX and LTC card
-addresses. The Bitcoin key yields DOGE. In particular, a TRON address
-reveals the Ethereum address bytes. Other links may become apparent when
-a transaction exposes a public key. Wallet generates address QR codes
+The Ethereum public key also yields the XRP, TRX, LTC, DASH and
+[Cosmos SDK](COSMOS-NETWORKS.md) card addresses. The Bitcoin key yields DOGE.
+A TRON address reveals the Ethereum address bytes. The supported Cosmos
+SDK address formats encode the same 20 bytes under different prefixes.
+A public address on one of these chains can reveal the others. Wallet generates address QR codes
 locally. **Copy address** places the public address on the system clipboard,
 which may retain it after logout. **Check SPL tokens** discloses the
 Solana owner to the provider for both token programs.
@@ -72,8 +73,11 @@ sender, candidate transaction ID and input index to the Esplora provider.
 Providers can associate lookups with the device's network address.
 
 [XRP](XRP.md) and [TRON](TRON.md) previews disclose both parties to their
-respective providers. [Litecoin and Dogecoin](LTC-DOGE.md) previews
-disclose the sender and funding details to BlockCypher. Submission sends
+respective providers. [Cosmos SDK](COSMOS-NETWORKS.md) simulation sends
+both addresses, the public key, amount, fee and any memo to the REST provider
+before signing. Never put sensitive information in a memo. [Litecoin and
+Dogecoin](LTC-DOGE.md) and [Dash](DASH.md) previews disclose the sender
+and funding details to BlockCypher. Submission sends
 the signed transaction to the provider. The optional BlockCypher token
 goes in the HTTPS query string only for submission and can appear in
 provider logs. Keep it private.

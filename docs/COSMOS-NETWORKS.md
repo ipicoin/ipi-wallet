@@ -103,10 +103,20 @@ the pinned rate.
 For each network, a successful public bank transfer showed a single direct
 secp256k1 signer and native payment and fee. The compressed public key reproduced
 the sender's address payload. The same host returned a matching BaseAccount and
-native balance for that public sender. This check used existing public records
-without sending user addresses, simulating payments or broadcasting transactions.
-Providers can independently restrict simulation and broadcast.
+native balance for that public sender.
 
-Run `npx vitest run electron/watch-networks.test.ts` for offline checks of the
-registry and balance reader. The fixtures cover wrong chains, malformed
-addresses, exact denominations and integer precision through 256 bits.
+A separate check sent unsigned test payments to each REST simulation endpoint.
+All 44 returned errors consistent with missing or unfunded synthetic accounts.
+This confirms that the requests reached the simulators. A funded simulation
+and live broadcast remain unverified. No user address or card was involved.
+
+In the offline interoperability check, [Cosmos SDK for Go v0.53.6](https://github.com/cosmos/cosmos-sdk/tree/v0.53.6)
+decoded and verified two synthetic transactions per network, including
+an account with a number and sequence above the safe JavaScript integer
+range. All 88 signatures verified with their original sign documents and
+failed with either a changed chain ID or a changed account number.
+
+Run `npx vitest run electron/native-cosmos.test.ts electron/watch-networks.test.ts`
+for offline checks of the local registry, balance reader and transfer builder.
+The fixtures cover wrong chains, malformed addresses, denominations, gas and
+balance limits, signing and uncertain submissions.
