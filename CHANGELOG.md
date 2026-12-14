@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add Networks & tokens with 35 EVM networks, 190 ERC-20 entries, custom
+  contract balance checks and 38 external address readers. Keep recent
+  balance checks in the current view only.
+- Preview native transfers and eligible listed ERC-20s on five EVM networks.
+  Require a second launch switch to sign newly supported assets.
+
 - Add optional 30-day encrypted recovery for pending IPI transfers and Checkout
   purchases, including read-only status checks after restart.
 - Compare public hash lookup results with the original personal transfer.
@@ -16,7 +22,7 @@
 - Add incoming IPI payments, per-account contacts and QR amount requests.
 - Verify Checkout V2 terminal messages, ownership, replay status and settlement.
 - Add ETH and BTC fee previews and explicit opt-in mainnet signing with one
-  isolated card profile per network.
+  card profile for Bitcoin and another for Ethereum.
 - Update Electron to 44.12.2, refresh the build toolchain and resolve the
   pinned Electron binary during clean Linux packaging.
 - Show personal IPI transfer receipts for the current card session. Recheck

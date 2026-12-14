@@ -8,13 +8,44 @@ IPI Wallet is an Electron desktop application with three trust boundaries:
 3. `electron/card_bridge.py` is the narrow PC/SC adapter for IPI Java Card
    applets. Arguments are delivered over stdin, not process arguments.
 
-The application never generates or exports a private key. Each supported
-network uses an isolated card applet and key pair. The IPI Testnet adapter can
-build and broadcast `SIGN_MODE_DIRECT` transfers. ETH and BTC payments use
-separate main-process transaction builders with a launch-time signing gate.
+The application never generates or exports a private key. The three
+applets hold separate keys for IPI, Ethereum and Bitcoin. All supported
+EVM networks use the Ethereum profile and its public address. The IPI
+Testnet adapter can build and broadcast `SIGN_MODE_DIRECT` transfers.
+EVM and BTC payments use separate main-process transaction builders.
+The ETH/BTC launch switch alone cannot enable other EVM transfers.
 See [payment formats and checks](PAYMENTS.md) for the execution boundaries.
 Protocol v3 password recovery changes only the signing credential. The keys
 and addresses remain unchanged inside their applets.
+
+## Chain support
+
+The main process owns the [network records](EVM-NETWORKS.md), [token
+contracts](TOKENS.md) and [external address readers](WATCH-NETWORKS.md).
+IPC returns display fields and accepts a numeric EVM chain ID with a
+contract address or `null` for the native currency. The main process
+constructs every request. It checks the public wallet session again
+before returning a balance. No endpoint, RPC method, transaction bytes
+or arbitrary signing payload comes from the asset picker.
+
+Three capabilities must be evaluated separately for each network.
+
+1. Reading a public address requires its encoding rules, provider, network
+   identification and units. A new watch adapter has no signing path.
+2. Creating a card-controlled account requires a compatible key and a
+   reviewed account mapping. The existing Ethereum key can be used on
+   compatible EVM networks. Reuse makes those accounts publicly linkable.
+3. Signing requires an approved profile, transaction encoding, replay
+   protection, fee and spend checks, local verification and review UI.
+   A matching curve alone is insufficient. For example, [XRPL supports
+   secp256k1](https://xrpl.org/docs/concepts/accounts/cryptographic-keys)
+   but requires its own transaction format and account policy.
+
+[Standard Solana transactions](https://solana.com/developers/docs/core/transactions)
+require Ed25519 signatures. The existing IPI applets use secp256k1 ECDSA.
+Card-backed SOL would require a compatible signer, provisioning and a
+Solana transaction builder. The viewer accepts public addresses only.
+There is no software key or seed phrase fallback.
 
 ## Wallet identity session
 
