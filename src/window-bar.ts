@@ -3,7 +3,10 @@ import { icon } from "./icons";
 export function windowBar(): string {
   const controls = window.ipiDesktop.windowControls;
   return `<header class="topbar">
-    <div class="brand"><span class="ipi-mark" aria-hidden="true"></span>IPI Wallet</div>
+    <div class="brand">
+      <img src="./ipi-wallet.png" width="38" height="38" alt="" draggable="false">
+      IPI Wallet
+    </div>
     <div class="window-drag">
       <div class="card-indicator">${icon("hardware")}<span id="card-status" role="status">Checking card</span></div>
     </div>
@@ -11,9 +14,6 @@ export function windowBar(): string {
       <button class="tool" id="refresh" title="Refresh network" aria-label="Refresh network">${icon("refresh")}</button>
       <button class="tool" id="theme-toggle" title="Change appearance" aria-label="Change appearance">
         ${icon("sun")}${icon("moon")}
-      </button>
-      <button id="wallet-home" title="Wallet overview" aria-label="Wallet overview">
-        <img src="./ipi-wallet.png" width="36" height="36" alt="" draggable="false">
       </button>
     </div>
     ${controls ? `<div class="window-controls" role="group" aria-label="Window controls">

@@ -302,9 +302,9 @@ try {
   assert.notEqual(initialThumb,'rgba(0, 0, 0, 0)');
   assert.equal(await page.getByRole('heading',{level:1,name:'Your wallet'}).count(),1);
   await take('overview');
-  await $('.content').evaluate(el=>{el.scrollTop=el.scrollHeight;});
-  await $('#wallet-home').click();
-  assert.equal(await $('.content').evaluate(el=>el.scrollTop),0);
+  assert.equal(await $('.topbar img').count(),1);
+  assert.equal(await $('.brand img').getAttribute('src'),'./ipi-wallet.png');
+  assert.equal(await $('.brand button, .top-actions img').count(),0);
   await $('#theme-toggle').click();
   assert.notEqual(await $('html').getAttribute('data-theme'),theme);
   assert.notEqual(await thumb(),initialThumb);
@@ -338,7 +338,7 @@ try {
   }
   await nav('hardware');
   await take('hardware');
-  await $('#wallet-home').click();
+  await nav('overview');
   assert.equal(await $('[aria-current=page]').getAttribute('data-view'),'overview');
   assert.ok(await $('.content').evaluate(el=>el.scrollTop===0 && el.scrollWidth===el.clientWidth));
   await page.setViewportSize({width:1440,height:920});
@@ -783,7 +783,7 @@ try {
   assert.equal(await $('#wallet-address, #copy-wallet').count(),0);
   await nav('receive-card');
   assert.equal(await $('#receive-qr, #copy-address').count(),0);
-  await $('#wallet-home').click();
+  await nav('overview');
   assert.equal(await $('#wallet-address, #copy-wallet').count(),0);
   await page.waitForFunction(()=>window.finishSwap);
   await page.evaluate(()=>window.finishSwap());

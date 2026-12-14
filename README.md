@@ -47,8 +47,8 @@ stalls with OpenSC and a card inserted, see the [reversible browser guard](docs/
 ## Set up a card
 
 Drag the title bar to move the window. The sun or moon switches between
-light and dark themes. The purple wallet icon in the upper right returns
-to **Overview**. You can browse **Networks & tokens** before connecting a card.
+light and dark themes. Select **Overview** in the sidebar to return to your
+accounts. You can browse **Networks & tokens** before connecting a card.
 
 Insert or tap an initialized card to open its session. In **Overview**, select
 IPI, ETH or BTC to see the full address, copy it or open **Receive** for a QR

@@ -1355,10 +1355,6 @@ document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((button) => bu
 document.querySelector("#refresh")!.addEventListener("click", () => void refreshNetwork());
 document.querySelector("#logout")!.addEventListener("click", () => void window.ipiDesktop.logout());
 document.querySelector("#dialog-close")!.addEventListener("click", () => initializationDialog.close());
-document.querySelector("#wallet-home")!.addEventListener("click", () => {
-  if (currentView() !== "overview") renderView("overview");
-  document.querySelector(".content")!.scrollTop = 0;
-});
 const toggleTheme = document.querySelector<HTMLButtonElement>("#theme-toggle")!;
 function updateThemeLabel() {
   toggleTheme.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";

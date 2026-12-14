@@ -22,11 +22,13 @@ try {
   const controls = page.locator("button[data-window-action]");
   assert.deepEqual(await controls.evaluateAll(buttons => buttons.map(button => button.dataset.windowAction).sort()),
     ["close", "maximize", "minimize"]);
-  for (const button of [...await controls.all(), page.locator("#wallet-home")]) {
+  for (const button of await controls.all()) {
     assert.ok(await button.isVisible());
     assert.equal(await button.evaluate(el => getComputedStyle(el).webkitAppRegion), "no-drag");
   }
-  assert.equal(await page.locator("#wallet-home img").evaluate(async image => {
+  assert.equal(await page.locator(".topbar img").count(), 1);
+  assert.equal(await page.locator(".brand").evaluate(el => getComputedStyle(el).webkitAppRegion), "drag");
+  assert.equal(await page.locator(".brand img").evaluate(async image => {
     await image.decode();
     return image.currentSrc;
   }), "ipi-wallet://desktop/ipi-wallet.png");
@@ -86,7 +88,7 @@ try {
   assert.equal(await page.locator("#asset-check").isDisabled(), true);
   await page.locator("#asset-card").click();
   assert.match(await page.locator("#view-root").innerText(), /Three isolated keys/);
-  await page.locator("#wallet-home").click();
+  await page.locator('[data-view="overview"]').click();
   await page.waitForSelector("#portfolio-send", { timeout: 4000 });
   console.log("Offline package test passed. Verified Debian checksum, wallet origin, title bar, IPC and mainnet signing gate.");
 } finally {

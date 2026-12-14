@@ -103,8 +103,8 @@ code { font-family: var(--mono); }
 }
 .brand {
   width: var(--sidebar);
-  padding-left: 24px;
-  gap: 12px;
+  padding-left: 22px;
+  gap: 10px;
   color: var(--ink);
   letter-spacing: -.035em;
   font-weight: 720;
@@ -137,11 +137,8 @@ code { font-family: var(--mono); }
 }
 .topbar button:hover { color: var(--ink); background: var(--panel-hover); }
 .topbar button:active { background: var(--accent-bg); }
-#wallet-home { margin-inline: 10px; }
-#wallet-home img { display: block; width: 100%; height: 100%; }
-#wallet-home:hover { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .window-controls { gap: 2px; }
-.window-controls::before { content: ""; height: 23px; width: 1px; margin-inline: 6px 10px; background: var(--line-strong); }
+.window-controls::before { content: ""; height: 23px; width: 1px; margin-inline: 12px 10px; background: var(--line-strong); }
 .window-controls button { border-radius: 8px; width: 38px; height: 32px; }
 .window-controls .glyph { width: 17px; height: 17px; }
 .topbar [data-window-action="close"]:hover { color: #fff; background: #c02d50; }
