@@ -361,6 +361,15 @@ try {
   await $('#assets [data-filter=evm]').click();
   assert.equal(await $('#assets [data-network]').count(),catalog.evm.length);
   await $('#assets [data-filter=all]').click();
+  await $('#network-search').fill('MissingCoin');
+  assert.equal(await $('#asset-transfer').count(),0);
+  for (const [chainId,symbol] of [[1,'USDT'],[8453,'USDC'],[43114,'USDe']]) {
+    const token = catalog.tokens.find(t => t.chainId === chainId && t.symbol === symbol);
+    await $('#network-search').fill(symbol);
+    await $('[data-network="evm-'+chainId+'"]').click();
+    assert.equal(await $('#asset-currency').inputValue(),token.contract);
+    await checkText('[data-network-details]',token.contract);
+  }
   await $('#network-search').fill(usdc.contract);
   await $('[data-network="evm-137"]').click();
   assert.equal(await $('#asset-currency').inputValue(),usdc.contract);

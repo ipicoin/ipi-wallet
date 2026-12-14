@@ -86,7 +86,7 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
     const tokens = evm ? tokensFor(catalog, network) : [];
     const preset = tokens.find(t => t.contract === selected);
     const custom = evm && selected === "custom";
-    const payable = evm && network.transfers && !custom;
+    const payable = evm && network.transfers && (selected === "native" || !!preset);
     const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
     panel.innerHTML = `
       <div class="network-heading"><h2>${html(network.name)}</h2>
@@ -99,7 +99,8 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
       ${evm ? `<div class="network-address"><span>Card address · Ethereum profile</span>
         <code>${html(address ?? "Initialize your Ethereum card profile first.")}</code></div>
         <p>The same public address links your activity across EVM networks.</p>
-        ${payable ? "" : '<p class="asset-caution">Balance only. Wallet cannot send this asset. Avoid deposits.</p>'}`
+        ${payable ? '<p class="asset-caution" data-enabled>Check transfer availability before receiving funds.</p>'
+        : '<p class="asset-caution">Balance only. Wallet cannot send this asset. Avoid deposits.</p>'}`
         : `<p>Check an existing ${html(network.symbol)} account. Your card cannot create or sign for this address.</p>
         <label>Public address<input id="watch-address" spellcheck="false" placeholder="${html(network.exampleHint)}" maxlength="128" required></label>
         <p class="asset-caution">Only paste a public address. Never enter private keys or recovery words.</p>`}
@@ -121,7 +122,23 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
       panel.querySelector("select")?.focus();
     };
     const transfer = form.querySelector<HTMLButtonElement>("#asset-transfer");
-    if (transfer && payable) transfer.onclick = () => openTransfer(currency(network, preset));
+    if (transfer && payable) {
+      const asset = currency(network, preset);
+      transfer.onclick = () => openTransfer(asset);
+      const mode = form.querySelector<HTMLElement>("[data-enabled]")!;
+      void window.ipiDesktop.payments.mainnetEnabled({ chainId: asset.chainId, contract: asset.contract })
+        .then(enabled => {
+          if (!form.isConnected) return;
+          if (!enabled) {
+            mode.textContent = "Preview only. Sending this asset is disabled on this installation.";
+            transfer.textContent = "Preview transfer →";
+          } else if (!connected) {
+            mode.textContent = "Connect the matching card to prepare a transfer.";
+          } else {
+            mode.textContent = "Real funds. Verify the network and asset before transferring.";
+          }
+        }).catch(() => { mode.textContent = "Transfer status unavailable. Avoid deposits."; });
+    }
     let version = 0;
     if (field) {
       field.value = input;
@@ -187,18 +204,22 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
     const search = root.querySelector<HTMLInputElement>("#network-search")!;
     const list = root.querySelector<HTMLElement>(".network-list")!;
     const filters = root.querySelectorAll<HTMLButtonElement>("[data-filter]");
-    function draw() {
+    function draw(changed = false) {
       filters.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.filter === filter)));
       const term = query.trim().toLowerCase();
       list.replaceChildren();
+      let matchesCurrent = false;
       for (const network of networks) {
         const evm = "chainId" in network;
         if (filter !== "all" && filter !== (evm ? "evm" : "watch")) continue;
         const label = [network.name, network.symbol, evm ? String(network.chainId) : network.id];
         const match = label.some(value => value.toLowerCase().includes(term));
-        const token = evm && !match ? tokensFor(catalog, network).find(t =>
-          t.symbol.toLowerCase().includes(term) || t.contract.toLowerCase() === term) : undefined;
+        const exact = label.some(value => value.toLowerCase() === term);
+        const tokens = term && evm && !exact ? tokensFor(catalog, network) : [];
+        const token = tokens.find(t => t.symbol.toLowerCase() === term || t.contract.toLowerCase() === term)
+          ?? (match ? undefined : tokens.find(t => t.symbol.toLowerCase().includes(term)));
         if (!match && !token) continue;
+        if (chosen === network && (!token || token.contract === selected)) matchesCurrent = true;
         const button = document.createElement("button");
         button.dataset.network = key(network);
         button.setAttribute("aria-pressed", String(chosen === network));
@@ -213,12 +234,18 @@ export async function bindAssets(root: HTMLElement, owner: string, profile: Chai
         };
         list.append(button);
       }
-      if (!list.childElementCount) list.textContent = "No matching networks.";
+      const first = list.querySelector("button");
+      if (!first) {
+        list.textContent = "No matching networks.";
+        root.querySelector("[data-network-details]")!.textContent = "Try another name, ticker or chain ID.";
+      } else if (changed && (!matchesCurrent || !root.querySelector("#asset-check"))) {
+        first.click();
+      }
     }
     search.value = query;
-    search.oninput = () => { query = search.value; draw(); };
+    search.oninput = () => { query = search.value; draw(true); };
     filters.forEach(button => {
-      button.onclick = () => { filter = button.dataset.filter!; draw(); };
+      button.onclick = () => { filter = button.dataset.filter!; draw(true); };
     });
     draw();
     details(input);
