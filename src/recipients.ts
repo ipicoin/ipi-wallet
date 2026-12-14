@@ -128,7 +128,7 @@ async function openCard(
       <h2>Encrypted contacts</h2>
       <p>Keep up to ${limit} recipients on this IPI Card. The local address book stays separate.</p>
       <p>Insert your card into a trusted contact reader and leave it in place while using Contacts.</p>
-      <p class="book-warning"><strong>No password recovery.</strong> The Card Password and Recovery Password cannot restore access to contacts.</p>
+      <p class="book-warning"><strong>No password recovery.</strong> Ten consecutive failed attempts permanently block contacts. The Card Password and Recovery Password cannot restore them.</p>
     </section>
     <form class="form-panel" id="card-contact-auth" autocomplete="off">
       <h3>${setup ? "Set up card contacts" : "Unlock card contacts"}</h3>
@@ -208,7 +208,7 @@ function renderBook(panel: HTMLElement, send: OpenSend, book: Book): void {
     ${book.lock ? '<button type="button" class="button secondary" id="book-lock">Lock contacts</button>' : ""}
   </div>
   <p class="book-storage">${book.lock
-    ? "Card contacts lock when you leave this page. Select Send here to use an address."
+    ? "Contacts lock when you leave this page or 3 minutes after opening or saving. Select Send to use an address."
     : "These names and addresses are saved unencrypted on this computer for this IPI account."}</p>
   <div class="send-layout recipients-layout">
   <section class="book"><h2>Saved recipients</h2>
@@ -263,6 +263,7 @@ function renderBook(panel: HTMLElement, send: OpenSend, book: Book): void {
   async function change(operation: () => Promise<Contact[]>, message: string): Promise<void> {
     if (busy || !form.isConnected) return;
     busy = submit.disabled = true;
+    form.setAttribute("aria-busy", "true");
     try {
       const updated = await operation();
       if (!form.isConnected) return;
@@ -273,7 +274,7 @@ function renderBook(panel: HTMLElement, send: OpenSend, book: Book): void {
       render();
     } catch (error) {
       feedback.textContent = paymentError(error);
-    } finally { busy = false; updateCapacity(); }
+    } finally { form.removeAttribute("aria-busy"); busy = false; updateCapacity(); }
   }
   search.addEventListener("input", () => { removing = undefined; render(); });
   list.addEventListener("click", event => {

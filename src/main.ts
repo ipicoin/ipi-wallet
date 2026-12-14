@@ -1407,7 +1407,16 @@ window.addEventListener("blur", () => {
   for (const input of document.querySelectorAll<HTMLInputElement>('.authorize-payment input[type="password"], #inline-unlock input, #contacts-view input[type="password"]')) input.value = "";
 });
 window.ipiDesktop.cardContacts?.onLocked(() => {
-  if (!checkingCard && currentView() === "contacts" && document.querySelector('#contacts-view[data-storage="card"]')) renderView("contacts");
+  if (checkingCard || currentView() !== "contacts" || !document.querySelector('#contacts-view[data-storage="card"]')) return;
+  const writing = document.querySelector('#edit-contact[aria-busy="true"]');
+  renderView("contacts");
+  if (writing) {
+    const warning = document.createElement("p");
+    warning.className = "book-warning";
+    warning.setAttribute("role", "alert");
+    warning.textContent = "Contacts locked during a change. Unlock and check the card before trying again.";
+    document.querySelector("#contacts-view")?.prepend(warning);
+  }
 });
 window.ipiDesktop.onSecurityLocked(() => {
   account = { ...account, unlocked: false };

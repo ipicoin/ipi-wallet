@@ -128,6 +128,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       guard(owner===sender,'wrong card contacts owner');
       if(bookMock.state==='error') throw new Error('Offline reader');
       const {state,contactless,tries}=bookMock;
+      if(contactless) return {state:'contactless',contactless:true};
       return state==='missing'?{state}:{state,salt:contactSalt,contactless,tries,revision:0};
     },
     initialize:async(owner,salt,credential,ipi,ipiSalt)=>{
@@ -153,6 +154,10 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     },
     save:async(owner,session,item)=>{
       checkSession(owner,session);
+      if(bookMock.interruptWrite) {
+        window.expireBook();
+        throw new Error('Simulated interrupted write');
+      }
       bookMock.writes++;
       if(item.id) Object.assign(bookMock.rows.find(row=>row.id===item.id),item);
       else {
@@ -606,8 +611,10 @@ try {
   assert.equal(await $('#edit-contact button.primary').isDisabled(),true);
   await $('[data-id="card-1"] [data-action=edit]').click();
   assert.equal(await $('#edit-contact button.primary').isEnabled(),true);
-  await page.evaluate(()=>window.expireBook());
+  await page.evaluate(()=>{window.bookMock.interruptWrite=true;});
+  await $('#edit-contact button.primary').click();
   await $('#book-password').waitFor();
+  await checkText('#contacts-view > [role=alert]','check the card before trying again');
   assert.equal(await $('#book-list,#edit-contact').count(),0);
   const previousUnlocks=await page.evaluate(()=>{
     const form=document.querySelector('#card-contact-auth');
