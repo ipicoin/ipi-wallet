@@ -7,9 +7,12 @@ material value.
 - Mainnet transaction previews are available. The main process refuses real
   ETH and BTC signing unless launched with `IPI_WALLET_MAINNET_SEND=1`.
   Listed ERC-20s and other supported EVM networks require the additional
-  `IPI_WALLET_MULTICHAIN_SEND=1` switch. Both switches default to off.
-  Software tests do not establish hardware or live-chain readiness.
-- One Ethereum card key controls all EVM assets. Verify the chain ID,
+  `IPI_WALLET_MULTICHAIN_SEND=1` switch. XRP, TRX, LTC and DOGE require
+  `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_NATIVE_SEND=1`. All default
+  to off. [Offline card tests](docs/NATIVE-CARD-TEST.md) do not establish
+  live-chain readiness.
+- The Ethereum key controls EVM assets, XRP, TRX and LTC. The Bitcoin
+  key also controls DOGE. Verify the network, destination tag if applicable,
   contract, recipient, amount and native fee independently. Avoid funding
   accounts on networks where spending is unavailable. External watch
   addresses give no signing rights.

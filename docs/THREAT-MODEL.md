@@ -62,6 +62,15 @@ cannot authorize a transaction. The renderer can request checks of public
 addresses on known networks, so a compromised renderer could disclose
 addresses to multiple providers.
 
+The Ethereum key also controls XRP, TRX and LTC. DOGE shares the Bitcoin
+key. A compromised profile exposes all its networks. BTC and LTC use
+different keys because their supported SegWit signing formats overlap
+and omit a chain ID. DOGE uses a legacy script and digest. An authenticated
+card signature alone does not identify a network. Wallet verifies each
+funding outpoint against the transaction bytes. Providers still control
+the reported spend state and account data. Check [XRP tags](XRP.md)
+independently and allow for changes in [TRON bandwidth costs](TRON.md).
+
 The card remains the key boundary, but it has no trusted display. A fully
 compromised host can misrepresent intent before signing; independent review,
 transaction policy and a future trusted confirmation device are required for

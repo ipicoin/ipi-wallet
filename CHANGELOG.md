@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add XRP, TRX, LTC and DOGE card addresses, receiving QR codes, transaction
+  previews and separately gated payments. Record the [offline hardware
+  checks](docs/NATIVE-CARD-TEST.md) and profile sharing.
+- Add public SPL and Token-2022 balances by mint. Solana stays read-only.
+- Filter the network catalogue by transfer preview support.
+
 - Add Networks & tokens with 35 EVM networks, 190 ERC-20 entries, custom
   contract balance checks and 38 external address readers. Keep recent
   balance checks in the current view only.

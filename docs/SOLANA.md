@@ -10,6 +10,18 @@ Wallet can observe SOL and token balances without holding a Solana key.
 require Ed25519. The current IPI payment profiles sign with secp256k1 ECDSA.
 This reader cannot create a Solana key, authorize a payment or recover funds.
 
+Both signing schemes use elliptic curves. The deployed payment applets
+accept a 32-byte precomputed digest for ECDSA. Solana requires Ed25519
+over the serialized transaction message. Changing the address encoding
+or sending that digest to the existing applet cannot produce this signature.
+
+The local Java Card 3.0.5 build API has no Ed25519 signature selection.
+[Java Card 3.2](https://docs.oracle.com/en/java/javacard/3.2/jcapi/api_classic/javacard/security/Signature.html#SIG_CIPHER_EDDSA_ED25519)
+defines one. That alone says nothing about a particular chip's implementation.
+Card custody would require verifying support on the target, generating
+and isolating a new key there, and testing full-message signing with a
+Solana transaction builder. The current reader never asks for a seed.
+
 ## Token discovery
 
 The [reader](../electron/solana-tokens.ts) first checks the mainnet

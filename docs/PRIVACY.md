@@ -21,6 +21,14 @@ time, IP address and any queried contract. EVM addresses repeat across
 chains. Providers can link those accounts or associate a watch address
 with your other requests, regardless of who controls it.
 
+The same Ethereum public key also yields the XRP, TRX and LTC card
+addresses. The Bitcoin key yields DOGE. In particular, a TRON address
+reveals the Ethereum address bytes. Other links may become apparent when
+a transaction exposes a public key. Wallet generates address QR codes
+locally. **Copy address** places the public address on the system clipboard,
+which may retain it after logout. **Check SPL tokens** discloses the
+Solana owner to the provider for both token programs.
+
 **Recent checks** keeps up to 20 results, including the public addresses,
 in the active page. **Clear all** removes the list. Leaving the view or
 switching cards discards it. These results and custom contracts stay out
@@ -62,6 +70,13 @@ and intended recipient to the RPC provider. Gas estimation and token
 simulation can also disclose the amount and contract. Bitcoin previews disclose the
 sender, candidate transaction ID and input index to the Esplora provider.
 Providers can associate lookups with the device's network address.
+
+[XRP](XRP.md) and [TRON](TRON.md) previews disclose both parties to their
+respective providers. [Litecoin and Dogecoin](LTC-DOGE.md) previews
+disclose the sender and funding details to BlockCypher. Submission sends
+the signed transaction to the provider. The optional BlockCypher token
+goes in the HTTPS query string only for submission and can appear in
+provider logs. Keep it private.
 
 Wallet saves contacts as unencrypted JSON in its Electron user-data directory,
 under `contacts/<sha256(ipi-address)>.json`. Files use mode 0600. A separate
