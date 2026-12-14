@@ -1974,7 +1974,7 @@ function createWindow(): void {
     frame: false,
     resizable: true,
     backgroundColor: "#100f19",
-    title: "IPI Wallet — Testnet",
+    title: "IPI Wallet",
     icon: appIconPath,
     show: false,
     webPreferences: {

@@ -207,7 +207,6 @@ code { font-family: var(--mono); }
 .page-heading { margin-bottom: 24px; }
 .page-heading h1 { margin: 0; font-size: 32px; letter-spacing: -.035em; line-height: 1.18; }
 .page-heading p { color: var(--muted); margin: 8px 0 0; line-height: 1.5; font-size: 14px; }
-.overview-layout .page-heading { display: none; }
 @media (max-width: 1190px) {
   :root { --sidebar: 222px; --gutter: 24px; }
   .sidebar { padding-inline: 10px; }

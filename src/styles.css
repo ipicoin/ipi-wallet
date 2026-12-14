@@ -196,7 +196,7 @@ dialog form { position: relative; padding: 34px; }dialog h2 { margin: 18px 0 9px
 
 /* Payments, address book and receipt controls share the existing card layout. */
 [hidden] { display: none !important; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.overview-layout .page-heading, .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 #incoming-payments { margin-top: 20px; }
 #incoming-payments > summary, #transfer-lookup > summary, [data-recovery] summary, .send-locked summary { color: var(--accent); font-weight: 650; cursor: pointer; font-size: 14px; padding-block: 8px; }
 #incoming-payments > summary:focus-visible, #transfer-lookup :focus-visible, [data-recovery] :focus-visible, .send-locked summary:focus-visible, .inline-actions :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
