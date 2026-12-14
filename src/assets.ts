@@ -1,4 +1,5 @@
 import "./assets.css";
+import { icon } from "./icons";
 import QRCode from "qrcode";
 import { NATIVE_COINS, type NativeCoin, type NativeAddresses } from "../electron/native-coins";
 import type { AssetCatalog, EvmCurrency } from "../electron/evm-types";
@@ -152,7 +153,7 @@ export async function bindAssets(
     const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
     panel.innerHTML = `
       <div class="network-heading"><h2>${html(network.name)}</h2>
-      <span class="tag">${evm ? "CHAIN ID " + network.chainId : profile ? "CARD ACCOUNT" : "WATCH ONLY"}</span></div>
+      <span class="tag">MAINNET · ${evm ? "CHAIN ID " + network.chainId : profile ? "CARD ACCOUNT" : "WATCH ONLY"}</span></div>
       <form autocomplete="off">
       ${evm ? assetPicker(network, tokens, selected) : coin ? `<label>Account<select id="native-mode">
         <option value="native" ${card ? "selected" : ""}>My card · ${html(coin.symbol)}</option>
@@ -166,8 +167,8 @@ export async function bindAssets(
           ${address ? `<div class="native-tools">
             <button type="button" class="text-button" id="native-copy">Copy address</button>
             <button type="button" class="text-button" id="native-show" aria-expanded="false">Show QR</button>
-          </div><div class="native-qr" hidden><canvas role="img" aria-label="${html(network.name)} card address"></canvas>
-            <p>${html(network.name)} · Address only. Confirm the network independently before use.</p></div>` : ""}</div>
+          </div><div class="native-qr" hidden><canvas role="img" aria-label="${html(network.name)} mainnet card address"></canvas>
+            <p>${html(network.name)} Mainnet · Address only. Confirm the network independently before use.</p></div>` : ""}</div>
           ${card ? `<p>${html(card.instructions)}</p>` : network === bitcoin
             ? "<p>Use Bitcoin Mainnet. Transfers require one confirmed input and a native SegWit recipient.</p>" : ""}
           ${payable ? '<p class="asset-caution" role="status" data-enabled>Check transfer availability before receiving funds.</p>'
@@ -336,7 +337,9 @@ export async function bindAssets(
 
   function explore(input = "") {
     root.innerHTML = `<div class="network-layout"><section class="form-panel network-browser">
-      <label>Find a network or token<input type="search" id="network-search" autocomplete="off" spellcheck="false" placeholder="Name, symbol, chain ID or contract"></label>
+      <label>Find a network or token
+        <span class="network-search-field">${icon("search")}<input type="search" id="network-search" autocomplete="off" spellcheck="false" placeholder="Name, ticker or ID" title="Search by name, symbol, chain ID or contract"></span>
+      </label>
       <div class="network-filters" role="group" aria-label="Filter networks">
         <button data-filter="all">All ${networks.length}</button>
         <button data-filter="preview" title="Card accounts with transfer previews">Card ${previews}</button>
@@ -344,7 +347,7 @@ export async function bindAssets(
         <button data-filter="watch" title="Check external public addresses">Watch ${catalog.watch.length}</button>
       </div>
       <div class="network-count" role="status"></div>
-      <div class="network-list" aria-label="Networks"></div>
+      <div class="network-list" role="group" aria-label="Networks"></div>
       </section>
       <div><section class="form-panel" data-network-details></section>
       <section data-snapshots hidden></section></div></div>`;

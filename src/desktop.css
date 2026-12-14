@@ -187,7 +187,7 @@ code { font-family: var(--mono); }
 .network-card small { display: block; margin: 6px 0 0 19px; color: var(--faint); font-size: 12px; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
 .live-dot.offline { background: var(--bad); }
-.sidebar-links { display: flex; justify-content: space-between; padding-inline: 9px; }
+.sidebar-links { display: flex; flex-wrap: wrap; justify-content: space-between; padding-inline: 9px; }
 .sidebar-links button, .text-button { color: var(--muted); background: none; border: none; font-size: 13px; font-weight: 550; }
 .sidebar-links button { display: flex; gap: 5px; align-items: center; padding: 8px 4px; font-size: 12px; }
 .sidebar-links .glyph { width: 14px; height: 14px; }
@@ -231,4 +231,52 @@ code { font-family: var(--mono); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* The open picker otherwise lives in a separate, system-styled popup.
+   Keep the real select for keyboard navigation, typeahead and form submission. */
+@supports (appearance: base-select) {
+  @media (forced-colors: none) {
+    select, select::picker(select) { appearance: base-select; }
+    select { align-items: center; gap: 16px; cursor: pointer; }
+    select::picker-icon {
+      content: "";
+      flex: none;
+      width: 7px;
+      height: 7px;
+      margin: 0 3px 4px 0;
+      border-right: 1.6px solid currentColor;
+      border-bottom: 1.6px solid currentColor;
+      transform: rotate(45deg);
+      color: var(--muted);
+    }
+    select:open::picker-icon { transform: rotate(225deg); margin-block: 4px 0; }
+    select::picker(select) {
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      margin-block: 5px;
+      padding: 5px;
+      max-height: min(390px, 48vh);
+      max-width: min(90vw, 680px);
+      overflow-y: auto;
+      /* The top-layer picker does not inherit ::-webkit-scrollbar rules. */
+      scrollbar-color: var(--thumb) transparent;
+      scrollbar-width: thin;
+      overscroll-behavior: contain;
+      box-shadow: 0 12px 32px rgb(14 6 36 / .18);
+    }
+    select option {
+      padding: 10px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+      font: 520 14px/1.45 Inter, system-ui, sans-serif;
+    }
+    select option:checked { color: var(--accent); background: var(--accent-bg); }
+    select option:not(:checked):hover { background: var(--panel-hover); }
+    select option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    select option::checkmark { order: 2; margin-left: auto; }
+  }
 }

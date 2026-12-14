@@ -8,7 +8,9 @@
 .network-layout .network-browser { padding: 18px; }
 .network-browser label { margin-bottom: 12px; }
 .network-layout select, .network-layout input { min-width: 0; text-overflow: ellipsis; }
-.network-layout select, #network-search { font-family: inherit; }
+.network-search-field { position: relative; display: grid; align-items: center; }
+.network-search-field .glyph { position: absolute; margin-left: 13px; width: 17px; color: var(--faint); }
+#network-search { padding-left: 39px; font-family: inherit; font-weight: 450; }
 .network-filters { display: flex; gap: 3px; flex-wrap: wrap; }
 .network-count { margin: 14px 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .network-filters button, .network-list button, [data-check] {
@@ -20,11 +22,11 @@
   text-align: left;
 }
 .network-filters button { flex: 1 0 auto; padding: 8px 0; font-size: 12px; font-weight: 650; color: var(--muted); text-align: center; }
-.network-layout button[aria-pressed=true] { border-color: var(--line-strong); color: var(--accent); background: var(--accent-bg); }
+.network-layout button[aria-pressed=true] { border-color: var(--accent-line); color: var(--accent); background: var(--accent-bg); }
 .network-layout button[aria-pressed=false]:hover, [data-check]:hover { background: var(--panel-hover); }
 .network-layout button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .network-list {
-  max-height: clamp(265px, calc(100vh - 490px), 580px);
+  max-height: clamp(240px, calc(100vh - 416px), 700px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -40,9 +42,9 @@
 }
 .network-list button, [data-check] { padding: 10px 12px; font-weight: 650; overflow-wrap: anywhere; }
 .network-list button { scroll-margin-block: 4px; }
-.network-list [data-mode=card] small { color: var(--accent); }
+.network-list [data-mode=card][aria-pressed=true] small { color: var(--accent); }
 .network-list [data-mode=balance] small { color: var(--amber); }
-.network-list button strong { font-size: 12px; }
+.network-list button strong { font-size: 12px; font-weight: 650; }
 .network-layout small, .network-address span { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
 .network-layout small { margin-top: 4px; }
 .network-heading { flex-wrap: wrap; margin-bottom: 24px; }
@@ -68,6 +70,7 @@
   .network-layout { gap: 14px; }
   .network-layout .form-panel { padding: 16px; }
   .network-layout .network-browser { padding: 12px; }
+  .network-list { max-height: clamp(235px, calc(100vh - 395px), 700px); }
 }
 .spl-balance { padding: 12px 0; margin-top: 12px; border-top: 1px solid var(--line); }
 #asset-balance .spl-balance strong { font-size: 16px; }

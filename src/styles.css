@@ -33,13 +33,14 @@
 .button.wide { width: 100%; margin-top: 10px; }
 
 .section-grid { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(300px,.7fr); gap: 18px; margin-top: 18px; }
-.form-panel, .empty-state, .hardware-card, .receive-card { padding: 26px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.form-panel, .empty-state, .hardware-card, .receive-card { min-width: 0; padding: 26px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
 .form-panel h3 { margin: 0 0 20px; font-size: 21px; }
 
 .notice { display: flex; gap: 15px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid rgba(255,195,90,.24); border-radius: 15px; background: rgba(255,195,90,.08); }
 .notice > span { display: grid; width: 27px; height: 27px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: var(--amber); background: rgba(255,195,90,.16); }.notice strong { font-size: 14px; }.notice p { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
-.form-panel { width: min(720px,100%); padding: 28px; }.form-panel label { display: grid; gap: 8px; margin-bottom: 20px; color: var(--muted); font-size: 13px; font-weight: 700; }
-.form-panel input, .form-panel select, .form-panel textarea { width: 100%; padding: 14px; border: 1px solid var(--line-strong); border-radius: 11px; outline: none; color: var(--ink); background: var(--field-bg); font-family: var(--mono); font-size: 14px; resize: vertical; }.form-panel input:focus, .form-panel select:focus, .form-panel textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.form-panel { width: min(720px,100%); padding: 26px; }.form-panel label { display: grid; gap: 8px; margin-bottom: 20px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.form-panel input, .form-panel select, .form-panel textarea { min-width: 0; width: 100%; padding: 14px; border: 1px solid var(--line-strong); border-radius: 11px; outline: none; color: var(--ink); background: var(--field-bg); font-family: var(--mono); font-size: 14px; resize: vertical; }.form-panel input:focus, .form-panel select:focus, .form-panel textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.form-panel select { font-family: inherit; font-weight: 540; }
 .form-panel > p { color: var(--muted); font-size: 13px; line-height: 1.55; }
 .form-panel > code { display: block; margin: 16px 0; color: var(--accent); overflow-wrap: anywhere; }
 .amount-input { position: relative; }.amount-input span { position: absolute; top: 15px; right: 15px; color: var(--accent); font-weight: 800; }.review { display: grid; grid-template-columns: minmax(130px,.65fr) minmax(0,1.35fr); gap: 0; margin: 18px 0; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }.review span,.review strong { padding: 12px 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }.review span { color: var(--faint); background: rgba(255,255,255,.018); font-size: 12px; }.review strong { color: var(--ink); font-size: 13px; }.review > :nth-last-child(-n+2) { border-bottom: 0; }
@@ -94,7 +95,10 @@
   .hardware-card { grid-template-columns: 1fr; }
   .physical-card { width: min(360px,100%); }
 }
-.settings { width: 100%; }.settings h3:not(:first-child) { margin-top: 31px; }.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--inner-bg); }.setting-row + .setting-row { margin-top: 8px; }.setting-row strong,.setting-row span { display: block; }.setting-row div span { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.settings { width: 100%; }
+.settings .text-button { display: inline-flex; gap: 6px; align-items: center; color: var(--accent); }
+.settings .text-button .glyph { width: 16px; height: 16px; }
+.settings #open-assets { margin-top: 9px; padding: 10px 3px; }.settings h3:not(:first-child) { margin-top: 31px; }.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--inner-bg); }.setting-row + .setting-row { margin-top: 8px; }.setting-row strong,.setting-row span { display: block; }.setting-row div span { margin-top: 5px; color: var(--muted); font-size: 13px; }
 
 dialog { width: min(480px,calc(100% - 40px)); max-height: calc(100% - 40px); padding: 0; border: 1px solid var(--line-strong); border-radius: 20px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; color: var(--ink); background: var(--panel); box-shadow: 0 35px 100px rgba(0,0,0,.60); }
 #resume-confirmation label { grid-template-columns: auto 1fr; line-height: 1.5; align-items: start; }
@@ -109,8 +113,8 @@ dialog form { position: relative; padding: 34px; }dialog h2 { margin: 18px 0 9px
 @keyframes security-toast-in { from { opacity:0; transform:translateY(-8px) scale(.97); } to { opacity:1; transform:none; } }
 @keyframes security-toast-glow { 0%,100% { filter:none; } 35% { filter:brightness(1.35); } }
 .asset-switcher { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-bottom: 18px; }
-.asset-switcher button { display: grid; gap: 5px; padding: 15px; border: 1px solid var(--line); border-radius: 13px; color: var(--ink); background: var(--panel); font-weight: 650; text-align: left; cursor: pointer; }
-.asset-switcher button small { color: var(--muted); font-size: 12px; font-weight: 480; }
+.asset-switcher button { display: flex; align-items: center; gap: 12px; padding: 15px; border: 1px solid var(--line); border-radius: 13px; color: var(--ink); background: var(--panel); font-weight: 650; text-align: left; cursor: pointer; }
+.asset-switcher button small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 480; }
 .asset-switcher button:not(.active):hover { background: var(--panel-hover); }
 .asset-switcher button.active { border-color: var(--accent-line); color: var(--accent); background: var(--accent-bg); }
 @media (max-width: 1150px) {
