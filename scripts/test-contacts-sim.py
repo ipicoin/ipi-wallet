@@ -8,8 +8,7 @@ import subprocess
 import sys
 
 WALLET = Path(__file__).resolve().parents[1]
-STATION = WALLET.parent / "ipi-pokedex"
-JAR = WALLET.parent / "ipi-nft-pokedex/tools/nft-test/jcardsim.jar"
+STATION = Path(os.environ.get("IPI_CONTACTS_STATION", WALLET.parent / "ipi-pokedex")).resolve()
 
 sys.path.insert(0, str(WALLET / "electron"))
 from card_bridge import CONTACTS_ACTIONS, ContactsError, contacts_exchange, validate_contacts_arguments
@@ -51,10 +50,8 @@ def exchange(simulator, line):
 
 
 def main():
-    environment = os.environ.copy()
-    environment.setdefault("JCARDSIM_JAR", str(JAR))
-    command = ["bash", "-ec", "source .station-assets/activate.sh && exec optional/contacts/test.sh --gateway"]
-    with subprocess.Popen(command, cwd=STATION, env=environment, stdin=subprocess.PIPE,
+    command = ["bash", "optional/contacts/test.sh", "--gateway"]
+    with subprocess.Popen(command, cwd=STATION, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as gateway:
         simulator = Simulator(gateway)
         while line := sys.stdin.buffer.readline(8193):
