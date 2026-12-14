@@ -4,209 +4,20 @@
 
 # IPI Wallet
 
-Desktop wallet prototype for Linux, built with Electron, TypeScript and Vite.
-Private keys are generated and retained by isolated Java Card applets; the
-application only reads public keys and requests authorized signatures.
+IPI Wallet is a Linux desktop prototype for sending and receiving IPI on
+`ipi-testnet-1`. It also supports shared vaults, terminal checkout and
+[other networks and tokens](#networks--tokens). The applets on a physical
+IPI Card generate and retain the private keys.
 
-## Current scope
+> **Unaudited laboratory software.** Use test funds only. Mainnet signing
+> is off by default. Read [SECURITY.md](SECURITY.md) before connecting a
+> card. Never enter private keys or recovery words into the wallet.
 
-- IPI Testnet account, balance, receive and card-signed Send;
-- an in-memory, view-only wallet session after the identified card is removed;
-- optional immutable CosmWasm IPI Card Vault with one-of-N shared access,
-  delegated card invitations, card revocation and card-signed contract transfers;
-- separate personal card and shared-vault flows: Overview, Send from card and
-  Receive on card always use the true physical-card address, while Vault,
-  Send from vault and Receive on vault require an unlocked IPI session;
-- five immutable, vault-bound Payment Relay contracts used in a fresh random
-  order for each atomic vault payment, with the complete route still public;
-- a dedicated Cards view containing equal active members and Add another equal
-  card, without card numbering or privileged roles;
-- on-demand incoming IPI bank payments and a local address book per card account,
-- IPI amount requests, QR image import and terminal-signed Checkout V2,
-- Bitcoin and Ethereum mainnet receive, fee previews and opt-in transfers,
-- on-demand balances on 35 EVM networks, including listed and custom ERC-20s,
-- card addresses, QR codes, previews and opt-in payments for XRP, TRX, LTC and DOGE,
-- 38 external address readers, including SOL with SPL and Token-2022 balances,
-- opt-in transfers for five EVM networks and eligible listed tokens,
-- isolated password/KDF domains for every card profile;
-- one-pass, resumable initialization of all factory profiles with one shared
-  Card Password and one shared Recovery Password; both become three
-  profile-domain-separated credentials;
-- local signature verification and low-S normalization before IPI broadcast;
-- sandboxed renderer, isolated preload API and PC/SC bridge over stdin;
-- dark/light UI and QR receive codes.
+## Run from source
 
-This is an unaudited laboratory build. Mainnet signing is off by default.
-Read [SECURITY.md](SECURITY.md) before connecting a card.
-
-## Requirements
-
-- Linux with PC/SC (`pcscd`) and a compatible reader;
-- Node.js 24 and npm;
-- Python 3.11+ with `pyscard`;
-- an IPI Card carrying compatible applets from the private `ipi-pokedex`
-  repository.
-
-After Pokédex provisions the three applets, open **IPI Card** and choose
-**Initialize card**. Wallet generates one independent private key inside each
-factory applet. Individual currency initialization is disabled.
-
-If interrupted, return to **IPI Card** and resume with the current Card Password
-and the original Recovery Password. Wallet checks the Card Password on every
-completed profile before initializing the remaining ones. A wrong entry costs
-one attempt on the failing profile. Review the counters in **Security**.
-
-**Use the original Recovery Password.** Wallet v3 cannot verify it on a completed
-profile without resetting access. Resuming leaves existing passwords intact and
-uses the value you confirm for the remaining profiles. A different value would
-leave the card with different recovery passwords. If unsure, stop before resuming.
-
-At every application start the wallet has no account selected. Inserting or
-tapping an initialized card opens an in-memory session containing only public
-addresses and profile metadata. The card can then be removed while balances and
-receive addresses remain visible. Every signing operation still requires the
-same physical card to be present and unlocked; another initialized card switches
-the active session. Closing the application discards the session.
-The sidebar Logout control explicitly clears unlocks and closes the process.
-
-## Checking a card transfer
-
-Open **Send from card** on IPI Testnet. The review shows the full amount down
-to one aipi, the fee and the total debit. Editing either input requires a fresh
-review. You need to unlock the card in **Security** to sign.
-
-**Recent transfers** appears here and on **Overview** with IPI selected.
-It shows 20 payments per page. Older unresolved transfers remain available
-for status checks and duplicate warnings. Locking or removing the card
-keeps the active view readable.
-
-**Look up a transaction by hash** checks a 64-digit hexadecimal IPI hash
-without signing. The first result comes from the network. The second says
-whether Wallet has a locally signed transfer with that hash and whether the
-indexed sender, recipient, amount and fee agree. A public lookup cannot
-establish who submitted a transaction or verify a Checkout purchase.
-
-- **Unconfirmed** means the outcome is unknown. Use **Check status** before
-  considering another payment. This looks up the original hash without signing
-  or broadcasting again. A new review warns about a matching unresolved payment.
-- **Confirmed** means the configured node reported success in the shown block.
-- **Failed on-chain** shows the block and the execution error code.
-- **Rejected** shows a rejection code from the initial submission.
-
-A balance refresh can fail independently of confirmation. The overview labels
-the last known balance when the endpoint becomes unavailable. Vault payments
-and incoming transfers are outside this session list.
-
-## Recovering payment status after restart
-
-**Payment recovery** starts off for each IPI account. Open it under
-**Recent transfers** or **QR & Checkout** and select **Enable encrypted
-recovery** with the card connected. This includes unresolved attempts
-already in memory. Wallet uses the Linux desktop keyring and keeps each
-saved copy until resolution or 30 days from the original attempt. Closing
-Wallet leaves the encrypted file in place. Cleanup resumes on startup.
-
-After restarting, connect the same initialized card. Use **Check status**
-or **Check settlement** while locked. Wallet never resends an attempt.
-An interruption before submission and a node still indexing a payment
-can both leave its outcome unknown. Avoid paying again until verified.
-
-**Turn off and delete…** removes this account's saved copies after
-confirmation. Current receipts remain in memory until a card switch or
-exit. If the file cannot be read, check the desktop keyring and restart
-before considering deletion. See [local storage and limits](docs/PRIVACY.md).
-
-## Incoming IPI and saved addresses
-
-Expand **Incoming payments** on Overview with IPI selected or on Send from
-card. Wallet checks the REST network and searches indexed bank transfer events
-for the active IPI destination, ten transactions per page. Open a row for the
-sender, block and transaction ID. An unavailable or incomplete index can omit
-payments. This list covers successful bank transfers with an identified sender.
-It excludes self-transfers, failed transactions and other denominations.
-
-Use **Contacts** to add, edit, find or remove up to 200 named recipients for
-the current IPI address. The address book is local and unencrypted. Selecting
-**Send** fills the form on the matching network. Check the entire address
-before signing, including after an edit or a QR import.
-
-## Paying by QR
-
-On **Receive on card**, select IPI and enter an optional payment amount.
-**Update QR** generates a request. Clearing the amount restores the plain
-address code. Under **QR & Checkout**, select QR images or paste scanner
-text. An unsigned IPI request only fills the transfer form.
-
-A Checkout V2 request needs an authorized terminal, products owned by the
-merchant, a matching buyer and a compatible IPI Testnet REST service.
-Review the merchant and terminal identifiers, items, fee and total. The IPI
-profile signs only after explicit approval with the Card Password. Keep the
-transaction ID. **Check settlement** reads both indexed events and the module
-record without submitting again. See [payment formats](docs/PAYMENTS.md)
-for supported inputs, trust boundaries and limitations.
-
-## Networks & tokens
-
-Browse the catalogue before opening a card. Search by name, ticker, chain ID
-or full token contract. **Open IPI Card** takes you to the existing profile
-setup. If the Ethereum profile is ready, you already have the EVM address.
-Selecting a network needs no new key, applet or recovery phrase.
-
-| Selection | What you can do |
-| --- | --- |
-| [35 EVM networks](docs/EVM-NETWORKS.md) | Check the balance of the same card address on each network. Each chain has its own ledger. |
-| [190 ERC-20 entries on 31 networks](docs/TOKENS.md) | Select the network and contract. The list includes multiple deployments of the same asset. Use **Other ERC-20 contract** to inspect another compatible token. |
-| [XRP](docs/XRP.md), [TRX](docs/TRON.md), [LTC and DOGE](docs/LTC-DOGE.md) | Choose **My card** to see a local address, copy it, show its QR code or preview a payment. XRP, TRX and LTC use the Ethereum key. DOGE uses the Bitcoin key. |
-| [38 external address readers](docs/WATCH-NETWORKS.md) | Check an existing public address. Four of these networks also have a separate **My card** mode. External addresses never grant spending access. |
-| [Solana](docs/SOLANA.md) | Check SOL or choose **Check SPL tokens** for balances by mint, including Token-2022. The current card profiles cannot sign Solana transactions. |
-
-Use **Preview** to list the nine networks in this catalogue with transfer
-previews. Bitcoin is separate under **Send from card**. The four additional
-card addresses reuse existing keys. Activity can be linked across networks,
-and losing access to a key affects all accounts using it. Displaying an
-address does not create an account on chain. The QR encodes only the address.
-
-With a card session open, click **Check balance** to query just that selection.
-**Recent checks** shows up to 20 results while this view stays open. Selecting
-one refills the form. Click again to refresh. Never paste recovery words or
-private keys. Providers can link public addresses to your device and to each
-other. See [network privacy](docs/PRIVACY.md).
-
-**Avoid deposits on balance-only networks.** The ability to view an address
-does not guarantee Wallet can spend its funds. There is no bridge, swap or
-automatic conversion between networks. Check the full contract and chain ID
-independently, even when the ticker matches.
-
-## Mainnet transfers
-
-Choose **ETH** or **BTC** in **Send from card**, or select an eligible
-asset in **Networks & tokens** and open the transfer preview. This requires
-a connected, initialized, recovery-enabled profile.
-
-- Bitcoin supports one confirmed native SegWit input and one P2WPKH recipient.
-- Litecoin and Dogecoin each require a single confirmed input. Use a
-  lowercase `ltc1q` recipient for LTC or a `D` address for DOGE.
-- XRP and TRX payments require existing accounts. Verify the XRP destination
-  tag with the recipient. Zero and an omitted tag have different meanings.
-  TRX transfers have no memo support and bandwidth charges can change.
-- Ethereum, Polygon PoS, Avalanche C-Chain, Gnosis and BNB Smart Chain
-  support native transfers to ordinary accounts. The [83 eligible token
-  deployments](docs/TOKENS.md) also require successful simulation and enough
-  native currency for gas. A custom token is always view-only.
-- Launch-time `IPI_WALLET_MAINNET_SEND=1` permits BTC and native ETH on
-  Ethereum. Other supported EVM transfers, including Ethereum tokens, also
-  require `IPI_WALLET_MULTICHAIN_SEND=1`.
-- XRP, TRX, LTC and DOGE require `IPI_WALLET_MAINNET_SEND=1` and
-  `IPI_WALLET_NATIVE_SEND=1`. LTC and DOGE also need a BlockCypher API token
-  in `IPI_WALLET_BLOCKCYPHER_TOKEN` to send. All switches default to off.
-  Every signature still requires a review and explicit password approval.
-
-Keep signing disabled during local tests. A submitted transaction still
-needs an independent confirmation check. Read [transfer limits](docs/PAYMENTS.md)
-and [security status](SECURITY.md) before considering mainnet use. This
-laboratory build is unsuitable for material value.
-
-## Development setup
+Use Linux, Node.js 24 or later, npm and Python 3.11 or later. Card operations
+require PC/SC (`pcscd`), a compatible reader and an IPI Card provisioned
+with the three Wallet applets by the private `ipi-pokedex` project.
 
 ```sh
 python3 -m venv .venv
@@ -216,60 +27,217 @@ npm ci
 npm run dev
 ```
 
-After `npm run build`, run `npm run test:payments-ui` with a local Chromium
-installation. Set `CHROMIUM` to override `/usr/bin/chromium`. The test uses
-synthetic profiles, blocks external requests and writes screenshots under
-`out/preview`. It never uses the PC/SC bridge.
+The Python environment supplies `pyscard` to the PC/SC bridge. Keep it
+active when launching from source or set `IPI_WALLET_PYTHON` to its Python
+executable. The packaged app uses `/usr/bin/python3`. If Firefox or Chromium
+stalls with OpenSC and a card inserted, see the [reversible browser guard](docs/LINUX-SMARTCARD-BROWSERS.md).
 
-`IPI_WALLET_PYTHON` can point Electron at a specific Python interpreter. RPC
-overrides are available through `IPI_ETHEREUM_MAINNET_RPC` and
-`IPI_BITCOIN_MAINNET_API`.
+## Set up a card
 
-The shared-card contract, tracked Wasm artifact and node-operator handoff live
-in the separate sibling repository `ipi-wallet-multicards`. Its verified IPI
-Testnet deployment uses code ID `2`, which is the built-in default. It can be
-explicitly overridden through `IPI_CARD_VAULT_CODE_ID`. The wallet accepts only
-immutable instances matching that exact code ID. The shared vault sponsors
-CosmWasm execution fees for its equally authorized cards when funded; the
-creating card must still pay the one-time instantiation fee.
+Wallet starts with no account selected. You can browse **Networks & tokens**
+immediately. The top bar switches between light and dark themes. Insert or
+tap an initialized card to open its session.
 
-The sibling `ipi-wallet-multicards` repository has relay sources under
-`payment-relay/`, the tracked Wasm under `contracts/anonymization/` and
-the deployment checklist in its README. After its optimized Wasm is stored on the
-target chain, set `IPI_PAYMENT_RELAY_CODE_ID` to that chain's independently
-verified code ID. Until it is configured, Send from vault fails closed. The
-active card pays the one-time five-instance setup fee; later payments can use
-the vault's existing allowance because both top-level payment messages are
-`MsgExecuteContract`.
+1. For a newly provisioned card, open **IPI Card** and choose **Initialize
+   card**. Wallet initializes the IPI, Ethereum and Bitcoin profiles together.
+   Each factory applet generates an independent key pair.
+2. Choose one **Card Password** and a different **Recovery Password**.
+   Each must contain 10 to 128 normalized characters. Wallet derives
+   separate credentials for each profile and purpose. Keep the recovery
+   password safe. It can reset access on the original card and cannot
+   recreate a lost private key.
+3. Check the addresses and attempt counters in the app. **Security** shows
+   the remaining password and recovery attempts per profile.
 
-Payment Relay is receiver-balance privacy, not anonymity: the final relay is
-the native bank sender immediately visible to a simple merchant application,
-but the vault, card controller, amount and all five hops remain traceable in the
-same public atomic transaction. The read-only **Deanonimizer** tab in
-`ipi-pokedex` reads that public evidence and maps the final relay back to its
-vault.
+**If initialization stops partway through**, resume under **IPI Card** with
+the current Card Password and the **original Recovery Password**. Wallet
+checks the Card Password on completed profiles first. A wrong entry costs
+one attempt on the failing profile. Wallet v3 cannot verify the Recovery
+Password there without resetting access. Resuming with a different value
+gives the remaining profiles a different recovery password. Stop if unsure.
 
-## Validation and production-mode run
+Removing the card leaves the account, balances and history visible in a
+view-only session. Signing requires the same physical card. A different
+initialized card switches accounts. **Logout** clears the session and closes
+the app. Wallet clears IPI access and cancels a pending unlock when you
+lock the wallet, switch focus to another window or suspend the system.
+
+## Pay and receive on IPI Testnet
+
+**Overview**, **Send from card** and **Receive on card** use the personal card
+address. Shared funds have a [separate vault address](#shared-card-vault).
+
+| Task | Steps |
+| --- | --- |
+| Request IPI | In **Receive on card**, select IPI, enter an optional amount and choose **Update QR**. Clear the amount for an address-only QR code. |
+| Pay from the card | Select IPI in **Send from card**. Verify the full recipient, amount, fee and total. Editing the address or amount requires a new review. Unlock in **Security** or enter the Card Password during review. |
+| Find incoming payments | Open **Incoming payments** on the IPI overview or send page. Wallet queries indexed bank transfers on demand, ten transactions per page. |
+| Save a recipient | **Contacts** stores up to 200 named IPI, ETH or BTC addresses per IPI account in an unencrypted local file. **Send** fills the matching form. Verify the address again. |
+
+One IPI equals 10¹⁸ `aipi`. A personal IPI transfer costs **0.0003 IPI**
+in fees. The IPI unlock lasts up to two minutes and permits one signing
+attempt. Wallet verifies the signature locally and normalizes it to low-S
+before broadcast.
+
+The incoming list includes successful `aipi` bank transfers to the active
+account with an identified sender. It excludes self-transfers. A missing or
+incomplete index can leave payments out.
+
+### Pay a QR request or Checkout purchase
+
+In **QR & Checkout**, paste scanner text or select PNG, JPEG or WebP images
+up to 8 MB each. An unsigned IPI request only fills the transfer form.
+
+Checkout V2 requires an authorized terminal, products owned by the merchant,
+a matching buyer and a compatible IPI Testnet REST service. Review the
+merchant, terminal, items, fee and total before approving with the Card
+Password. Keep the transaction ID. **Check settlement** compares indexed
+events and the module record without resubmitting. See
+[payment formats and checks](docs/PAYMENTS.md).
+
+### Check a transfer before paying again
+
+**Recent transfers** on the IPI overview and personal send page lists 20
+payments per page. Older unresolved transfers still trigger duplicate
+warnings. This list excludes vault payments and incoming transfers.
+
+| Status | Meaning |
+| --- | --- |
+| **Unconfirmed** | The outcome is unknown. Use **Check status** to query the original hash without signing or sending again. Verify before making another payment. |
+| **Confirmed** | The configured node reported success in the displayed block. The balance refresh can still fail independently. |
+| **Failed on-chain** | The transaction reached a block and returned an execution error code. |
+| **Rejected** | The initial submission returned a rejection code. |
+
+**Look up a transaction by hash** accepts a 64-digit hexadecimal IPI hash.
+It shows the network result and checks any matching local transfer against
+the indexed sender, recipient, amount and fee. A public lookup cannot prove
+who submitted the transaction or verify a Checkout purchase.
+
+### Recover pending payments after restart
+
+**Payment recovery** starts off for each IPI account. With the card connected,
+open **Recent transfers** or **QR & Checkout** and select **Enable encrypted
+recovery**. This includes unresolved attempts already in memory.
+
+- Wallet encrypts pending personal IPI and Checkout records with AES-256-GCM
+  and protects the key with the Linux desktop keyring. Passwords, signed
+  transactions, Vault and mainnet payments stay out of the file.
+- A final result removes the saved entry. Unresolved entries expire **30 days
+  from the original attempt** by the host clock. Status checks never extend
+  the deadline. Wallet cleans up at startup, on resume and while running.
+  When closed, cleanup waits until the next launch.
+- Reconnect the same initialized card after restart. **Check status** and
+  **Check settlement** work while locked. Wallet never resends a saved attempt.
+- **Turn off and delete…** removes this account's saved copies after
+  confirmation. Current receipts remain in memory until a card switch or exit.
+  If recovery is unreadable, check the desktop keyring and restart before
+  considering deletion. See [local storage and privacy](docs/PRIVACY.md).
+
+## Shared Card Vault
+
+Unlock IPI to use **Vault**, **Cards**, **Receive on vault** and
+**Send from vault**. Each active card has **full spending authority**. In
+**Cards**, choose **Add another equal card** to invite a new controller. The
+invited card must sign its own acceptance. Any member can cancel a pending
+invitation or remove a member. The last member must remain.
+
+The separate `ipi-wallet-multicards` repository contains the contracts,
+optimized Wasm and deployment records. Wallet accepts admin-free vaults
+matching the configured code ID. The verified default on `ipi-testnet-1`
+is `IPI_CARD_VAULT_CODE_ID=2`. The creating card pays for instantiation.
+A funded vault can sponsor contract execution fees for its members.
+
+**Send from vault is disabled by default.** Leave `IPI_PAYMENT_RELAY_CODE_ID`
+unset until the operator independently verifies the relay deployment on the
+target chain. A controller pays once to create five immutable relay
+instances for the vault. Each payment uses all five in random order in a
+single atomic transaction. The recipient sees
+the final relay as the immediate bank sender. The entire route, vault,
+controller, amount and recipient remain public and traceable through the
+**Deanonimizer** view in `ipi-pokedex`.
+
+## Networks & tokens
+
+Search by network name, ticker, chain ID or full token contract. With a card
+session open, **Check balance** queries the selected provider. **Recent checks**
+keeps up to 20 results until you leave the view or switch cards.
+
+| Selection | What the wallet supports |
+| --- | --- |
+| [35 EVM networks](docs/EVM-NETWORKS.md) | One Ethereum profile address across separate ledgers. Choosing a network requires no new key. |
+| [190 ERC-20 deployments on 31 networks](docs/TOKENS.md) | Listed contracts can share a ticker. **Other ERC-20 contract** checks a custom token in view-only mode. |
+| [XRP](docs/XRP.md), [TRX](docs/TRON.md), [LTC and DOGE](docs/LTC-DOGE.md) | **My card** provides a local address, copy, QR and transfer preview. XRP, TRX and LTC use the Ethereum key. DOGE uses the Bitcoin key. |
+| [38 external address readers](docs/WATCH-NETWORKS.md) | Inspect an existing public address without spending access. The count includes the four networks with **My card** mode. |
+| [Solana](docs/SOLANA.md) | Check SOL or select **Check SPL tokens** for balances by mint, including Token-2022. Solana requires Ed25519 signatures. Current card profiles support secp256k1 ECDSA only. |
+
+**Avoid deposits on balance-only networks.** Displaying an address does
+not create an account on-chain. Wallet has no bridge, swap or automatic
+conversion. Verify the chain ID and full contract independently. Reusing a
+key links activity across networks and losing it affects every related account.
+
+### Mainnet previews and signing limits
+
+Use **Preview** to find nine networks in the catalogue. Bitcoin is separate
+under **Send from card**, which also offers ETH. Signing requires a connected,
+initialized profile with recovery support, a fresh review and password
+approval. A mainnet review expires within 90 seconds.
+
+| Asset | Transfer limits |
+| --- | --- |
+| BTC, LTC, DOGE | One confirmed input must cover the amount and fee. Use native SegWit P2WPKH for BTC, lowercase `ltc1q` for LTC or a `D` address for DOGE. |
+| XRP, TRX | Both accounts must exist. Verify the XRP classic address and destination tag. Zero and an omitted tag differ. TRX has no memo support and bandwidth estimates cannot cap the fee. |
+| Ethereum, Polygon PoS, Avalanche C-Chain, Gnosis, BNB Smart Chain | Native transfers to ordinary accounts and [83 eligible ERC-20 deployments](docs/TOKENS.md). Tokens require successful simulation and enough native currency for gas. |
+
+All switches default to off. **Keep signing disabled for tests.** Setting
+these environment variables at launch permits real mainnet transactions.
+
+| Scope | Required settings |
+| --- | --- |
+| BTC and native ETH on Ethereum | `IPI_WALLET_MAINNET_SEND=1` |
+| Other supported EVM transfers, including Ethereum tokens | `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_MULTICHAIN_SEND=1` |
+| XRP, TRX, LTC and DOGE | `IPI_WALLET_MAINNET_SEND=1` and `IPI_WALLET_NATIVE_SEND=1`. LTC and DOGE also require `IPI_WALLET_BLOCKCYPHER_TOKEN` for broadcast. |
+
+Check confirmation independently before retrying. The
+[offline card test](docs/NATIVE-CARD-TEST.md) verified synthetic XRP, TRX, LTC and DOGE
+signatures without submitting transactions. See [transfer limits](docs/PAYMENTS.md).
+
+## Configuration and privacy
+
+Set overrides in the launch environment. See [.env.example](.env.example)
+for `IPI_COMET_ENDPOINT`, `IPI_REST_ENDPOINT`, `IPI_EVM_ENDPOINT`,
+`IPI_ETHEREUM_MAINNET_RPC` and `IPI_BITCOIN_MAINNET_API`. Use HTTPS URLs
+without credentials, queries or fragments. Providers can link addresses,
+contracts, request times and IP addresses. Review the [threat model](docs/THREAT-MODEL.md)
+and [architecture](docs/ARCHITECTURE.md) for the sandboxed renderer, isolated
+preload API and Python bridge in this Electron and TypeScript app.
+
+## Validate, build and package
+
+Run the following from the repository root with the Python environment active.
+`npm run check` includes `npm run validate:repo`, TypeScript checks and Biome.
 
 ```sh
-npm run validate:repo
 npm run check
 npm test
 npm run build
+npm run test:payments-ui
 npm start
 ```
 
-`npm run package:linux` creates a fused ASAR application and Debian package in
-`out/`, together with `release-manifest.json`. Generated folders are local only
-and ignored by Git. See [docs/RELEASE.md](docs/RELEASE.md) for signing and SBOM
-release gates.
+The UI test uses synthetic profiles, blocks external requests and writes
+screenshots to `out/preview`. It requires Chromium at `/usr/bin/chromium`
+or the path in `CHROMIUM`. `npm start` launches the built app in production mode.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for repository boundaries and
-runtime responsibilities. If installing OpenSC makes Firefox or Chromium stall
-while an IPI Card is inserted, use the persistent, reversible browser guard
-described in [docs/LINUX-SMARTCARD-BROWSERS.md](docs/LINUX-SMARTCARD-BROWSERS.md).
+| Additional command | Purpose |
+| --- | --- |
+| `npm run test:payment-keyring` | Exercise encrypted recovery with disposable desktop services. |
+| `npm run package:linux` | Create the fused ASAR app, Debian package and `out/release-manifest.json`. |
+| `npm run test:package` | Check and launch the extracted package offline after packaging. |
+| `npm run sbom` | Print the CycloneDX software bill of materials. |
+
+See the [release procedure](docs/RELEASE.md) for Xvfb, bubblewrap, keyring
+and packaging prerequisites, artifact verification and signing requirements.
 
 ## License
 
-Copyright 2026 IPI. Licensed under the Apache License, Version 2.0. See
-[LICENSE](LICENSE) and [NOTICE](NOTICE).
+Copyright 2026 IPI. Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE).
