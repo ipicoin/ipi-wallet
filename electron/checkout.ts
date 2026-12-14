@@ -3,7 +3,7 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bech32 } from "@scure/base";
 import { BinaryWriter } from "cosmjs-types/binary";
 import type { Any } from "cosmjs-types/google/protobuf/any";
-import type { CheckoutItem, CheckoutRequest } from "./checkout-types.js";
+import type { CheckoutEvidence, CheckoutItem, CheckoutRequest } from "./checkout-types.js";
 import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 
@@ -77,11 +77,11 @@ function goJson(value: unknown): string {
   return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
-function sortedProducts(r: CheckoutRequest): CheckoutItem[] {
+function sortedProducts(r: CheckoutEvidence): CheckoutItem[] {
   return [...r.products].sort((a, b) => Buffer.compare(Buffer.from(a.product_id), Buffer.from(b.product_id)));
 }
 
-function terminalBytes(r: CheckoutRequest, signed: boolean): string {
+function terminalBytes(r: CheckoutEvidence, signed: boolean): string {
   const body = goJson({
     domain: "IPI_CHECKOUT_V2_TERMINAL_AUTHORIZATION", protocol_version: 2,
     signature_algorithm: "secp256k1-sha256-p1363-low-s-v1",
@@ -105,10 +105,9 @@ function checkTime(r: CheckoutRequest): void {
     "request expired or outside its validity window");
 }
 
-function validate(r: CheckoutRequest, buyer: string): void {
+function validateTerms(r: CheckoutEvidence, buyer: string): void {
   requireValue(r.buyer === buyer && r.merchant_address !== buyer, "wrong buyer or self-payment");
   requireValue(r.chain_id === CHAIN.cosmosChainId && r.denomination === CHAIN.baseDenom, "wrong chain or denomination");
-  checkTime(r);
   requireValue(new Set(r.products.map(p => p.product_id)).size === r.products.length, "duplicate product");
   requireValue(r.products.every(p => p.expected_owner === r.merchant_address), "unexpected product owner");
   const sum = r.products.reduce((acc, p) => acc + BigInt(p.line_total), 0n);
@@ -144,18 +143,30 @@ export function decodeCheckout(raw: unknown, buyer: string): CheckoutRequest {
   // overwrites duplicate keys, including keys with alternate Unicode escapes.
   const members = text.match(/"(?:\\.|[^"\\])*"|:/g)?.filter(token => token === ":").length;
   requireValue(Object.keys(v).length === 20 && members === 20 + 6 * v.products.length, "unexpected or duplicate field");
+  const { terminal_signature, ...terms } = v;
+  const request = Object.freeze({ ...checkoutEvidence(terms, buyer), terminal_signature: hex(terminal_signature, 64) });
+  checkTime(request);
+  return request;
+}
+
+// This path is also used to revalidate stored evidence. It cannot produce
+// a signable request, which requires the terminal signature and a live window.
+export function checkoutEvidence(input: unknown, buyer: string): CheckoutEvidence {
+  const v = record(input);
+  requireValue(Object.keys(v).length === 19 && Array.isArray(v.products) && v.products.length >= 1 && v.products.length <= 32,
+    "invalid checkout evidence");
   requireValue(typeof v.card_read_counter === "string" && /^[1-9][0-9]{0,19}$/.test(v.card_read_counter) &&
     BigInt(v.card_read_counter) <= 0xffffffffffffffffn, "invalid card read counter");
-  const request: CheckoutRequest = {
+  const request: CheckoutEvidence = {
     buyer: address(v.buyer, true), merchant_address: address(v.merchant_address), merchant_id: identifier(v.merchant_id),
     terminal_id: identifier(v.terminal_id), terminal_key_id: identifier(v.terminal_key_id), chain_id: identifier(v.chain_id),
     checkout_id: identifier(v.checkout_id), request_id: identifier(v.request_id), request_hash: hex(v.request_hash),
     created_at_ms: timestamp(v.created_at_ms), expires_at_ms: timestamp(v.expires_at_ms), denomination: identifier(v.denomination),
     total_amount: amount(v.total_amount), products: v.products.map(item), nonce: hex(v.nonce),
     ipi_card_commitment: hex(v.ipi_card_commitment), card_verification_config_id: identifier(v.card_verification_config_id),
-    card_proof_identity: hex(v.card_proof_identity), card_read_counter: v.card_read_counter, terminal_signature: hex(v.terminal_signature, 64),
+    card_proof_identity: hex(v.card_proof_identity), card_read_counter: v.card_read_counter,
   };
-  validate(request, buyer);
+  validateTerms(request, buyer);
   request.products.forEach(p => Object.freeze(p));
   Object.freeze(request.products);
   return Object.freeze(request);
@@ -166,7 +177,8 @@ async function query(...path: string[]): Promise<Record<string, unknown>> {
 }
 
 export async function verifyCheckout(r: CheckoutRequest, buyer: string): Promise<void> {
-  validate(r, buyer);
+  validateTerms(r, buyer);
+  checkTime(r);
   const terminal = record((await query("merchants", r.merchant_id, "terminals", r.terminal_id)).terminal);
   requireValue(terminal.active === true && terminal.merchant_id === r.merchant_id && terminal.terminal_id === r.terminal_id &&
     terminal.merchant_address === r.merchant_address && terminal.terminal_key_id === r.terminal_key_id, "terminal is not authorized");
@@ -240,7 +252,7 @@ function eventFields(event: Record<string, unknown>): Record<string, string> {
 }
 
 // Called only after checking the signed transaction hash, code and height.
-export function verifyCheckoutReceipt(r: CheckoutRequest, events: unknown[]): void {
+export function verifyCheckoutReceipt(r: CheckoutEvidence, events: unknown[]): void {
   const common = { checkout_id: r.checkout_id, amount: r.total_amount, denomination: r.denomination };
   const pending = new Set(r.products.map(p => p.product_id));
   let settled = false;
@@ -268,7 +280,7 @@ export function verifyCheckoutReceipt(r: CheckoutRequest, events: unknown[]): vo
   requireValue(settled && paid && pending.size === 0, "incomplete settlement receipt");
 }
 
-export async function verifyCheckoutSettlement(r: CheckoutRequest, height: string): Promise<void> {
+export async function verifyCheckoutSettlement(r: CheckoutEvidence, height: string): Promise<void> {
   const result = record((await query("checkouts", r.checkout_id)).checkout);
   // A later resale could change the current owner. Check the immutable
   // settlement record at the included height instead of the latest owner.

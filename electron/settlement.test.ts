@@ -4,7 +4,7 @@ import { verifyCheckoutReceipt, verifyCheckoutSettlement } from "./checkout.js";
 import type { CheckoutRequest } from "./checkout-types.js";
 import { ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
-import { Settlements } from "./settlement.js";
+import { Settlements, type CheckoutEntry } from "./settlement.js";
 
 // Exercise the real POST/lookup logic. Request verification and the module
 // query are covered independently with the Go vector in checkout.test.ts.
@@ -106,6 +106,37 @@ describe("checkout settlement history", () => {
     expect(await ledger.check(checkoutId)).toEqual(failed);
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(receipt).not.toHaveBeenCalled();
+    expect(settlement).not.toHaveBeenCalled();
+  });
+
+  it("restores unverified evidence after restart and ignores a different block", async () => {
+    let saved: CheckoutEntry[] = [];
+    const persist = (entries: CheckoutEntry[]) => { saved = entries; };
+    ledger = new Settlements([], persist);
+    await ledger.submit({ ...request, terminal_signature: "do not store" }, bytes, txHash);
+    expect(saved[0].request).toEqual(request);
+    fetch.mockResolvedValueOnce(response(0, "65"));
+    settlement.mockRejectedValueOnce(new Error("not indexed"));
+    await expect(ledger.check(checkoutId)).rejects.toThrow("not indexed");
+    ledger.reset();
+    ledger = new Settlements(saved, persist);
+    expect(ledger.list()[0]).toMatchObject({ state: "unverified", height: "65" });
+    fetch.mockResolvedValueOnce(response(0, "66")).mockResolvedValueOnce(response(0, "65"));
+    expect(await ledger.check(checkoutId)).toMatchObject({ state: "unverified" });
+    expect(await ledger.check(checkoutId)).toEqual(settled);
+    expect(saved).toEqual([]);
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
+  it("stops a late proof from updating the journal after the card changes", async () => {
+    const persist = vi.fn();
+    ledger = new Settlements([], persist);
+    await ledger.submit(request, bytes, txHash);
+    fetch.mockResolvedValueOnce(response(0, "65"));
+    const check = ledger.check(checkoutId);
+    ledger.reset();
+    await expect(check).rejects.toThrow(/session changed/);
+    expect(persist).toHaveBeenCalledTimes(1);
     expect(settlement).not.toHaveBeenCalled();
   });
 

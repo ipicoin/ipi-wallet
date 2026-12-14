@@ -31,3 +31,6 @@ export type CheckoutRequest = {
   card_read_counter: string;
   terminal_signature: string;
 };
+
+// Receipt verification needs the committed terms even after the signing window closes.
+export type CheckoutEvidence = Omit<CheckoutRequest, "terminal_signature">;
