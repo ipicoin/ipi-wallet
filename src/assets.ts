@@ -18,13 +18,41 @@ const nativeFor = (network: Network) => "chainId" in network || network === bitc
 const hasTransfers = (network: Network) => "chainId" in network ? network.transfers : network === bitcoin || !!nativeFor(network);
 
 export function supportsReview(profile: ChainAccountStatus): boolean {
-  return profile.initialized && !!profile.publicKey && !!profile.address && !!profile.credentialSalt &&
+  return profile.installed && profile.initialized && !!profile.publicKey && !!profile.address && !!profile.credentialSalt &&
     profile.profile === profile.chain + "-mainnet-v2" && profile.security.supported &&
     profile.security.recoverySupported && profile.security.state !== "blocked";
 }
 
 function tokensFor(catalog: AssetCatalog, network: CardNetwork) {
   return catalog.tokens.filter(t => t.chainId === network.chainId).sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
+type Filter = "all" | "preview" | "evm" | "watch";
+type Result = { network: Network; mode: "card" | "balance" | "watch"; token?: Token; rank: number };
+
+// Keep native account matches ahead of wrapped tokens (BTC vs WBTC) and
+// chain IDs ahead of substring matches. A search never queries a provider.
+export function networkResults(catalog: AssetCatalog, filter: Filter, query: string): Result[] {
+  const term = query.trim().toLowerCase();
+  const networks = [...catalog.evm.filter(n => n.chainId === 1), bitcoin, ...catalog.watch, ...catalog.evm.filter(n => n.chainId !== 1)];
+  const results: Result[] = [];
+  for (const network of networks) {
+    const evm = "chainId" in network;
+    const transfers = hasTransfers(network);
+    if ((filter === "preview" && !transfers) || (filter === "evm" && !evm) ||
+      (filter === "watch" && (evm || network === bitcoin))) continue;
+    const mode = filter === "watch" ? "watch" : transfers ? "card" : evm ? "balance" : "watch";
+    const labels = [network.name, network.symbol, evm ? String(network.chainId) : network.id].map(v => v.toLowerCase());
+    const exact = !!term && labels.includes(term);
+    const match = labels.some(value => value.includes(term));
+    const tokens = term && evm && !exact ? tokensFor(catalog, network) : [];
+    const exactToken = tokens.find(t => t.symbol.toLowerCase() === term || t.contract.toLowerCase() === term);
+    const token = exactToken ?? (match ? undefined : tokens.find(t => t.symbol.toLowerCase().includes(term)));
+    if (!match && !token) continue;
+    const rank = (exact ? 0 : exactToken ? 3 : match ? 6 : 9) + (mode === "card" ? 0 : mode === "balance" ? 1 : 2);
+    results.push({ network, mode, token, rank });
+  }
+  return results.sort((a, b) => a.rank - b.rank);
 }
 
 function currency(network: CardNetwork, token?: Token): EvmCurrency {
@@ -62,12 +90,12 @@ export async function bindAssets(
     catch { /* The dedicated Bitcoin and Ethereum accounts remain available. */ }
     if (!root.isConnected) return;
   }
-  const networks: Network[] = [catalog.evm[0], bitcoin, ...catalog.evm.slice(1), ...catalog.watch];
-  const previews = new Set(networks.filter(hasTransfers));
+  const networks = networkResults(catalog, "all", "");
+  const previews = networks.filter(row => row.mode === "card").length;
   const ethereum = profiles.ethereum;
-  let chosen: Network = catalog.evm[0];
+  let chosen = networks[0].network;
   let selected = "native";
-  let filter = "all";
+  let filter: Filter = "all";
   let query = "";
   let snapshots: Snapshot[] = [];
 
@@ -96,7 +124,7 @@ export async function bindAssets(
         const row = snapshots[i];
         chosen = row.network;
         selected = row.currency;
-        filter = "all";
+        filter = selected === "watch" ? "watch" : "all";
         query = "";
         explore(row.input);
         root.scrollIntoView({ block: "start" });
@@ -113,11 +141,11 @@ export async function bindAssets(
     const coin = nativeFor(network);
     const card = coin && selected !== "watch" ? coin : undefined;
     const profile = evm ? ethereum : network === bitcoin ? profiles.bitcoin : card ? profiles[card.profile] : undefined;
-    const address = owner && profile?.initialized ? card ? addresses[card.id] : profile.address : null;
+    const address = owner && profile?.installed && profile.initialized && profile.address && profile.publicKey
+      ? card ? addresses[card.id] : profile.address : null;
     const payable = evm ? network.transfers && (selected === "native" || !!preset) : !!profile;
     const ready = profile && supportsReview(profile);
     const needsCard = !owner || (!!profile && !address);
-    const symbol = preset?.symbol ?? network.symbol;
     const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
     panel.innerHTML = `
       <div class="network-heading"><h2>${html(network.name)}</h2>
@@ -130,7 +158,7 @@ export async function bindAssets(
       ${preset ? `<div class="network-address"><span>Token contract</span><code>${html(preset.contract)}</code></div>` : ""}
       ${custom ? `<label>ERC-20 contract address<input id="asset-contract" spellcheck="false" placeholder="0x…" maxlength="42" required></label>
         <p>Verify the contract with the issuer. Anyone can copy a token symbol.</p>` : ""}
-      ${profile ? `<div class="network-address card-address"><span>${custom ? "Account" : html(symbol)} address · ${profile.chain === "ethereum" ? "Ethereum" : "Bitcoin"} card profile</span>
+      ${profile ? `<div class="network-address card-address"><span>${html(card ? card.symbol + " address" : "Your address")} · ${profile.chain === "ethereum" ? "Ethereum" : "Bitcoin"} card profile</span>
           <code id="native-address">${html(address ?? "Open the matching card profile first.")}</code>
           ${address ? `<div class="native-tools">
             <button type="button" class="text-button" id="native-copy">Copy address</button>
@@ -151,7 +179,7 @@ export async function bindAssets(
         <button id="asset-check" class="button primary" ${needsCard ? "disabled" : ""}>Check balance</button>
         ${needsCard ? '<button type="button" class="button secondary" id="asset-card">Open IPI Card →</button>' : ""}
         ${!evm && network.id === "solana" ? `<button id="solana-tokens" class="button secondary" type="button" ${needsCard ? "disabled" : ""}>Check SPL tokens</button>` : ""}
-        ${payable && ready && address ? '<button type="button" id="asset-transfer" class="button secondary">Transfer details →</button>' : ""}
+        ${payable && ready && address ? '<button type="button" id="asset-transfer" class="button secondary" disabled>Checking access…</button>' : ""}
       </div>
       <p class="asset-privacy">${profile ? "Reusing a card key links activity across networks. " : ""}Checking shares this public address with the selected network provider.</p>
       </form>`;
@@ -161,11 +189,14 @@ export async function bindAssets(
       const show = form.querySelector<HTMLButtonElement>("#native-show")!;
       const holder = form.querySelector<HTMLElement>(".native-qr")!;
       copy.onclick = async () => {
+        if (!form.isConnected) return;
+        copy.disabled = true;
         try {
           if (card) await api.copyNative(owner, card.id, address);
           else await window.ipiDesktop.copyAddress(address);
           copy.textContent = "Address copied";
         } catch { copy.textContent = "Copy unavailable"; }
+        finally { copy.disabled = false; }
       };
       show.onclick = async () => {
         show.disabled = true;
@@ -186,8 +217,12 @@ export async function bindAssets(
     const picker = form.querySelector("select");
     if (picker) picker.onchange = () => {
       selected = picker.value;
-      details();
-      panel.querySelector("select")?.focus();
+      if (selected === "watch") filter = "watch";
+      else if (filter === "watch" || (selected === "custom" && filter === "preview")) filter = "all";
+      // The dropdown may have replaced a token or contract selected by search.
+      if (evm) query = "";
+      explore();
+      root.querySelector<HTMLSelectElement>("[data-network-details] select")?.focus({ preventScroll: true });
     };
     if (payable && address && !ready) {
       form.querySelector("[data-enabled]")!.textContent =
@@ -197,21 +232,29 @@ export async function bindAssets(
     if (transfer && payable && address && profile) {
       const asset = evm ? currency(network, preset) : card;
       const selection = card ? { native: card.id } : evm ? { chainId: network.chainId, contract: preset?.contract ?? null } : undefined;
-      transfer.onclick = () => openTransfer(profile, address, asset);
+      transfer.onclick = () => {
+        if (form.isConnected && !transfer.disabled) openTransfer(profile, address, asset);
+      };
       const mode = form.querySelector<HTMLElement>("[data-enabled]")!;
       void window.ipiDesktop.payments.mainnetEnabled(selection)
         .then(enabled => {
           if (!form.isConnected) return;
+          transfer.disabled = false;
           if (!connected) {
-            mode.textContent = "Connect the matching card to prepare a transfer.";
+            mode.textContent = "Card disconnected. Connect the matching card to prepare a transfer.";
             transfer.textContent = "Session activity →";
-          } else if (!enabled) {
+          } else if (enabled !== true) {
             mode.textContent = "Preview only. Sending this asset is disabled on this installation.";
             transfer.textContent = "Preview transfer →";
           } else {
             mode.textContent = "Real funds. Verify the network and asset before transferring.";
+            transfer.textContent = "Prepare transfer →";
           }
-        }).catch(() => { mode.textContent = "Transfer status unavailable. Avoid deposits."; });
+        }).catch(() => {
+          if (!form.isConnected) return;
+          mode.textContent = "Transfer status unavailable. Avoid deposits.";
+          transfer.textContent = "Transfer unavailable";
+        });
     }
     const spl = form.querySelector<HTMLButtonElement>("#solana-tokens");
     let version = 0;
@@ -289,47 +332,42 @@ export async function bindAssets(
 
   function explore(input = "") {
     root.innerHTML = `<div class="network-layout"><section class="form-panel network-browser">
-      <label>Find a network or token<input type="search" id="network-search" autocomplete="off" spellcheck="false" placeholder="Name, symbol or chain ID"></label>
-      <div class="network-filters">
+      <label>Find a network or token<input type="search" id="network-search" autocomplete="off" spellcheck="false" placeholder="Name, symbol, chain ID or contract"></label>
+      <div class="network-filters" role="group" aria-label="Filter networks">
         <button data-filter="all">All ${networks.length}</button>
-        <button data-filter="preview" title="Networks with transfer previews">Preview ${previews.size}</button>
+        <button data-filter="preview" title="Card accounts with transfer previews">Card ${previews}</button>
         <button data-filter="evm">EVM ${catalog.evm.length}</button>
-        <button data-filter="watch">Watch ${catalog.watch.length}</button>
+        <button data-filter="watch" title="Check external public addresses">Watch ${catalog.watch.length}</button>
       </div>
+      <div class="network-count" role="status"></div>
       <div class="network-list" aria-label="Networks"></div>
       </section>
       <div><section class="form-panel" data-network-details></section>
       <section data-snapshots hidden></section></div></div>`;
     const search = root.querySelector<HTMLInputElement>("#network-search")!;
     const list = root.querySelector<HTMLElement>(".network-list")!;
+    const count = root.querySelector<HTMLElement>(".network-count")!;
     const filters = root.querySelectorAll<HTMLButtonElement>("[data-filter]");
     function draw(changed = false) {
       filters.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.filter === filter)));
-      const term = query.trim().toLowerCase();
+      const results = networkResults(catalog, filter, query);
+      count.textContent = query.trim() ? `${results.length} matching network${results.length === 1 ? "" : "s"}`
+        : { all: "Card accounts first", preview: "Card accounts with transfer previews",
+          evm: "Ethereum card profile", watch: "External public addresses" }[filter];
       list.replaceChildren();
-      let matchesCurrent = false;
-      for (const network of networks) {
+      for (const { network, mode, token } of results) {
         const evm = "chainId" in network;
-        const native = !evm && NATIVE_COINS.some(c => c.id === network.id);
-        if (filter === "preview" ? !previews.has(network) : filter !== "all" && (network === bitcoin || filter !== (evm ? "evm" : "watch"))) continue;
-        const label = [network.name, network.symbol, evm ? String(network.chainId) : network.id];
-        const match = label.some(value => value.toLowerCase().includes(term));
-        const exact = label.some(value => value.toLowerCase() === term);
-        const tokens = term && evm && !exact ? tokensFor(catalog, network) : [];
-        const token = tokens.find(t => t.symbol.toLowerCase() === term || t.contract.toLowerCase() === term)
-          ?? (match ? undefined : tokens.find(t => t.symbol.toLowerCase().includes(term)));
-        if (!match && !token) continue;
-        if (chosen === network && (!token || token.contract === selected) &&
-            (!native || filter !== "watch" || selected === "watch") &&
-            (filter !== "preview" || (selected !== "watch" && selected !== "custom"))) matchesCurrent = true;
+        const label = mode === "watch" ? "Watch only" : mode === "balance" ? "Balance only" : "Card";
+        const profile = evm ? "EVM " + network.chainId : network === bitcoin || nativeFor(network)?.profile === "bitcoin" ? "BTC key" : "ETH key";
         const button = document.createElement("button");
         button.dataset.network = key(network);
+        button.dataset.mode = mode;
         button.setAttribute("aria-pressed", String(chosen === network));
-        button.innerHTML = `<span>${html(network.name)}<small>${evm ? "EVM · " + network.chainId : native ? "Card or watch" : network === bitcoin ? "Card" : "Watch only"}</small></span>
+        button.innerHTML = `<span>${html(network.name)}<small>${label}${mode === "watch" ? "" : " · " + html(profile)}</small></span>
           <strong>${html(token?.symbol ?? network.symbol)}</strong>`;
         button.onclick = () => {
           chosen = network;
-          selected = native && filter === "watch" ? "watch" : token?.contract ?? "native";
+          selected = mode === "watch" ? "watch" : token?.contract ?? "native";
           list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
           button.setAttribute("aria-pressed", "true");
           details();
@@ -340,14 +378,21 @@ export async function bindAssets(
       if (!first) {
         list.textContent = "No matching networks.";
         root.querySelector("[data-network-details]")!.textContent = "Try another name, ticker or chain ID.";
-      } else if (changed && (!matchesCurrent || !root.querySelector("#asset-check"))) {
-        first.click();
+      } else if (changed) {
+        const current = results.find(row => row.network === chosen);
+        const keep = current && (!query.trim() || current.rank === results[0].rank);
+        const next = keep ? current : results[0];
+        const nextCurrency = next.mode === "watch" ? "watch" : next.token?.contract ?? "native";
+        if (next.network !== chosen || selected !== nextCurrency || !root.querySelector("#asset-check")) {
+          list.querySelectorAll("button")[results.indexOf(next)].click();
+        }
+        list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
       }
     }
     search.value = query;
     search.oninput = () => { query = search.value; draw(true); };
     filters.forEach(button => {
-      button.onclick = () => { filter = button.dataset.filter!; draw(true); };
+      button.onclick = () => { filter = button.dataset.filter as Filter; draw(true); };
     });
     draw();
     details(input);
