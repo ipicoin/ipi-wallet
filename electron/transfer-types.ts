@@ -16,3 +16,5 @@ export type TransferLookup = {
   code: number | null;
   match: "none" | "hash" | "verified" | "mismatch";
 };
+
+export type RecoveryMode = "off" | "on" | "blocked";
