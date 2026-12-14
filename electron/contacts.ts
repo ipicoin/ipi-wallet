@@ -5,14 +5,14 @@ import { getAddress } from "ethers";
 import { validateBitcoinMainnetAddress, validateIpiAddress } from "./addresses.js";
 import type { Contact } from "./wallet-types.js";
 
-const limit = 200;
+export const contactLimit = 200;
 
-function validateId(raw: unknown): string {
+export function validateId(raw: unknown): string {
   if (typeof raw !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(raw)) throw new Error("Invalid contact ID");
   return raw;
 }
 
-function contact(input: unknown, create = false): Contact {
+export function contact(input: unknown, create = false): Contact {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid contact");
   const raw = input as Record<string, unknown>;
   const id = create && raw.id === undefined ? randomUUID() : validateId(raw.id);
@@ -35,7 +35,7 @@ function contact(input: unknown, create = false): Contact {
   return { id, name, asset, address };
 }
 
-function checkDuplicates(rows: Contact[]): void {
+export function checkDuplicates(rows: Contact[]): void {
   const names = new Set<string>();
   const addresses = new Set<string>();
   for (const row of rows) {
@@ -63,7 +63,7 @@ export class AddressBook {
     try {
       if (statSync(this.#file).size > 196608) throw new Error();
       const saved = JSON.parse(readFileSync(this.#file, "utf8"));
-      if (!Array.isArray(saved) || saved.length > limit) throw new Error();
+      if (!Array.isArray(saved) || saved.length > contactLimit) throw new Error();
       const rows = saved.map(row => contact(row));
       if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error();
       checkDuplicates(rows);
@@ -81,7 +81,7 @@ export class AddressBook {
     if (index < 0) rows.push(item);
     else rows[index] = item;
     checkDuplicates(rows);
-    if (rows.length > limit) throw new Error("This address book already has 200 contacts");
+    if (rows.length > contactLimit) throw new Error("This address book already has 200 contacts");
     return this.#store(rows.sort((a, b) => a.name.localeCompare(b.name)));
   }
 
