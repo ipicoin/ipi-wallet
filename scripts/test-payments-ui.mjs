@@ -18,6 +18,7 @@ const { EVM_NETWORKS } = await import('../dist-electron/evm-networks.js');
 const { supportsTransfers } = await import('../dist-electron/evm-fees.js');
 const { TOKEN_PRESETS } = await import('../dist-electron/erc20.js');
 const { WATCH_NETWORKS } = await import('../dist-electron/watch-networks.js');
+const { NATIVE_COINS } = await import('../dist-electron/native-coins.js');
 const catalog = {
   evm:EVM_NETWORKS.map(({name,chainId,symbol})=>({name,chainId,symbol,transfers:supportsTransfers(chainId)})),
   tokens:TOKEN_PRESETS,watch:WATCH_NETWORKS,
@@ -113,6 +114,10 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     getVaultConfiguration:async()=>({available:true,codeId:'2',chainId:'ipi-testnet-1',relayAvailable:false,relayCodeId:null,relayCount:5}),
     getBalance:async address=>({address,amount:'10000000000000000000'}),
     getChainBalance:async(chain,address)=>({chain,address,amount:chain==='ethereum'?'3100000000000000000':'8123436'}),
+    copyAddress:async address=>{
+      guard(address===chains.ethereum.address || address===chains.bitcoin.address,'wrong profile copied');
+      window.copiedAccount=address;
+    },
     listCardTransfers:async(owner,page=0)=>{
       guard(owner===sender,"wrong history account");
       guard([0,1].includes(page),'wrong history page');
@@ -250,6 +255,15 @@ const click=(s,label)=>$(s).getByRole('button',{name:label,exact:true}).click();
 const show=async s=>{await $(s).waitFor();await $(s).scrollIntoViewIfNeeded();};
 const checkText=async(s,expected)=>{await $(s).filter({hasText:expected}).first().waitFor();};
 const stats=()=>page.evaluate(()=>window.paymentStats);
+const assertAddressQr=async expected=>{
+  await $('#native-show').click();
+  await $('.native-qr canvas').waitFor();
+  const matrix = await $('.native-qr canvas').evaluate(canvas=>({
+    pixels:[...canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data],
+    width:canvas.width, height:canvas.height,
+  }));
+  assert.equal(jsQR(new Uint8ClampedArray(matrix.pixels),matrix.width,matrix.height)?.data,expected);
+};
 const take=async(name,s)=>{
   if(s) await show(s);
   const suffix=process.env.THEME==='light' && name.startsWith('assets')?'-light':'';
@@ -400,14 +414,36 @@ try {
   stage('asset catalogue, custom token and delayed Polygon balance');
   await nav('assets');
   await show('#network-search');
-  assert.equal(await $('#assets [data-network]').count(),catalog.evm.length+catalog.watch.length);
+  assert.equal(await $('#assets [data-network]').count(),catalog.evm.length+catalog.watch.length+1);
   await take('assets','#network-search');
+  stage('dedicated card addresses, local QR and Bitcoin balance');
+  for(const [key,address] of [['evm-1','0x'+'23'.repeat(20)],['bitcoin',btc(3)]]) {
+    await $('[data-network="'+key+'"]').click();
+    assert.equal(await $('.native-qr').isVisible(),false);
+    await checkText('#native-address',address);
+    await $('#native-copy').click();
+    await checkText('#native-copy','Address copied');
+    assert.equal(await page.evaluate(()=>window.copiedAccount),address);
+    await assertAddressQr(address);
+  }
+  await $('#native-show').click();
+  await $('#asset-check').click();
+  await checkText('#asset-balance','0.08123436 BTC');
+  await $('#asset-transfer').click();
+  await checkText('#mainnet','Bitcoin Mainnet');
+  await checkText('#mainnet [data-mode]','Preview only');
+  assert.equal(await page.evaluate(()=>window.previewTarget),undefined);
+  assert.equal(await page.evaluate(()=>window.historyTarget.chain),'bitcoin');
+  await $('#assets-back').click();
+  await checkText('#native-address',btc(3));
+  await click('[data-snapshots]','Clear all');
+  stage('asset filters and delayed Polygon balance');
   await $('#assets [data-filter=watch]').click();
   assert.equal(await $('#assets [data-network]').count(),catalog.watch.length);
   await $('[data-network=xrp]').click();
   assert.equal(await $('#native-mode').inputValue(),'watch');
   await $('#assets [data-filter=preview]').click();
-  assert.equal(await $('#assets [data-network]').count(),catalog.evm.filter(n=>n.transfers).length+4);
+  assert.equal(await $('#assets [data-network]').count(),catalog.evm.filter(n=>n.transfers).length+NATIVE_COINS.length+1);
   assert.equal(await $('[data-network=solana]').count(),0);
   await $('[data-network=xrp]').click();
   assert.equal(await $('#native-mode').inputValue(),'native');
@@ -521,13 +557,7 @@ try {
     await checkText('#native-address',coin.address);
     await $('#native-copy').click();
     await checkText('#native-copy','Address copied');
-    await $('#native-show').click();
-    await $('.native-qr canvas').waitFor();
-    const matrix = await $('.native-qr canvas').evaluate(canvas=>({
-      pixels:[...canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data],
-      width:canvas.width, height:canvas.height,
-    }));
-    assert.equal(jsQR(new Uint8ClampedArray(matrix.pixels),matrix.width,matrix.height)?.data,coin.address);
+    await assertAddressQr(coin.address);
     await $('#native-show').click();
     const cardMode=await $('#native-mode').inputValue();
     assert.notEqual(cardMode,'watch');
