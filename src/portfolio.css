@@ -27,18 +27,33 @@
   user-select: none;
   mask-image: linear-gradient(90deg, transparent, black 44%);
 }
-.card-traces svg { width: 100%; grid-area: 1/1; opacity: .6; }
+.card-traces > svg { width: 100%; grid-area: 1/1; opacity: .6; }
 .card-traces .contacts { stroke: #ffd884; }
-.card-traces .ipi-mark {
+.ipi-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  mask: url("/ipi-logo.svg") center/contain no-repeat;
+  background: currentColor;
+}
+.card-emblem {
+  display: grid;
+  place-items: center;
   width: 23%;
-  height: auto;
   aspect-ratio: 1;
   grid-area: 1/1;
+  /* Center on the etched rings at x = 251 in the 460-unit SVG. */
   margin-left: 43.05%;
-  background-color: #d8b8ff;
+  color: #d8b8ff;
 }
+.card-emblem:not(.ipi) { border: 2px solid currentColor; border-radius: 50%; }
+.card-emblem svg { width: 78%; }
+.card-emblem.ethereum svg { color: #bfcbff; }
+.card-emblem.bitcoin svg { color: #ffd58b; }
 [data-theme="light"] .personal .card-traces { color: #9361dc; }
-[data-theme="light"] .personal .card-traces .ipi-mark { background-color: #8452c4; }
+[data-theme="light"] .personal .card-emblem { color: #8452c4; }
+[data-theme="light"] .card-emblem.ethereum svg { color: #524dba; }
+[data-theme="light"] .card-emblem.bitcoin svg { color: #ac590b; }
 .portfolio-top { display: flex; justify-content: space-between; gap: 20px; align-items: start; }
 .personal .portfolio-top { width: 63%; position: relative; display: block; }
 .portfolio-top > div { min-width: 0; overflow-wrap: anywhere; }
@@ -112,7 +127,7 @@
 .asset-row.selected { border-color: var(--accent-line); background: var(--accent-bg); }
 .asset-icon { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: white; }
 .asset-icon.ipi { background: #7242c3; }
-.asset-icon .ipi-mark { width: 27px; height: 27px; background: currentColor; }
+.asset-icon .ipi-mark { width: 27px; height: 27px; }
 .asset-icon.ethereum { background: #6173cf; }
 .asset-icon.bitcoin { background: #ed8a1b; }
 .asset-icon svg { width: 24px; height: 24px; }

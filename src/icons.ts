@@ -31,9 +31,31 @@ export function icon(name: keyof typeof paths): string {
   return `<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
 
-// Both views use the same etched traces. The artwork contains no account data.
-export const cardTraces = `<div class="card-traces" aria-hidden="true">
-  <svg viewBox="0 0 460 260" stroke="currentColor" fill="none" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round">
+// Use the same outlines in the account list and on the balance panel.
+const assetMarks = {
+  ipi: '<span class="ipi-mark"></span>',
+  ethereum: `<svg viewBox="0 0 24 24" fill="currentColor">
+    <path d="M12 1 5.2 12.2 12 9.1Z"/>
+    <path opacity=".68" d="M12 1v8.1l6.8 3.1Z"/>
+    <path opacity=".82" d="M12 9.1 5.2 12.2 12 16.2Z"/>
+    <path opacity=".45" d="M12 9.1v7.1l6.8-4Z"/>
+    <path d="M5.2 13.6 12 23v-5.4Z"/>
+    <path opacity=".68" d="M12 17.6V23l6.8-9.4Z"/>
+  </svg>`,
+  bitcoin: `<svg viewBox="0 0 24 24" fill="currentColor">
+    <path transform="rotate(14 12 12)" fill-rule="evenodd"
+      d="M9.6 1.8h1.9v2.8h1.6V1.8H15v3c2.6.4 4 1.6 4 3.7 0 1.5-.7 2.5-2.1 3.1 1.9.4 3 1.6 3 3.4 0 2.8-1.6 4.1-4.9 4.5v2.8h-1.9v-2.7h-1.6v2.7H9.6v-2.7H5l.4-2.4h1.4q.8 0 .8-.9V7.9q0-1-.9-1H5V4.6h4.6Z
+         M11 7v3.8h1.5q3 0 3-1.9T12.5 7Zm0 6v4.2h1.9q3.4 0 3.4-2.1T12.9 13Z"/>
+  </svg>`,
+};
+
+export type AssetSelector = keyof typeof assetMarks;
+
+export function assetIcon(asset: AssetSelector): string {
+  return `<span aria-hidden="true" class="asset-icon ${asset}">${assetMarks[asset]}</span>`;
+}
+
+const traces = `<svg viewBox="0 0 460 260" stroke="currentColor" fill="none" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round">
     <g opacity=".36">
       <path d="M182 100V58l30-30h78l30 30v42m0 60v42l-30 30h-78l-30-30v-42"/>
       <path d="M0 94h97l26-26h25l58-58h90l58 58h42l27-27h37M0 166h97l26 26h25l58 58h90l58-58h42l27 27h37"/>
@@ -54,14 +76,11 @@ export const cardTraces = `<div class="card-traces" aria-hidden="true">
     </g>
     <circle cx="251" cy="130" r="67" opacity=".48"/>
     <path d="M239 52h.1M251 52h.1M263 52h.1M239 208h.1M251 208h.1M263 208h.1" stroke-width="4" class="contacts"/>
-  </svg>
-  <span class="ipi-mark"></span>
-</div>`;
+  </svg>`;
 
-export function assetIcon(asset: "ipi" | "ethereum" | "bitcoin"): string {
-  const logo = asset === "ipi" ? '<span class="ipi-mark"></span>'
-    : asset === "ethereum"
-      ? '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 5 12l7 4 7-4Z"/><path opacity=".6" d="M12 1v15l7-4Z" fill="#6273ce"/><path d="m5 13.5 7 9.5 7-9.5-7 4Z"/></svg>'
-      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path transform="rotate(13 12 12)" d="M6 5h8a3.3 3.3 0 0 1 0 6.6H8h6.5a3.7 3.7 0 0 1 0 7.4H6M8 5v14m3-17v3m3-3v3m-3 14v3m3-3v3"/></svg>';
-  return `<span aria-hidden="true" class="asset-icon ${asset}">${logo}</span>`;
+export function cardTraces(asset: AssetSelector): string {
+  return `<div class="card-traces" aria-hidden="true">
+    ${traces}
+    <span class="card-emblem ${asset}">${assetMarks[asset]}</span>
+  </div>`;
 }

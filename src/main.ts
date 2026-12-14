@@ -1,5 +1,5 @@
 import "./styles.css";
-import { assetIcon, cardTraces, icon } from "./icons";
+import { assetIcon, cardTraces, icon, type AssetSelector } from "./icons";
 import { bindWindowBar, windowBar } from "./window-bar";
 import { bindAssets } from "./assets";
 import { bindRecovery } from "./payment-recovery";
@@ -79,7 +79,6 @@ if (!window.ipiDesktop) {
 }
 
 type ViewName = "overview" | "assets" | "contacts" | "send-card" | "receive-card" | "vault" | "send-vault" | "receive-vault" | "cards" | "checkout" | "hardware" | "security" | "settings";
-type AssetSelector = "ipi" | "ethereum" | "bitcoin";
 let account: AccountStatus = { exists: false, installed: false, cardConnected: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, security: { supported: false, state: "disconnected", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false };
 const unavailableChain = (chain: "ethereum" | "bitcoin"): ChainAccountStatus => ({ chain, installed: false, initialized: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, authCounter: null, security: { supported: false, state: "unavailable", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false });
 let chainAccounts: Record<"ethereum" | "bitcoin", ChainAccountStatus> = { ethereum: unavailableChain("ethereum"), bitcoin: unavailableChain("bitcoin") };
@@ -396,7 +395,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     viewRoot.innerHTML = `
       ${signingCardNotice()}
       <div class="portfolio-card personal">
-        ${cardTraces}
+        ${cardTraces(selectedAsset)}
         <div class="portfolio-top">
           <label class="asset-picker"><span class="sr-only">Select asset</span>
             <select id="asset-select">
@@ -505,7 +504,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     const readyKeys = [account.exists, chainAccounts.ethereum.initialized, chainAccounts.bitcoin.initialized].filter(Boolean).length;
     const ipiAppletState = account.exists && !account.cardConnected ? "Session active · card removed" : account.exists ? "Initialized · Testnet" : account.installed ? "Factory state · Testnet" : account.cardConnected ? "Not installed" : "Unavailable";
     const allInstalled = account.installed && chainAccounts.ethereum.installed && chainAccounts.bitcoin.installed;
-    viewRoot.innerHTML = `${signingCardNotice()}<div class="hardware-card"><div class="physical-card">${cardTraces}<span class="contact-chip" aria-hidden="true"></span><strong>I PROVE IT</strong><small>CARD-ONLY WALLET</small></div><div><span class="tag">${account.exists && !account.cardConnected ? "VIEW-ONLY SESSION" : "SEPARATE CARD PROFILES"}</span><h2>One card.<br>Three isolated keys.</h2><p>The IPI profile has its own key. The Ethereum key controls EVM, Cosmos SDK, XRP, TRX, LTC and DASH accounts. The Bitcoin key also controls DOGE. Each key stays in a separate applet on the card.</p><dl><div><dt>Reader</dt><dd>${escapeHtml(account.cardConnected ? account.reader : "Card removed")}</dd></div><div><dt>IPI applet</dt><dd>${ipiAppletState}</dd></div><div><dt>Ethereum applet</dt><dd>${chainAccounts.ethereum.initialized ? "Initialized · Mainnet" : chainAccounts.ethereum.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Bitcoin applet</dt><dd>${chainAccounts.bitcoin.initialized ? "Initialized · Mainnet" : chainAccounts.bitcoin.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Keys ready</dt><dd>${readyKeys} / 3</dd></div><div><dt>Signing</dt><dd>${account.cardConnected ? "Physical card available" : "Blocked until card returns"}</dd></div><div><dt>Private keys</dt><dd>Card only · no backup</dd></div></dl>${allInstalled && readyKeys < 3 && account.cardConnected ? `<button class="button primary wide" id="initialize-all">Initialize card · create ${3 - readyKeys} remaining ${3 - readyKeys === 1 ? "key" : "keys"}</button>` : ""}</div></div>`;
+    viewRoot.innerHTML = `${signingCardNotice()}<div class="hardware-card"><div class="physical-card">${cardTraces("ipi")}<span class="contact-chip" aria-hidden="true"></span><strong>I PROVE IT</strong><small>CARD-ONLY WALLET</small></div><div><span class="tag">${account.exists && !account.cardConnected ? "VIEW-ONLY SESSION" : "SEPARATE CARD PROFILES"}</span><h2>One card.<br>Three isolated keys.</h2><p>The IPI profile has its own key. The Ethereum key controls EVM, Cosmos SDK, XRP, TRX, LTC and DASH accounts. The Bitcoin key also controls DOGE. Each key stays in a separate applet on the card.</p><dl><div><dt>Reader</dt><dd>${escapeHtml(account.cardConnected ? account.reader : "Card removed")}</dd></div><div><dt>IPI applet</dt><dd>${ipiAppletState}</dd></div><div><dt>Ethereum applet</dt><dd>${chainAccounts.ethereum.initialized ? "Initialized · Mainnet" : chainAccounts.ethereum.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Bitcoin applet</dt><dd>${chainAccounts.bitcoin.initialized ? "Initialized · Mainnet" : chainAccounts.bitcoin.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Keys ready</dt><dd>${readyKeys} / 3</dd></div><div><dt>Signing</dt><dd>${account.cardConnected ? "Physical card available" : "Blocked until card returns"}</dd></div><div><dt>Private keys</dt><dd>Card only · no backup</dd></div></dl>${allInstalled && readyKeys < 3 && account.cardConnected ? `<button class="button primary wide" id="initialize-all">Initialize card · create ${3 - readyKeys} remaining ${3 - readyKeys === 1 ? "key" : "keys"}</button>` : ""}</div></div>`;
   } else if (view === "security") {
     const profiles = (["ipi", "ethereum", "bitcoin"] as AssetSelector[]).map((asset) => assetDetails(asset));
     const initializedProfiles = profiles.filter((profile) => profile.initialized);

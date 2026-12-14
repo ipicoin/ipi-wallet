@@ -4,6 +4,7 @@
 
 - Integrate window controls, card status and the Wallet icon into the title bar.
   Add light and dark violet themes, matching scrollbars and token menus.
+- Show the selected IPI, ETH or BTC logo beside the balance on Overview.
 - Switch card accounts and copy addresses from Overview. Hide previous addresses
   during card changes and discard late balance replies. Lock IPI when minimized.
 

@@ -110,14 +110,6 @@ code { font-family: var(--mono); }
   font-weight: 720;
   font-size: 20px;
 }
-.ipi-mark {
-  display: inline-block;
-  flex: none;
-  width: 34px;
-  height: 34px;
-  mask: url("/ipi-logo.svg") center/contain no-repeat;
-  background-color: var(--accent);
-}
 .window-drag { min-width: 0; padding-inline: var(--gutter) 10px; flex: 1; }
 .card-indicator { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 550; font-size: 13px; }
 .card-indicator .glyph { color: var(--faint); }

@@ -67,7 +67,7 @@
   box-shadow: 0 16px 34px rgba(28, 12, 57, .22);
 }
 .physical-card .card-traces { width: 80%; height: 100%; color: #d3a6ff; right: -9%; top: -4%; }
-.physical-card .card-traces .ipi-mark { background-color: #f0deff; }
+.physical-card .card-emblem { color: #f0deff; }
 .contact-chip {
   position: absolute;
   top: 21%;

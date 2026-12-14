@@ -301,6 +301,12 @@ try {
   const initialThumb=await thumb();
   assert.notEqual(initialThumb,'rgba(0, 0, 0, 0)');
   assert.equal(await page.getByRole('heading',{level:1,name:'Your wallet'}).count(),1);
+  const checkEmblem=async asset=>{
+    const emblem=$('.personal .card-emblem');
+    assert.ok(await emblem.isVisible());
+    assert.equal(await emblem.innerHTML(),await $('.asset-row[data-asset="'+asset+'"] .asset-icon').innerHTML());
+  };
+  await checkEmblem('ipi');
   await take('overview');
   assert.equal(await $('.topbar img').count(),1);
   assert.equal(await $('.brand img').getAttribute('src'),'./ipi-wallet.png');
@@ -317,7 +323,15 @@ try {
   await $('[data-asset="bitcoin"]').press('Enter');
   await checkText('#wallet-address',btc(3));
   assert.equal(await $('#asset-select').inputValue(),'bitcoin');
+  await checkEmblem('bitcoin');
+  await $('#asset-select').selectOption('ethereum');
+  await checkEmblem('ethereum');
+  await nav('hardware');
+  assert.ok(await $('.physical-card .ipi-mark').isVisible());
+  await nav('overview');
+  await checkEmblem('ethereum');
   await $('#asset-select').selectOption('ipi');
+  await checkEmblem('ipi');
   assert.equal(await $('[data-asset="ipi"]').getAttribute('aria-pressed'),'true');
   await $('#open-assets').click();
   await checkText('.network-heading','MAINNET');

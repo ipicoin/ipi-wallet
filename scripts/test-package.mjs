@@ -33,6 +33,10 @@ try {
     return image.currentSrc;
   }), "ipi-wallet://desktop/ipi-wallet.png");
   assert.ok(await page.locator("#logout").isHidden());
+  for (const asset of ["bitcoin", "ethereum", "ipi"]) {
+    await page.locator("#asset-select").selectOption(asset);
+    assert.ok(await page.locator(".personal .card-emblem." + asset).isVisible());
+  }
   const actual = await page.evaluate(async () => ({
     checkout: typeof window.ipiDesktop.payments.reviewCheckout,
     contacts: typeof window.ipiDesktop.payments.saveContact,
