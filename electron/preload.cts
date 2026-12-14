@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { PaymentBridge } from "./wallet-types.js";
+import type { CardTransfer } from "./transfer-types.js";
 
 export type NetworkStatus = {
   checkedAt: string;
@@ -13,12 +15,29 @@ export type VaultMember = { address: string };
 export type VaultInvitation = { address: string };
 export type VaultStatus = { contractAddress: string; codeId: string; balance: string; memberCount: number; currentMember: VaultMember | null; currentInvitation: VaultInvitation | null; members: VaultMember[]; invitations: VaultInvitation[] };
 
+const payments: PaymentBridge = {
+  incoming: (owner, page) => ipcRenderer.invoke("payments:incoming", owner, page),
+  contacts: owner => ipcRenderer.invoke("contacts:list", owner),
+  saveContact: (owner, value) => ipcRenderer.invoke("contacts:save", owner, value),
+  removeContact: (owner, id) => ipcRenderer.invoke("contacts:remove", owner, id),
+  mainnetEnabled: () => ipcRenderer.invoke("mainnet:enabled"),
+  reviewMainnet: (chain, recipient, amount) => ipcRenderer.invoke("mainnet:review", chain, recipient, amount),
+  executeMainnet: (chain, id, credential, salt) => ipcRenderer.invoke("mainnet:execute", chain, id, credential, salt),
+  mainnetHistory: chain => ipcRenderer.invoke("mainnet:history", chain),
+  reviewCheckout: raw => ipcRenderer.invoke("checkout:review", raw),
+  executeCheckout: (id, credential, salt) => ipcRenderer.invoke("checkout:execute", id, credential, salt),
+  checkCheckout: id => ipcRenderer.invoke("checkout:check", id),
+  checkoutHistory: () => ipcRenderer.invoke("checkout:history"),
+};
+
 contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
+  payments: Object.freeze(payments),
   getNetworkStatus: (): Promise<NetworkStatus> => ipcRenderer.invoke("network:status"),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke("external:open", url),
   copyAddress: (address: string): Promise<void> => ipcRenderer.invoke("clipboard:write-address", address),
   getWalletStatus: (): Promise<{ account: AccountStatus; chains: Record<"ethereum" | "bitcoin", ChainAccountStatus> }> => ipcRenderer.invoke("wallet:status"),
   logout: (): Promise<{ closed: boolean }> => ipcRenderer.invoke("wallet:logout"),
+  verifyProfile: (asset: "ipi" | "ethereum" | "bitcoin", credential: string, expectedSalt: string): Promise<void> => ipcRenderer.invoke("wallet:verify-profile", asset, credential, expectedSalt),
   initializeChain: (chain: "ethereum" | "bitcoin", credential: string, recoveryCredential: string, expectedSalt: string | null): Promise<ChainAccountStatus> => ipcRenderer.invoke("chains:initialize", chain, credential, recoveryCredential, expectedSalt),
   recoverChainPassword: (chain: "ethereum" | "bitcoin", recoveryCredential: string, nextCredential: string, expectedSalt: string | null): Promise<ChainAccountStatus> => ipcRenderer.invoke("chains:recover", chain, recoveryCredential, nextCredential, expectedSalt),
   unlockChain: (chain: "ethereum" | "bitcoin", credential: string, expectedSalt: string | null): Promise<ChainAccountStatus> => ipcRenderer.invoke("chains:unlock", chain, credential, expectedSalt),
@@ -42,7 +61,10 @@ contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
   },
   getBalance: (address: string): Promise<{ address: string; amount: string }> => ipcRenderer.invoke("account:balance", address),
   reviewSend: (recipient: string, amount: string) => ipcRenderer.invoke("send:review", recipient, amount),
-  executeSend: (reviewId: string) => ipcRenderer.invoke("send:execute", reviewId),
+  executeSend: (reviewId: string): Promise<CardTransfer> => ipcRenderer.invoke("send:execute", reviewId),
+  listCardTransfers: (): Promise<CardTransfer[]> => ipcRenderer.invoke("send:history"),
+  recheckCardTransfer: (hash: string): Promise<CardTransfer> => ipcRenderer.invoke("send:recheck", hash),
+  copyTransactionHash: (hash: string): Promise<void> => ipcRenderer.invoke("clipboard:write-tx-hash", hash),
   getVaultConfiguration: (): Promise<VaultConfiguration> => ipcRenderer.invoke("vault:configuration"),
   getVaultStatus: (contractAddress: string): Promise<VaultStatus> => ipcRenderer.invoke("vault:status", contractAddress),
   getVaultRelayPoolStatus: (contractAddress: string, relays: string[]): Promise<{ vault: string; relays: string[] }> => ipcRenderer.invoke("vault:relay-pool-status", contractAddress, relays),

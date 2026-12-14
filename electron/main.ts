@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, powerMonitor, session, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, powerMonitor, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -14,8 +14,20 @@ import { MsgExecuteContract, MsgInstantiateContract } from "cosmjs-types/cosmwas
 import { AuthInfo, Fee, ModeInfo, SignDoc, SignerInfo, TxBody, TxRaw } from "cosmjs-types/cosmos/tx/v1beta1/tx";
 import { SignMode } from "cosmjs-types/cosmos/tx/signing/v1beta1/signing";
 import { CARD_VAULT, CHAIN, ENDPOINTS, PAYMENT_RELAY } from "./config.js";
+import { verifiedRelaySlot, verifyContractInfo } from "./contract-info.js";
+import { validateBitcoinMainnetAddress, validateIpiAddress } from "./addresses.js";
+import { AddressBook } from "./contacts.js";
+import { incomingPayments } from "./incoming.js";
+import { MainnetTransfers, type MainnetIdentity, type MainnetResult } from "./mainnet.js";
+import { checkoutMessage, decodeCheckout, verifyCheckout } from "./checkout.js";
+import { Settlements } from "./settlement.js";
+import type { CheckoutRequest } from "./checkout-types.js";
+import type { CheckoutReview } from "./wallet-types.js";
 import { fetchJson } from "./network.js";
+import { verifyRelayPaymentEvents } from "./relay-events.js";
 import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, validateCredential, validateReviewId, withCredentialHex } from "./security.js";
+import { broadcastAndConfirm, CardTransfers } from "./transactions.js";
+import { walletAsset, walletEntry } from "./wallet-protocol.js";
 import { PublicWalletSession, type SessionChainStatus } from "./wallet-session.js";
 
 const currentDir = fileURLToPath(new URL(".", import.meta.url));
@@ -26,6 +38,11 @@ const appIconPath = app.isPackaged
 const pythonExecutable = app.isPackaged ? "/usr/bin/python3" : (process.env.IPI_WALLET_PYTHON ?? "python3");
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 app.enableSandbox();
+if (app.isPackaged) {
+  protocol.registerSchemesAsPrivileged([{
+    scheme: "ipi-wallet", privileges: { standard: true, secure: true },
+  }]);
+}
 if (!hasSingleInstanceLock) app.quit();
 
 const ALLOWED_EXTERNAL_HOSTS = new Set([
@@ -58,7 +75,7 @@ type CardBridgeStatus = { connected: boolean; initialized: boolean; publicKey: s
 type ChainSelector = "ethereum" | "bitcoin";
 type CardBridgeAction = "presence" | "status" | "initialize" | "verify" | "change-password" | "recover" | "sign" | "status-profile" | "initialize-profile" | "verify-profile" | "change-password-profile" | "recover-profile" | "sign-profile";
 type CardPresence = { connected: true; reader: string; atr: string };
-type SendReview = { reviewId: string; expiresAt: string; sender: string; recipient: string; amount: string; fee: string; balance: string; chainId: string };
+type SendReview = { reviewId: string; expiresAt: string; sender: string; recipient: string; amount: string; fee: string; balance: string; chainId: string; hasPendingMatch: boolean };
 type PendingReview = { review: SendReview; signDoc: SignDoc; publicKey: string; credentialSalt: string | null; expiresAt: number };
 type VaultMember = { address: string };
 type VaultInvitation = { address: string };
@@ -92,10 +109,30 @@ type VaultReview = {
   route?: string[];
   paymentId?: string;
 };
-type PendingVaultReview = { review: VaultReview; signDoc: SignDoc; publicKey: string; credentialSalt: string | null; expiresAt: number };
+type PendingVaultReview = { review: VaultReview; routeSlots?: number[]; signDoc: SignDoc; publicKey: string; credentialSalt: string | null; expiresAt: number };
 const pendingReviews = new Map<string, PendingReview>();
 const pendingVaultReviews = new Map<string, PendingVaultReview>();
 const publicWalletSession = new PublicWalletSession();
+let cardTransfers = new CardTransfers();
+const mainnetEnabled = process.env.IPI_WALLET_MAINNET_SEND === "1";
+const mainnetTransfers = new MainnetTransfers();
+const mainnetHistory: MainnetResult[] = [];
+let authorizationGeneration = 0;
+let settlements = new Settlements();
+let pendingCheckout: { review: CheckoutReview; publicKey: string; salt: string; signDoc: SignDoc } | null = null;
+
+function resetCardSession(): void {
+  clearAllUnlocks();
+  mainnetTransfers.reset();
+  mainnetHistory.length = 0;
+  settlements = new Settlements();
+  cardTransfers.reset();
+  cardTransfers = new CardTransfers();
+}
+
+function requireCurrentSession(session: CardTransfers): void {
+  if (session !== cardTransfers || applicationQuitting) throw new Error("The wallet session changed");
+}
 
 function hardenedPythonEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env };
@@ -123,6 +160,9 @@ function clearUnlockCredential(): void {
 }
 
 function clearAllUnlocks(): void {
+  authorizationGeneration++;
+  pendingCheckout = null;
+  mainnetTransfers.invalidateReview();
   const wasUnlocked = unlockSession !== null;
   clearUnlockCredential();
   pendingReviews.clear();
@@ -230,13 +270,16 @@ async function accountSummary() {
     activeCardReader = card.reader;
     activeCardHasIpiApplet = true;
     if (!card.initialized || !card.publicKey) {
-      if (publicWalletSession.clear()) clearAllUnlocks();
+      if (publicWalletSession.clear()) resetCardSession();
       return { exists: false, installed: true, cardConnected: true, address: null, publicKey: null, reader: card.reader, profile: card.profile, credentialSalt: card.credentialSalt, security: card.security, unlocked: false };
     }
     const publicKey = secp256k1.Point.fromBytes(Buffer.from(card.publicKey, "hex")).toBytes(true);
     const keyHex = bytesToHex(publicKey);
     const connected = { exists: true, installed: true, cardConnected: true, address: addressFromPublicKey(publicKey), publicKey: keyHex, reader: card.reader, profile: card.profile, credentialSalt: card.credentialSalt, security: card.security, unlocked: unlockSession?.matches(keyHex) ?? false };
-    if (publicWalletSession.rememberAccount(connected)) clearAllUnlocks();
+    if (publicWalletSession.rememberAccount(connected)) {
+      resetCardSession();
+      connected.unlocked = false;
+    }
     return connected;
   } catch {
     clearUnlockCredential();
@@ -244,7 +287,7 @@ async function accountSummary() {
       const presence = await cardBridge("presence") as CardPresence;
       activeCardReader = presence.reader;
       activeCardHasIpiApplet = false;
-      if (publicWalletSession.clear()) clearAllUnlocks();
+      if (publicWalletSession.clear()) resetCardSession();
       return { exists: false, installed: false, cardConnected: true, address: null, publicKey: null, reader: presence.reader, profile: "unprovisioned", credentialSalt: null, security: { supported: false, state: "applet-missing", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false };
     } catch {
       activeCardReader = null;
@@ -309,16 +352,6 @@ function compactLowSSignature(derHex: string): Uint8Array {
   return normalized.toBytes("compact");
 }
 
-function validateIpiAddress(raw: unknown, label = "Recipient"): string {
-  if (typeof raw !== "string") throw new Error(`${label} address is required`);
-  try {
-    const decoded = bech32.decode(raw as `${string}1${string}`, 90);
-    const bytes = bech32.fromWords(decoded.words);
-    if (decoded.prefix !== CHAIN.bech32Prefix || (bytes.length !== 20 && bytes.length !== 32)) throw new Error("invalid");
-    return raw.toLowerCase();
-  } catch { throw new Error(`${label} must be a valid IPI address`); }
-}
-
 function validateCardAddress(raw: unknown, label = "Card"): string {
   const address = validateIpiAddress(raw, label);
   const decoded = bech32.decode(address as `${string}1${string}`, 90);
@@ -348,18 +381,6 @@ async function queryBalance(address: string): Promise<string> {
 function validateEthereumAddress(raw: unknown): string {
   if (typeof raw !== "string" || !/^0x[0-9a-f]{40}$/i.test(raw)) throw new Error("Invalid Ethereum address");
   return raw;
-}
-
-function validateBitcoinMainnetAddress(raw: unknown): string {
-  if (typeof raw !== "string") throw new Error("Invalid Bitcoin Mainnet address");
-  try {
-    const decoded = bech32.decode(raw as `${string}1${string}`, 90);
-    const program = bech32.fromWords(decoded.words.slice(1));
-    if (decoded.prefix !== "bc" || decoded.words[0] !== 0 || program.length !== 20) throw new Error("invalid");
-    return raw.toLowerCase();
-  } catch {
-    throw new Error("Invalid native SegWit Bitcoin Mainnet address");
-  }
 }
 
 async function ethereumRpc(method: string, params: unknown[]): Promise<unknown> {
@@ -600,30 +621,13 @@ async function queryVaultSmart(contractAddress: string, message: unknown): Promi
 async function verifyPaymentRelay(rawAddress: unknown, expectedVault?: string): Promise<PaymentRelay> {
   if (!PAYMENT_RELAY.codeId) throw new Error("IPI Payment Relay code ID is not configured");
   const address = validateIpiAddress(rawAddress, "Payment relay");
-  const payload = await fetchJson(`${ENDPOINTS.rest}/cosmwasm/wasm/v1/contract/${encodeURIComponent(address)}`) as Record<string, any>;
-  const responseAddress = String(payload?.address ?? address).toLowerCase();
-  const info = payload?.contract_info ?? payload?.contractInfo;
-  const codeId = String(info?.code_id ?? info?.codeId ?? "");
-  const admin = info?.admin;
-  if (responseAddress !== address || codeId !== PAYMENT_RELAY.codeId) {
-    throw new Error("Address is not an approved IPI Payment Relay contract");
-  }
-  if (admin !== undefined && admin !== null && admin !== "") {
-    throw new Error("Payment relay contract is upgradeable by an external administrator");
-  }
+  const payload = await fetchJson(`${ENDPOINTS.rest}/cosmwasm/wasm/v1/contract/${encodeURIComponent(address)}`);
+  verifyContractInfo(payload, address, PAYMENT_RELAY.codeId);
   const config = await queryVaultSmart(address, { config: {} });
   const vault = validateIpiAddress(config?.vault, "Relay vault");
-  const slot = Number(config?.slot);
-  const relayCount = Number(config?.relay_count);
-  if (config?.denom !== CHAIN.baseDenom
-    || !Number.isSafeInteger(slot)
-    || slot < 0
-    || slot >= PAYMENT_RELAY.count
-    || relayCount !== PAYMENT_RELAY.count) {
-    throw new Error("Payment relay configuration is malformed");
-  }
+  const slot = verifiedRelaySlot(config);
   if (expectedVault && vault !== expectedVault) throw new Error("Payment relay belongs to a different vault");
-  return { address, vault, slot, codeId };
+  return { address, vault, slot, codeId: PAYMENT_RELAY.codeId };
 }
 
 async function validatePaymentRelayPool(rawRelays: unknown, rawVault: unknown): Promise<PaymentRelay[]> {
@@ -639,8 +643,8 @@ async function validatePaymentRelayPool(rawRelays: unknown, rawVault: unknown): 
   return relays;
 }
 
-function shuffledRelayAddresses(relays: PaymentRelay[]): string[] {
-  const route = relays.map((relay) => relay.address);
+function shuffledRelayRoute(relays: PaymentRelay[]): PaymentRelay[] {
+  const route = [...relays];
   for (let index = route.length - 1; index > 0; index -= 1) {
     const selected = randomInt(index + 1);
     [route[index], route[selected]] = [route[selected], route[index]];
@@ -650,18 +654,9 @@ function shuffledRelayAddresses(relays: PaymentRelay[]): string[] {
 
 async function verifyVaultContract(contractAddress: string): Promise<string> {
   if (!CARD_VAULT.codeId) throw new Error("IPI Card Vault code ID is not configured");
-  const payload = await fetchJson(`${ENDPOINTS.rest}/cosmwasm/wasm/v1/contract/${encodeURIComponent(contractAddress)}`) as Record<string, any>;
-  const responseAddress = String(payload?.address ?? contractAddress).toLowerCase();
-  const info = payload?.contract_info ?? payload?.contractInfo;
-  const codeId = String(info?.code_id ?? info?.codeId ?? "");
-  const admin = info?.admin;
-  if (responseAddress !== contractAddress || codeId !== CARD_VAULT.codeId) {
-    throw new Error("Address is not an approved IPI Card Vault contract");
-  }
-  if (admin !== undefined && admin !== null && admin !== "") {
-    throw new Error("Vault contract is upgradeable by an external administrator");
-  }
-  return codeId;
+  const payload = await fetchJson(`${ENDPOINTS.rest}/cosmwasm/wasm/v1/contract/${encodeURIComponent(contractAddress)}`);
+  verifyContractInfo(payload, contractAddress, CARD_VAULT.codeId);
+  return CARD_VAULT.codeId;
 }
 
 function normalizeVaultMember(raw: any): VaultMember {
@@ -725,34 +720,7 @@ async function hasVaultFeeGrant(contractAddress: string, cardAddress: string): P
   });
 }
 
-async function broadcastAndConfirm(txBytes: Uint8Array, expectedHash: string): Promise<{ txHash: string; height: string; events: unknown[] }> {
-  const payload = await fetchJson(`${ENDPOINTS.rest}/cosmos/tx/v1beta1/txs`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ tx_bytes: Buffer.from(txBytes).toString("base64"), mode: "BROADCAST_MODE_SYNC" }),
-  }) as Record<string, any>;
-  const response = payload?.tx_response;
-  if (!/^[0-9A-F]{64}$/i.test(String(response?.txhash ?? ""))) throw new Error("Broadcast returned no transaction hash");
-  if (Number(response.code) !== 0) throw new Error(`Broadcast rejected transaction (code ${response.code}): ${response.raw_log ?? ""}`);
-  const txHash = String(response.txhash).toUpperCase();
-  if (txHash !== expectedHash) throw new Error("Broadcast endpoint returned a hash that does not match the signed transaction");
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    try {
-      const inclusion = await fetchJson(`${ENDPOINTS.rest}/cosmos/tx/v1beta1/txs/${txHash}`) as Record<string, any>;
-      const included = inclusion?.tx_response;
-      if (Number(included?.code) !== 0) throw new Error(`Transaction failed on-chain (code ${included?.code})`);
-      if (String(included?.txhash ?? "").toUpperCase() !== expectedHash) throw new Error("Inclusion response identified a different transaction");
-      if (!/^[1-9]\d*$/.test(String(included?.height ?? ""))) throw new Error("Malformed inclusion response");
-      return { txHash, height: String(included.height), events: Array.isArray(included.events) ? included.events : [] };
-    } catch (error: any) {
-      if (!String(error?.message).includes("HTTP 404")) throw error;
-    }
-  }
-  throw new Error(`Broadcast ${txHash} was not confirmed within 60 seconds`);
-}
-
-async function signReviewedTransaction(pending: { signDoc: SignDoc; publicKey: string; credentialSalt: string | null }): Promise<{ txHash: string; height: string; events: unknown[] }> {
+async function signReviewedTransaction(pending: { signDoc: SignDoc; publicKey: string; credentialSalt: string | null }): Promise<{ txBytes: Uint8Array; expectedHash: string }> {
   let signingCredential: Buffer | null = null;
   try {
     const account = await accountSummary();
@@ -765,22 +733,11 @@ async function signReviewedTransaction(pending: { signDoc: SignDoc; publicKey: s
     if (!unlockSession) throw new Error("Unlock the IPI Card in Security before signing");
     signingCredential = unlockSession.consume(account.publicKey);
     unlockSession = null;
-    const publicKey = Buffer.from(account.publicKey, "hex");
     const digest = keccak_256(SignDoc.encode(pending.signDoc).finish());
-    const cardResult = await withCredentialHex(signingCredential, (credentialHex) => cardBridge(
-      "sign-profile",
-      "ipi",
-      credentialHex,
-      bytesToHex(digest),
-      account.credentialSalt ?? "",
-    )) as { signatureDer: string; publicKey: string };
-    const cardPublicKey = secp256k1.Point.fromBytes(Buffer.from(cardResult.publicKey, "hex")).toBytes(true);
-    if (bytesToHex(cardPublicKey) !== account.publicKey) throw new Error("The signing card changed during transaction preparation");
-    const signature = compactLowSSignature(cardResult.signatureDer);
-    if (!secp256k1.verify(signature, digest, publicKey, { prehash: false, lowS: true, format: "compact" })) throw new Error("Local signature verification failed");
+    const signature = await signCardDigest("ipi", account.publicKey, account.credentialSalt ?? "", digest, signingCredential);
     const txBytes = TxRaw.encode(TxRaw.fromPartial({ bodyBytes: pending.signDoc.bodyBytes, authInfoBytes: pending.signDoc.authInfoBytes, signatures: [signature] })).finish();
     const expectedHash = bytesToHex(sha256(txBytes)).toUpperCase();
-    return await broadcastAndConfirm(txBytes, expectedHash);
+    return { txBytes, expectedHash };
   } finally {
     signingCredential?.fill(0);
   }
@@ -796,19 +753,6 @@ function eventText(raw: unknown): string {
   } catch {
     return raw;
   }
-}
-
-function eventAttributeText(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  try {
-    const bytes = Buffer.from(raw, "base64");
-    const decoded = bytes.toString("utf8");
-    const canonical = bytes.toString("base64").replace(/=+$/, "");
-    if (canonical === raw.replace(/=+$/, "") && /^[\x20-\x7e]+$/.test(decoded)) return decoded;
-  } catch {
-    // REST responses may expose event attributes directly instead of base64.
-  }
-  return raw;
 }
 
 function instantiatedContractAddresses(events: unknown[], label: string): string[] {
@@ -833,40 +777,6 @@ function instantiatedContractAddress(events: unknown[]): string {
   throw new Error("The instantiate transaction did not report a vault address");
 }
 
-function verifyRelayPaymentEvents(events: unknown[], review: VaultReview): void {
-  if (!review.contractAddress || !review.target || !review.amount || !review.paymentId || !review.route) {
-    throw new Error("Reviewed relay payment is incomplete");
-  }
-  const relayEvents = events.flatMap((rawEvent) => {
-    const event = rawEvent as Record<string, any>;
-    if (!String(event?.type ?? "").endsWith("ipi_payment_relay") || !Array.isArray(event?.attributes)) return [];
-    const attributes = new Map<string, string>();
-    for (const rawAttribute of event.attributes) {
-      const attribute = rawAttribute as Record<string, unknown>;
-      attributes.set(eventAttributeText(attribute.key), eventAttributeText(attribute.value));
-    }
-    return [attributes];
-  });
-  if (relayEvents.length !== PAYMENT_RELAY.count) throw new Error("Confirmed transaction did not report the complete payment relay route");
-  const eventsByRelay = new Map(relayEvents.map((attributes) => [attributes.get("relay"), attributes]));
-  if (eventsByRelay.size !== PAYMENT_RELAY.count) throw new Error("Confirmed payment relay events contain duplicate hops");
-  for (const [index, relay] of review.route.entries()) {
-    const attributes = eventsByRelay.get(relay);
-    if (!attributes) throw new Error("Confirmed payment relay route is missing a reviewed hop");
-    const expectedNext = review.route[index + 1] ?? review.target;
-    if (attributes.get("payment_id") !== review.paymentId
-      || attributes.get("vault") !== review.contractAddress
-      || attributes.get("controller") !== review.signer
-      || attributes.get("relay") !== relay
-      || attributes.get("next") !== expectedNext
-      || attributes.get("recipient") !== review.target
-      || attributes.get("amount") !== review.amount
-      || attributes.get("denom") !== CHAIN.baseDenom) {
-      throw new Error("Confirmed payment relay route differs from the reviewed operation");
-    }
-  }
-}
-
 function hexToNumber(value: unknown): number | null {
   if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) return null;
   const parsed = Number.parseInt(value.slice(2), 16);
@@ -876,9 +786,9 @@ function hexToNumber(value: unknown): number | null {
 function assertTrustedSender(event: IpcMainInvokeEvent): void {
   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) throw new Error("IPC request came from an untrusted frame");
   const sender = new URL(event.senderFrame.url);
-  const trusted = isDevelopment
-    ? sender.origin === "http://127.0.0.1:5173"
-    : sender.protocol === "file:" && fileURLToPath(sender) === join(currentDir, "../dist/index.html");
+  const trusted = app.isPackaged ? sender.href === walletEntry
+    : isDevelopment ? sender.origin === "http://127.0.0.1:5173"
+      : sender.protocol === "file:" && fileURLToPath(sender) === join(currentDir, "../dist/index.html");
   if (!trusted) throw new Error("IPC request came from an untrusted origin");
 }
 
@@ -947,12 +857,37 @@ handleIpc("clipboard:write-address", (_event, rawAddress: unknown) => {
   clipboard.writeText(address);
 });
 
+handleIpc("clipboard:write-tx-hash", (_event, hash: unknown) => {
+  if (typeof hash !== "string" || !cardTransfers.list().some(entry => entry.txHash === hash)) {
+    throw new Error("Unknown transfer for this wallet session");
+  }
+  clipboard.writeText(hash);
+});
+
 handleIpc("wallet:status", async () => walletSummary());
 
 handleIpc("wallet:logout", async () => {
-  clearAllUnlocks();
+  resetCardSession();
   setImmediate(() => app.quit());
   return { closed: true };
+});
+
+// A resume check must never create a signing session or invoke recovery.
+handleIpc("wallet:verify-profile", async (_event, rawAsset: unknown, rawCredential: unknown, rawExpectedSalt: unknown) => {
+  const asset = rawAsset === "ipi" ? "ipi" : validateChainSelector(rawAsset);
+  const card = await cardBridge("status-profile", asset) as CardBridgeStatus;
+  const salt = validateExpectedSalt(rawExpectedSalt, card);
+  if (!salt || !card.initialized || !card.publicKey || !card.security.recoverySupported
+    || card.security.state !== "locked" || !card.security.triesRemaining) {
+    throw new Error("Cannot verify this card profile for initialization");
+  }
+  const credential = validateCredential(rawCredential);
+  try {
+    const result = await withCredentialHex(credential, (hex) => cardBridge("verify-profile", asset, hex, salt));
+    if (result?.verified !== true || result.reader !== card.reader) throw new Error("Card verification was not confirmed");
+  } finally {
+    credential.fill(0);
+  }
 });
 
 handleIpc("chains:initialize", async (_event, rawChain: unknown, rawCredential: unknown, rawRecoveryCredential: unknown, rawExpectedSalt: unknown) => {
@@ -1108,8 +1043,186 @@ handleIpc("account:balance", async (_event, rawAddress: unknown) => {
   return { address, amount: await queryBalance(address) };
 });
 
+function ownerAddress(expected: unknown): string {
+  const account = publicWalletSession.account();
+  if (!account?.address || expected !== account.address) throw new Error("Wallet account changed");
+  return account.address;
+}
+
+function addressBook(owner: unknown): AddressBook {
+  return new AddressBook(app.getPath("userData"), ownerAddress(owner));
+}
+
+handleIpc("contacts:list", (_, owner) => addressBook(owner).list());
+handleIpc("contacts:save", (_, owner, input) => addressBook(owner).save(input));
+handleIpc("contacts:remove", (_, owner, id) => addressBook(owner).remove(id));
+handleIpc("payments:incoming", async (_, owner, page) => {
+  const session = cardTransfers;
+  const result = await incomingPayments(ownerAddress(owner), page);
+  requireCurrentSession(session);
+  return result;
+});
+
+async function currentMainnetCard(chain: ChainSelector): Promise<MainnetIdentity> {
+  const personal = await accountSummary();
+  if (!personal.cardConnected || !personal.exists) throw new Error("Connect the initialized IPI Card");
+  const account = await chainAccountSummary(chain, true);
+  if (!account.initialized || !account.address || !account.publicKey || account.reader !== personal.reader ||
+      !account.security.supported || account.security.state === "blocked" || !account.security.recoverySupported ||
+      !account.credentialSalt || account.profile !== chain + "-mainnet-v2") {
+    throw new Error("This transfer requires the corresponding recovery-enabled card profile");
+  }
+  return { chain, address: account.address, publicKey: account.publicKey, credentialSalt: account.credentialSalt };
+}
+
+// Only reviewed plans supply a digest. The renderer cannot pass a digest, a
+// transaction, a fee, an RPC method, or a destination at execution time.
+async function signCardDigest(
+  asset: "ipi" | ChainSelector, key: string, salt: string, digest: Uint8Array, credential: Buffer,
+): Promise<Uint8Array> {
+  if (digest.length !== 32) throw new Error("Invalid signing digest");
+  const card = await withCredentialHex(credential, hex =>
+    cardBridge("sign-profile", asset, hex, bytesToHex(digest), salt)
+  ) as { signatureDer: string; publicKey: string };
+  const actual = secp256k1.Point.fromBytes(Buffer.from(card.publicKey, "hex")).toBytes(true);
+  if (bytesToHex(actual) !== key) throw new Error("The signing card changed");
+  const signature = compactLowSSignature(card.signatureDer);
+  if (!secp256k1.verify(signature, digest, actual, { prehash: false, lowS: true, format: "compact" })) {
+    throw new Error("Local signature verification failed");
+  }
+  return signature;
+}
+
+handleIpc("mainnet:enabled", () => mainnetEnabled);
+handleIpc("mainnet:history", (_, rawChain) => {
+  const chain = validateChainSelector(rawChain);
+  return mainnetHistory.filter(item => item.chain === chain);
+});
+handleIpc("mainnet:review", async (_, rawChain, recipient, amount) => {
+  const generation = authorizationGeneration;
+  const identity = await currentMainnetCard(validateChainSelector(rawChain));
+  if (generation !== authorizationGeneration) throw new Error("Card changed. Review the transfer again.");
+  const review = await mainnetTransfers.review(identity, recipient, amount);
+  const uncertain = mainnetHistory.find(item => item.state === "unknown" && item.chain === identity.chain &&
+    item.sender === identity.address && item.recipient === review.recipient && item.amount === review.amount);
+  if (uncertain) {
+    review.details.unshift("An earlier payment of this amount to the same address may have succeeded. Check " + uncertain.txHash + " before sending again.");
+  }
+  return review;
+});
+
+handleIpc("mainnet:execute", async (_, rawChain, id, rawCredential, salt) => {
+  if (!mainnetEnabled) throw new Error("Mainnet signing is disabled in this installation");
+  if (sendInProgress) throw new Error("Another transaction is already in progress");
+  const chain = validateChainSelector(rawChain);
+  const generation = authorizationGeneration;
+  const session = cardTransfers;
+  sendInProgress = true;
+  try {
+    const identity = await currentMainnetCard(chain);
+    if (salt !== identity.credentialSalt || generation !== authorizationGeneration) throw new Error("Card changed after review");
+    const result = await mainnetTransfers.execute(id, identity, async digest => {
+      const current = await currentMainnetCard(chain);
+      if (current.publicKey !== identity.publicKey || current.credentialSalt !== identity.credentialSalt ||
+          generation !== authorizationGeneration) throw new Error("Card changed before signing");
+      const credential = validateCredential(rawCredential);
+      try {
+        return await signCardDigest(chain, identity.publicKey, identity.credentialSalt, digest, credential);
+      } finally { credential.fill(0); }
+    });
+    requireCurrentSession(session);
+    mainnetHistory.unshift(result);
+    mainnetHistory.length = Math.min(mainnetHistory.length, 20);
+    return result;
+  } finally { sendInProgress = false; }
+});
+
+async function checkoutPlan(request: CheckoutRequest, buyer: string, key: string) {
+  settlements.assertAvailable(request);
+  const [balance, info, status] = await Promise.all([
+    queryBalance(buyer), queryAccount(buyer), fetchJson(ENDPOINTS.comet + "/status"), verifyCheckout(request, buyer),
+  ]);
+  assertIpiChain(status as Record<string, unknown>);
+  // The one-item plan matches Tokenomy's reference fee. Add 50k gas per extra item.
+  const gas = CHAIN.gasLimit + BigInt(request.products.length - 1) * 50_000n;
+  const fee = BigInt(CHAIN.feeBase) * gas / CHAIN.gasLimit;
+  const total = BigInt(request.total_amount) + fee;
+  if (total > BigInt(balance)) throw new Error("Checkout total including fee exceeds the card balance");
+  const signDoc = makeMessageSignDoc(checkoutMessage(request), Buffer.from(key, "hex"), info.accountNumber, info.sequence, fee.toString(), gas);
+  return { signDoc, fee: fee.toString(), total: total.toString() };
+}
+
+handleIpc("checkout:review", async (_, raw) => {
+  if (sendInProgress) throw new Error("Another transaction is already in progress");
+  const generation = authorizationGeneration;
+  const account = await accountSummary();
+  requireIpiAccount(account);
+  if (!account.credentialSalt || account.security.state === "blocked") throw new Error("Checkout requires a protected and unblocked IPI profile");
+  const request = decodeCheckout(raw, account.address);
+  const plan = await checkoutPlan(request, account.address, account.publicKey);
+  const expiresAt = Math.min(Date.now() + REVIEW_TTL_MS, request.expires_at_ms);
+  if (generation !== authorizationGeneration || Date.now() >= expiresAt) throw new Error("Checkout expired or wallet changed");
+  const review: CheckoutReview = { reviewId: randomUUID(), request, expiresAt, total: plan.total, fee: plan.fee };
+  pendingCheckout = { review, signDoc: plan.signDoc, publicKey: account.publicKey, salt: account.credentialSalt };
+  return review;
+});
+
+handleIpc("checkout:execute", async (_, rawId, rawCredential, expectedSalt) => {
+  if (sendInProgress) throw new Error("Another transaction is already in progress");
+  const id = validateReviewId(rawId, "checkout");
+  const pending = pendingCheckout;
+  if (!pending || pending.review.reviewId !== id || pending.review.expiresAt <= Date.now()) throw new Error("Review the checkout again");
+  const generation = authorizationGeneration;
+  const session = cardTransfers;
+  pendingCheckout = null;
+  sendInProgress = true;
+  try {
+    const { review, publicKey, salt, signDoc } = pending;
+    const { request } = review;
+    const fresh = await checkoutPlan(request, request.buyer, publicKey);
+    if (!Buffer.from(SignDoc.encode(fresh.signDoc).finish()).equals(SignDoc.encode(signDoc).finish())) {
+      throw new Error("Checkout or account sequence changed. Review it again.");
+    }
+    const current = await accountSummary();
+    if (!current.cardConnected || !current.security.supported || current.security.state === "blocked" || current.address !== request.buyer ||
+        current.publicKey !== publicKey || current.credentialSalt !== salt || salt !== expectedSalt ||
+        generation !== authorizationGeneration || Date.now() >= review.expiresAt) {
+      throw new Error("Card changed or checkout expired. Review it again.");
+    }
+    clearUnlockCredential();
+    const credential = validateCredential(rawCredential);
+    let signature: Uint8Array;
+    try {
+      signature = await signCardDigest("ipi", publicKey, salt, keccak_256(SignDoc.encode(signDoc).finish()), credential);
+    } finally { credential.fill(0); }
+    if (generation !== authorizationGeneration || Date.now() >= review.expiresAt) throw new Error("Authorization expired before submission");
+    const txBytes = TxRaw.encode({ bodyBytes: signDoc.bodyBytes, authInfoBytes: signDoc.authInfoBytes, signatures: [signature] }).finish();
+    const outcome = await settlements.submit(request, txBytes, bytesToHex(sha256(txBytes)).toUpperCase());
+    requireCurrentSession(session);
+    return outcome;
+  } finally { sendInProgress = false; }
+});
+
+handleIpc("checkout:history", () => settlements.list());
+handleIpc("checkout:check", async (_, id) => {
+  const session = cardTransfers;
+  const outcome = await settlements.check(id);
+  requireCurrentSession(session);
+  return outcome;
+});
+
+handleIpc("send:history", () => cardTransfers.list());
+
+handleIpc("send:recheck", async (_event, hash: unknown) => {
+  const session = cardTransfers;
+  const result = await session.recheck(hash);
+  requireCurrentSession(session);
+  return result;
+});
+
 handleIpc("send:review", async (_event, rawRecipient: unknown, rawAmount: unknown) => {
   const account = await accountSummary();
+  const session = cardTransfers;
   if (!account.exists || !account.address || !account.publicKey) throw new Error("Insert an initialized IPI Card");
   if (!account.security.supported) throw new Error("The IPI signing profile does not provide password security");
   const recipient = validateIpiAddress(rawRecipient);
@@ -1143,13 +1256,18 @@ handleIpc("send:review", async (_event, rawRecipient: unknown, rawAmount: unknow
     fee: CHAIN.feeBase,
     balance,
     chainId: CHAIN.cosmosChainId,
+    hasPendingMatch: session.list().some(entry =>
+      entry.state === "pending" && entry.recipient === recipient && entry.amount === amount
+    ),
   };
+  requireCurrentSession(session);
   pendingReviews.clear();
   pendingReviews.set(reviewId, { review, signDoc, publicKey: account.publicKey, credentialSalt: account.credentialSalt, expiresAt });
   return review;
 });
 
 handleIpc("send:execute", async (_event, rawReviewId: unknown) => {
+  const session = cardTransfers;
   if (sendInProgress) throw new Error("Another transaction is already in progress");
   const reviewId = validateReviewId(rawReviewId, "transfer");
   sendInProgress = true;
@@ -1169,24 +1287,22 @@ handleIpc("send:execute", async (_event, rawReviewId: unknown) => {
     const balanceBefore = await queryBalance(account.address);
     if (BigInt(pending.review.amount) + BigInt(CHAIN.feeBase) > BigInt(balanceBefore)) throw new Error("Amount plus fee exceeds wallet balance");
     if (!unlockSession?.matches(pending.publicKey)) throw new Error("Unlock the IPI Card in Security before signing");
+    requireCurrentSession(session);
+    if (pendingReviews.get(reviewId) !== pending || pending.expiresAt <= Date.now()) {
+      throw new Error("Review this transfer again before signing");
+    }
     pendingReviews.delete(reviewId);
-    const { events: _events, ...result } = await signReviewedTransaction(pending);
-    const balanceAfter = await queryBalance(account.address);
-    const expectedDelta = BigInt(pending.review.amount) + BigInt(CHAIN.feeBase);
-    return {
-      ...pending.review,
-      ...result,
-      balanceBefore,
-      balanceAfter,
-      balanceDeltaMatches: BigInt(balanceBefore) - BigInt(balanceAfter) === expectedDelta,
-      signatureVerified: true,
-    };
+    const { txBytes, expectedHash } = await signReviewedTransaction(pending);
+    requireCurrentSession(session);
+    const transfer = await session.broadcast(txBytes, expectedHash, pending.review);
+    requireCurrentSession(session);
+    return transfer;
   } finally {
     sendInProgress = false;
   }
 });
 
-function requireVaultAccount(account: Awaited<ReturnType<typeof accountSummary>>): asserts account is typeof account & { address: string; publicKey: string } {
+function requireIpiAccount(account: Awaited<ReturnType<typeof accountSummary>>): asserts account is typeof account & { address: string; publicKey: string } {
   if (!account.exists || !account.address || !account.publicKey) throw new Error("Insert an initialized IPI Card");
   if (!account.security.supported) throw new Error("The IPI signing profile does not provide password security");
 }
@@ -1201,6 +1317,7 @@ function storeVaultReview(
   account: { publicKey: string; credentialSalt: string | null },
   review: Omit<VaultReview, "reviewId" | "expiresAt" | "chainId" | "codeId">,
   signDoc: SignDoc,
+  routeSlots?: number[],
 ): VaultReview {
   if (!CARD_VAULT.codeId) throw new Error("IPI Card Vault code ID is not configured");
   pendingVaultReviews.clear();
@@ -1215,6 +1332,7 @@ function storeVaultReview(
   };
   pendingVaultReviews.set(reviewId, {
     review: complete,
+    routeSlots,
     signDoc,
     publicKey: account.publicKey,
     credentialSalt: account.credentialSalt,
@@ -1225,7 +1343,7 @@ function storeVaultReview(
 
 async function vaultSigningContext(fee: string, rawVaultAddress?: unknown, allowFeeGrant = true) {
   const account = await accountSummary();
-  requireVaultAccount(account);
+  requireIpiAccount(account);
   const vaultAddress = rawVaultAddress === undefined
     ? null
     : validateIpiAddress(rawVaultAddress, "Vault");
@@ -1260,13 +1378,13 @@ handleIpc("vault:configuration", async () => ({
 
 handleIpc("vault:status", async (_event, rawContractAddress: unknown) => {
   const account = await accountSummary();
-  requireVaultAccount(account);
+  requireIpiAccount(account);
   return queryVaultStatus(rawContractAddress, account.address);
 });
 
 handleIpc("vault:relay-pool-status", async (_event, rawContractAddress: unknown, rawRelays: unknown) => {
   const account = await accountSummary();
-  requireVaultAccount(account);
+  requireIpiAccount(account);
   const status = await queryVaultStatus(rawContractAddress, account.address);
   if (!status.currentMember) throw new Error("Only an active vault card can use its payment relays");
   const relays = await validatePaymentRelayPool(rawRelays, status.contractAddress);
@@ -1473,7 +1591,8 @@ handleIpc("vault:review-relay-transfer", async (
   }
   const spendableBalance = BigInt(status.balance) - BigInt(feeGranter ? PAYMENT_RELAY.paymentFeeBase : "0");
   if (BigInt(amount) > spendableBalance) throw new Error("Amount plus the network fee exceeds the shared vault balance");
-  const route = shuffledRelayAddresses(relays);
+  const orderedRelays = shuffledRelayRoute(relays);
+  const route = orderedRelays.map((relay) => relay.address);
   const paymentId = randomBytes(32).toString("hex");
   const signDoc = makeRelayPaymentSignDoc(
     account.address,
@@ -1500,10 +1619,11 @@ handleIpc("vault:review-relay-transfer", async (
     relayCodeId: PAYMENT_RELAY.codeId,
     route,
     paymentId,
-  }, signDoc);
+  }, signDoc, orderedRelays.map((relay) => relay.slot));
 });
 
 handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
+  const session = cardTransfers;
   if (sendInProgress) throw new Error("Another transaction is already in progress");
   const reviewId = validateReviewId(rawReviewId, "vault");
   sendInProgress = true;
@@ -1519,7 +1639,7 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
       throw new Error("Payment relay code configuration changed after review");
     }
     const account = await accountSummary();
-    requireVaultAccount(account);
+    requireIpiAccount(account);
     if (!account.cardConnected) throw new Error("Insert or tap the IPI Card that opened this wallet session");
     if (account.address !== pending.review.signer || account.publicKey !== pending.publicKey || account.credentialSalt !== pending.credentialSalt) {
       throw new Error("The signing card changed after vault review");
@@ -1571,7 +1691,10 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
         if (!pending.review.route || pending.review.route.length !== PAYMENT_RELAY.count) {
           throw new Error("The reviewed payment relay route is incomplete");
         }
-        await validatePaymentRelayPool(pending.review.route, status.contractAddress);
+        const currentPool = await validatePaymentRelayPool(pending.review.route, status.contractAddress);
+        if (currentPool.some((relay, index) => pending.routeSlots?.[index] !== relay.slot)) {
+          throw new Error("Payment relay slot configuration changed after review");
+        }
         const spendableBalance = BigInt(status.balance) - BigInt(pending.review.feeGranter ? pending.review.fee : "0");
         if (!pending.review.amount || BigInt(pending.review.amount) > spendableBalance) {
           throw new Error("The vault balance changed after review");
@@ -1579,8 +1702,14 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
       }
     }
     if (!unlockSession?.matches(pending.publicKey)) throw new Error("Unlock the IPI Card in Security before signing");
+    requireCurrentSession(session);
+    if (pendingVaultReviews.get(reviewId) !== pending || pending.expiresAt <= Date.now()) {
+      throw new Error("Review this vault operation again before signing");
+    }
     pendingVaultReviews.delete(reviewId);
-    const signed = await signReviewedTransaction(pending);
+    const { txBytes, expectedHash } = await signReviewedTransaction(pending);
+    requireCurrentSession(session);
+    const signed = await broadcastAndConfirm(txBytes, expectedHash);
     const contractAddress = pending.review.action === "create"
       ? instantiatedContractAddress(signed.events)
       : pending.review.contractAddress;
@@ -1601,7 +1730,7 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
     }
     if (pending.review.action === "relay-transfer") {
       try {
-        verifyRelayPaymentEvents(signed.events, pending.review);
+        verifyRelayPaymentEvents(signed.events, { ...pending.review, routeSlots: pending.routeSlots });
       } catch (error) {
         throw new Error(`Payment transaction ${signed.txHash} is confirmed, but public event verification failed: ${error instanceof Error ? error.message : "unknown error"}. Do not send it again`);
       }
@@ -1651,7 +1780,8 @@ function createWindow(): void {
   });
   window.webContents.once("did-finish-load", () => startCardWatcher(window));
 
-  if (isDevelopment) void window.loadURL("http://127.0.0.1:5173");
+  if (app.isPackaged) void window.loadURL(walletEntry);
+  else if (isDevelopment) void window.loadURL("http://127.0.0.1:5173");
   else void window.loadFile(join(currentDir, "../dist/index.html"));
 }
 
@@ -1727,6 +1857,7 @@ app.on("second-instance", () => {
 
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
+  if (app.isPackaged) protocol.handle("ipi-wallet", request => walletAsset(join(currentDir, "../dist"), request));
   session.defaultSession.setPermissionCheckHandler(() => false);
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   powerMonitor.on("lock-screen", clearAllUnlocks);
@@ -1744,7 +1875,7 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   applicationQuitting = true;
   sendInProgress = false;
-  clearAllUnlocks();
+  resetCardSession();
   cardWatcher?.kill();
   cardWatcher = null;
   if (cardWatcherRestartTimer) clearTimeout(cardWatcherRestartTimer);

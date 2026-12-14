@@ -6,11 +6,13 @@ type NetworkStatus = {
 
 interface Window {
   ipiDesktop: {
+    payments: import("../electron/wallet-types").PaymentBridge;
     getNetworkStatus(): Promise<NetworkStatus>;
     openExternal(url: string): Promise<void>;
     copyAddress(address: string): Promise<void>;
     getWalletStatus(): Promise<{ account: AccountStatus; chains: Record<"ethereum" | "bitcoin", ChainAccountStatus> }>;
     logout(): Promise<{ closed: boolean }>;
+    verifyProfile(asset: "ipi" | "ethereum" | "bitcoin", credential: string, expectedSalt: string): Promise<void>;
     initializeChain(chain: "ethereum" | "bitcoin", credential: string, recoveryCredential: string, expectedSalt: string | null): Promise<ChainAccountStatus>;
     recoverChainPassword(chain: "ethereum" | "bitcoin", recoveryCredential: string, nextCredential: string, expectedSalt: string | null): Promise<ChainAccountStatus>;
     unlockChain(chain: "ethereum" | "bitcoin", credential: string, expectedSalt: string | null): Promise<ChainAccountStatus>;
@@ -26,7 +28,10 @@ interface Window {
     onSecurityLocked(callback: () => void): () => void;
     getBalance(address: string): Promise<{ address: string; amount: string }>;
     reviewSend(recipient: string, amount: string): Promise<SendReview>;
-    executeSend(reviewId: string): Promise<SendResult>;
+    executeSend(reviewId: string): Promise<CardTransfer>;
+    listCardTransfers(): Promise<CardTransfer[]>;
+    recheckCardTransfer(hash: string): Promise<CardTransfer>;
+    copyTransactionHash(hash: string): Promise<void>;
     getVaultConfiguration(): Promise<VaultConfiguration>;
     getVaultStatus(contractAddress: string): Promise<VaultStatus>;
     getVaultRelayPoolStatus(contractAddress: string, relays: string[]): Promise<{ vault: string; relays: string[] }>;
@@ -44,8 +49,8 @@ interface Window {
 type CardSecurity = { supported: boolean; state: string; triesRemaining: number | null; retryLimit: number | null; recoverySupported: boolean; recoveryTriesRemaining: number | null; recoveryRetryLimit: number | null };
 type AccountStatus = { exists: boolean; installed: boolean; cardConnected: boolean; address: string | null; publicKey: string | null; reader: string; profile: string; credentialSalt: string | null; security: CardSecurity; unlocked: boolean };
 type ChainAccountStatus = { chain: "ethereum" | "bitcoin"; installed: boolean; initialized: boolean; address: string | null; publicKey: string | null; reader: string; profile: string; credentialSalt: string | null; authCounter: number | null; security: CardSecurity; unlocked: boolean };
-type SendReview = { reviewId: string; expiresAt: string; sender: string; recipient: string; amount: string; fee: string; balance: string; chainId: string };
-type SendResult = SendReview & { txHash: string; height: string; balanceBefore: string; balanceAfter: string; balanceDeltaMatches: boolean; signatureVerified: boolean };
+type SendReview = { reviewId: string; expiresAt: string; sender: string; recipient: string; amount: string; fee: string; balance: string; chainId: string; hasPendingMatch: boolean };
+type CardTransfer = import("../electron/transfer-types").CardTransfer;
 type VaultMember = { address: string };
 type VaultInvitation = { address: string };
 type VaultStatus = { contractAddress: string; codeId: string; balance: string; memberCount: number; currentMember: VaultMember | null; currentInvitation: VaultInvitation | null; members: VaultMember[]; invitations: VaultInvitation[] };
