@@ -1,0 +1,53 @@
+// Display and profile selection are shared with the renderer. The main process
+// performs its own validation and always derives addresses from card keys.
+export type NativeId = "xrp" | "tron" | "litecoin" | "dogecoin";
+export type NativeTarget = { native: NativeId; tag?: number };
+export type NativeAddresses = Partial<Record<NativeId, string>>;
+export type NativeCoin = {
+  id: NativeId;
+  profile: "ethereum" | "bitcoin";
+  symbol: string;
+  name: string;
+  decimals: number;
+  hint: string;
+  instructions: string;
+};
+
+export const NATIVE_COINS: readonly Readonly<NativeCoin>[] = Object.freeze([
+  { id: "xrp", profile: "ethereum", symbol: "XRP", name: "XRP Ledger", decimals: 6, hint: "r…",
+    instructions: "Use a funded classic account. Check whether the recipient requires a destination tag." },
+  { id: "tron", profile: "ethereum", symbol: "TRX", name: "TRON", decimals: 6, hint: "T…",
+    instructions: "Send native TRX to an active personal account. Bandwidth costs may change before inclusion." },
+  { id: "litecoin", profile: "bitcoin", symbol: "LTC", name: "Litecoin", decimals: 8, hint: "ltc1q…",
+    instructions: "Use native SegWit (ltc1q). One confirmed input must cover the amount and fee." },
+  { id: "dogecoin", profile: "bitcoin", symbol: "DOGE", name: "Dogecoin", decimals: 8, hint: "D…",
+    instructions: "Use a standard Dogecoin address starting with D. One confirmed input must cover the amount and fee." },
+].map(row => Object.freeze(row as NativeCoin)));
+
+export function nativeCoin(id: unknown): NativeCoin {
+  const coin = NATIVE_COINS.find(row => row.id === id);
+  if (!coin) throw new Error("Unsupported native payment network");
+  return coin;
+}
+
+export function nativeTarget(raw: unknown): NativeTarget {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Object.hasOwn(raw, "native") ||
+      !("native" in raw) || Object.keys(raw).some(key => key !== "native" && key !== "tag")) {
+    throw new Error("Invalid native payment selection");
+  }
+  const { id } = nativeCoin(raw.native);
+  if (!("tag" in raw)) return { native: id };
+  if (id !== "xrp" || !Object.hasOwn(raw, "tag") || typeof raw.tag !== "number" ||
+      !Number.isSafeInteger(raw.tag) || raw.tag < 0 || raw.tag > 0xffffffff) {
+    throw new Error("Invalid XRP destination tag");
+  }
+  return { native: id, tag: raw.tag };
+}
+
+export function parseTag(value: string): number | undefined {
+  if (!value) return;
+  if (!/^(0|[1-9][0-9]{0,9})$/.test(value) || Number(value) > 0xffffffff) {
+    throw new Error("Enter an XRP destination tag from 0 to 4294967295, or leave it empty.");
+  }
+  return Number(value);
+}

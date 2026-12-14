@@ -13,6 +13,7 @@ export type MainnetPlan = {
   fee: bigint;
   details: string[];
   spendKey: string;
+  expiresAtMs?: number;
   digest: Uint8Array;
   revalidate(): Promise<void>;
   finalize(signature: Uint8Array): { txHash: string; submit(): Promise<unknown> };
@@ -65,9 +66,12 @@ export class MainnetTransfers {
     if (this.#attempted.has(plan.spendKey)) {
       throw new Error("This nonce or input was already submitted. Check the previous transaction before continuing.");
     }
+    const now = Date.now();
+    const deadline = Math.min(now + TTL_MS, plan.expiresAtMs ?? Infinity);
+    if (!Number.isSafeInteger(deadline) || deadline <= now) throw new Error("Mainnet review expired");
     const review: MainnetReview = {
       reviewId: randomUUID(),
-      expiresAt: new Date(Date.now() + TTL_MS).toISOString(),
+      expiresAt: new Date(deadline).toISOString(),
       ...(asset ? { asset } : {}),
       chain, sender: address, recipient: plan.recipient, amount: amount.toString(),
       fee: plan.fee.toString(), total: ((asset?.contract ? 0n : amount) + plan.fee).toString(), details: plan.details,
