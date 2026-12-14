@@ -13,6 +13,17 @@ RPC endpoint per network. Ethereum retains the existing
 rate-limit requests and can associate a queried address with the user's IP.
 Treat a missing response as an unavailable balance.
 
+## Checking the catalogue
+
+After a local build, `node scripts/check-public-networks.mjs` makes **live**
+HTTPS requests to the public providers below. It checks each network ID,
+obtains fee quotes for the five transfer networks and reads `decimals()`
+on each [listed contract](TOKENS.md). It discloses your IP address and the
+public contracts queried. It uses no wallet, user addresses or signatures.
+Run it separately from the offline tests. A successful response only checks
+these metadata fields at that moment. It cannot establish that a transfer
+will work, that a token is genuine or that the RPC is honest.
+
 ## Network records
 
 Each network name links to the corresponding record in the
