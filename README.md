@@ -25,7 +25,8 @@ application only reads public keys and requests authorized signatures.
 - IPI amount requests, QR image import and terminal-signed Checkout V2,
 - Bitcoin and Ethereum mainnet receive, fee previews and opt-in transfers,
 - on-demand balances on 35 EVM networks, including listed and custom ERC-20s,
-- external public-address monitoring through 38 watch-only entries,
+- card addresses, QR codes, previews and opt-in payments for XRP, TRX, LTC and DOGE,
+- 38 external address readers, including SOL with SPL and Token-2022 balances,
 - opt-in transfers for five EVM networks and eligible listed tokens,
 - isolated password/KDF domains for every card profile;
 - one-pass, resumable initialization of all factory profiles with one shared
@@ -155,7 +156,15 @@ Selecting a network needs no new key, applet or recovery phrase.
 | --- | --- |
 | [35 EVM networks](docs/EVM-NETWORKS.md) | Check the balance of the same card address on each network. Each chain has its own ledger. |
 | [190 ERC-20 entries on 31 networks](docs/TOKENS.md) | Select the network and contract. The list includes multiple deployments of the same asset. Use **Other ERC-20 contract** to inspect another compatible token. |
-| [38 watch entries](docs/WATCH-NETWORKS.md) | Enter an existing public address for SOL, XRP, ADA, DOGE, LTC and others. Wallet can check its native balance. It cannot create keys or sign for these accounts. |
+| [XRP](docs/XRP.md), [TRX](docs/TRON.md), [LTC and DOGE](docs/LTC-DOGE.md) | Choose **My card** to see a local address, copy it, show its QR code or preview a payment. XRP, TRX and LTC use the Ethereum key. DOGE uses the Bitcoin key. |
+| [38 external address readers](docs/WATCH-NETWORKS.md) | Check an existing public address. Four of these networks also have a separate **My card** mode. External addresses never grant spending access. |
+| [Solana](docs/SOLANA.md) | Check SOL or choose **Check SPL tokens** for balances by mint, including Token-2022. The current card profiles cannot sign Solana transactions. |
+
+Use **Preview** to list the nine networks in this catalogue with transfer
+previews. Bitcoin is separate under **Send from card**. The four additional
+card addresses reuse existing keys. Activity can be linked across networks,
+and losing access to a key affects all accounts using it. Displaying an
+address does not create an account on chain. The QR encodes only the address.
 
 With a card session open, click **Check balance** to query just that selection.
 **Recent checks** shows up to 20 results while this view stays open. Selecting
@@ -175,14 +184,22 @@ asset in **Networks & tokens** and open the transfer preview. This requires
 a connected, initialized, recovery-enabled profile.
 
 - Bitcoin supports one confirmed native SegWit input and one P2WPKH recipient.
+- Litecoin and Dogecoin each require a single confirmed input. Use a
+  lowercase `ltc1q` recipient for LTC or a `D` address for DOGE.
+- XRP and TRX payments require existing accounts. Verify the XRP destination
+  tag with the recipient. Zero and an omitted tag have different meanings.
+  TRX transfers have no memo support and bandwidth charges can change.
 - Ethereum, Polygon PoS, Avalanche C-Chain, Gnosis and BNB Smart Chain
   support native transfers to ordinary accounts. The [83 eligible token
   deployments](docs/TOKENS.md) also require successful simulation and enough
   native currency for gas. A custom token is always view-only.
 - Launch-time `IPI_WALLET_MAINNET_SEND=1` permits BTC and native ETH on
   Ethereum. Other supported EVM transfers, including Ethereum tokens, also
-  require `IPI_WALLET_MULTICHAIN_SEND=1`. Every signature still requires a
-  review and explicit password approval. Both switches default to off.
+  require `IPI_WALLET_MULTICHAIN_SEND=1`.
+- XRP, TRX, LTC and DOGE require `IPI_WALLET_MAINNET_SEND=1` and
+  `IPI_WALLET_NATIVE_SEND=1`. LTC and DOGE also need a BlockCypher API token
+  in `IPI_WALLET_BLOCKCYPHER_TOKEN` to send. All switches default to off.
+  Every signature still requires a review and explicit password approval.
 
 Keep signing disabled during local tests. A submitted transaction still
 needs an independent confirmation check. Read [transfer limits](docs/PAYMENTS.md)

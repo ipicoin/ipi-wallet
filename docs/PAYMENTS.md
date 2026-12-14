@@ -61,17 +61,19 @@ after the terminal request expires. The first successful inclusion height
 stays pinned across checks and restarts. A session holds up to 100 checkout
 attempts, including restored entries.
 
-## EVM and Bitcoin mainnets
+## Mainnet payments
 
-A review expires after 90 seconds. Signing requires an explicit process opt-in,
+A review lasts at most 90 seconds. Signing requires an explicit process opt-in,
 a matching connected recovery-enabled profile and a fresh Card Password
 approval. The main process checks the network and spend state again, calls
-the card for one digest, verifies the DER signature locally and constructs
+the card for one digest, verifies the normalized signature locally and constructs
 the final transaction. Changing cards or locking invalidates the plan.
 
 The native BTC and Ethereum ETH paths require `IPI_WALLET_MAINNET_SEND=1`.
-All other eligible assets require that switch and
-`IPI_WALLET_MULTICHAIN_SEND=1`. Both default to off. The selector, sender,
+Other eligible EVM assets additionally require `IPI_WALLET_MULTICHAIN_SEND=1`.
+XRP, TRX, LTC and DOGE require `IPI_WALLET_MAINNET_SEND=1` and
+`IPI_WALLET_NATIVE_SEND=1`. LTC and DOGE also require a BlockCypher token
+to enable signing and submission. All switches default to off. The selector, sender,
 profile and credential salt must agree at execution. The renderer cannot
 authorize an altcoin by omitting the selector.
 
@@ -111,11 +113,18 @@ of the entire debit, including any [additional L2 fees](https://docs.optimism.io
   confirmed P2WPKH input must cover the amount and fee. Change can only go
   to the same card. The wallet supports 1–100 sat/vB, a minimum output of
   546 sat and budgets 110 or 141 vbytes for one or two outputs.
+- [LTC and DOGE](LTC-DOGE.md) verify a confirmed funding transaction and
+  use one input. Litecoin uses native SegWit and Dogecoin uses legacy P2PKH.
+- [XRP](XRP.md) binds both accounts, destination tag if present, sender
+  sequence, fee, reserves and last eligible ledger to a direct Payment.
+- [TRX](TRON.md) checks both accounts, sender permissions and a solidified
+  reference block. The bandwidth estimate cannot cap the protocol fee.
 
 The history holds up to 20 mainnet submissions in the current card session.
 A successful RPC submission is an acknowledgement. Independently check the
 locally calculated hash for confirmation. A timeout or mismatched response
-is ambiguous. The wallet never retries POST and blocks reuse of the same
-EVM nonce across assets on the same chain, or the same BTC input, during
-this session. Switching cards or restarting
+is ambiguous. Wallet never retries submission. Within one session it blocks
+reuse of an EVM nonce across assets on the same chain, a funding outpoint
+across BTC, LTC and DOGE, or an XRP account sequence. For TRX it guards
+against the same sender, recipient and amount. Switching cards or restarting
 clears this guard. Before retrying, verify the original result externally.

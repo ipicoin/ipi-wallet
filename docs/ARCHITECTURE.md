@@ -12,8 +12,8 @@ The application never generates or exports a private key. The three
 applets hold separate keys for IPI, Ethereum and Bitcoin. All supported
 EVM networks use the Ethereum profile and its public address. The IPI
 Testnet adapter can build and broadcast `SIGN_MODE_DIRECT` transfers.
-EVM and BTC payments use separate main-process transaction builders.
-The ETH/BTC launch switch alone cannot enable other EVM transfers.
+Each transaction format has a main-process builder. The ETH/BTC launch
+switch alone cannot enable additional networks or token transfers.
 See [payment formats and checks](PAYMENTS.md) for the execution boundaries.
 Protocol v3 password recovery changes only the signing credential. The keys
 and addresses remain unchanged inside their applets.
@@ -27,6 +27,14 @@ contract address or `null` for the native currency. The main process
 constructs every request. It checks the public wallet session again
 before returning a balance. No endpoint, RPC method, transaction bytes
 or arbitrary signing payload comes from the asset picker.
+
+The [native selector](../electron/native-coins.ts) accepts four IDs and an
+optional uint32 destination tag only for XRP. The main process derives a
+network address from the selected card profile's public key and rechecks
+the selection on execution. [XRP](XRP.md), [TRON](TRON.md) and
+[Litecoin](LTC-DOGE.md) use the Ethereum profile. Dogecoin uses the
+Bitcoin profile. This keeps Bitcoin and Litecoin P2WPKH scripts on
+different keys. An external address lookup cannot supply a sender.
 
 Three capabilities must be evaluated separately for each network.
 
@@ -44,7 +52,8 @@ Three capabilities must be evaluated separately for each network.
 [Standard Solana transactions](https://solana.com/developers/docs/core/transactions)
 require Ed25519 signatures. The existing IPI applets use secp256k1 ECDSA.
 Card-backed SOL would require a compatible signer, provisioning and a
-Solana transaction builder. The viewer accepts public addresses only.
+Solana transaction builder. The [SOL and SPL reader](SOLANA.md) accepts
+public addresses only.
 There is no software key or seed phrase fallback.
 
 ## Wallet identity session

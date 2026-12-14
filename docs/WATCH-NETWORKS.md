@@ -1,5 +1,10 @@
 # Public address balances
 
+The **Watch** filter opens external address mode. For [XRP](XRP.md),
+[TRX](TRON.md), [LTC and DOGE](LTC-DOGE.md), **My card** switches to a
+different address derived from your card. For [Solana](SOLANA.md), use
+**Check SPL tokens** separately to look up token accounts by owner.
+
 Select the network and enter a **public address only**. Never paste recovery
 words, a seed or a secret key. A valid address format does not prove ownership.
 For example, [Solana](https://solana.com/developers/docs/core/accounts/account-structure)
