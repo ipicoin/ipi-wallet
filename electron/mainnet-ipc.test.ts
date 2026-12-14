@@ -249,3 +249,80 @@ it("returns public addresses for the matching card profiles and binds Solana rea
   await expect(pending).rejects.toThrow("session changed");
   expect(signatures).toHaveLength(0);
 });
+
+it("binds XRP tag zero to the reviewed payment, signed bytes, nonce and per-network history", async () => {
+  nativeFlags(true, true, false);
+  const { invoke, signatures, credential, salt } = cardFixture(sampleKey(1), sampleKey(2));
+  // Match the independent XRPL vector in native-xrp.test.ts through the full IPC path.
+  const recipient = "rcM6pp3HTU5AS3Z122kH3w3AzerJRnZ1P";
+  const digest = "f6995d72516290f0ce60876d19c84502f8d95aa4dcd3c4de3016e4223a394030";
+  const txHash = "0887a1fc2a9ea7711b2121eb56a494f7c0ff43b4a3f1a9e5e60954313db03084";
+  const ledger = {
+    seq: 108900000, hash: "AB".repeat(32), close_time: Math.floor(Date.now() / 1000) - 946_684_800,
+    reserve_base: 1_000_000, reserve_inc: 200_000, base_fee: 10,
+  };
+  const open = ledger.seq + 2;
+  const submitted: string[] = [];
+  const rpc = vi.fn(async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://s1.ripple.com:51234");
+    const { method, params: [arg] } = JSON.parse(String(init.body));
+    const reply = (data: object) => ({ result: { status: "success", ...data } });
+    switch (method) {
+      case "server_state":
+        return reply({ state: { server_state: "full", network_id: 0, validated_ledger: ledger } });
+      case "fee":
+        return reply({ ledger_current_index: open, drops: { base_fee: "10", minimum_fee: "10", open_ledger_fee: "10" } });
+      case "account_info":
+        expect([xrpSender, recipient]).toContain(arg.account);
+        return reply({
+          ...(arg.queue ? { ledger_current_index: open, queue_data: { txn_count: 0 } } :
+            { ledger_hash: ledger.hash, ledger_index: ledger.seq, validated: true }),
+          account_data: {
+            Account: arg.account, LedgerEntryType: "AccountRoot", Flags: arg.account === recipient ? 0x20000 : 0,
+            Sequence: 12345, OwnerCount: 2, Balance: "3000000",
+          },
+        });
+      case "submit":
+        submitted.push(arg.tx_blob);
+        return reply({
+          engine_result: "tesSUCCESS", engine_result_code: 0, accepted: true, applied: true, broadcast: true, queued: false,
+          tx_blob: arg.tx_blob, tx_json: { hash: txHash.toUpperCase() },
+        });
+      default: throw new Error("Unexpected RPC call");
+    }
+  });
+  vi.doMock("./network.js", () => ({ fetchJson: rpc, fetchText: vi.fn() }));
+  await import("./main.js");
+  const target = { native: "xrp", tag: 0 };
+  const review = (asset: object) => invoke("mainnet:review", "ethereum", recipient, "1.234567", asset) as Promise<MainnetReview>;
+  const execute = (id: string, asset?: object) => invoke("mainnet:execute", "ethereum", id, credential, salt, asset);
+  await expect(review({ native: "xrp" })).rejects.toThrow("tag");
+  for (const wrong of [undefined, { native: "xrp" }, { ...target, tag: 1 }, { native: "tron" }]) {
+    const plan = await review(target);
+    const before = rpc.mock.calls.length;
+    await expect(execute(plan.reviewId, wrong)).rejects.toThrow("changed");
+    expect(rpc).toHaveBeenCalledTimes(before);
+  }
+  expect(signatures).toHaveLength(0);
+  expect(submitted).toHaveLength(0);
+  const plan = await review(target);
+  expect(plan).toMatchObject({
+    coin: { native: "xrp", tag: 0 }, chain: "ethereum", sender: xrpSender, recipient,
+    amount: "1234567", fee: "10", total: "1234577",
+  });
+  expect(plan.asset).toBeUndefined();
+  const result = await execute(plan.reviewId, target);
+  expect(result).toEqual({ ...plan, state: "submitted", txHash });
+  expect(submitted[0]).toMatch(/^120000228000000024000030392E00000000201B/);
+  await expect(execute(plan.reviewId, target)).rejects.toThrow("already used");
+  await expect(review({ ...target, tag: 1 })).rejects.toThrow("already submitted");
+  expect(signatures).toEqual([["ethereum", credential, digest, salt]]);
+  expect(submitted).toHaveLength(1);
+  expect(await invoke("mainnet:history", "ethereum", { native: "xrp" })).toEqual([result]);
+  for (const asset of [undefined, { native: "tron" }, { native: "litecoin" }, { chainId: 137, contract: null }]) {
+    expect(await invoke("mainnet:history", "ethereum", asset)).toEqual([]);
+  }
+  expect(await invoke("mainnet:history", "bitcoin", { native: "dogecoin" })).toEqual([]);
+  await invoke("wallet:logout");
+  expect(await invoke("mainnet:history", "ethereum", target)).toEqual([]);
+});
