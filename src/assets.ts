@@ -107,7 +107,7 @@ export async function bindAssets(
     root.innerHTML = `<button type="button" class="text-button" id="assets-back">← Networks &amp; tokens</button>
       ${mainnetPanel(profile.chain, connected && supportsReview(profile), asset)}`;
     root.querySelector<HTMLButtonElement>("#assets-back")!.onclick = () => explore();
-    void bindMainnet(owner, account, explore, () => { snapshots = []; }, asset);
+    void bindMainnet(owner, account, () => explore(), () => { snapshots = []; }, asset);
     root.scrollIntoView({ block: "nearest" });
   }
 
@@ -148,6 +148,7 @@ export async function bindAssets(
     const payable = evm ? network.transfers && (selected === "native" || !!preset) : !!profile;
     const ready = profile && supportsReview(profile);
     const needsCard = !owner || (!!profile && !address);
+    const unavailable = card && owner && profile?.initialized && !address;
     const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
     panel.innerHTML = `
       <div class="network-heading"><h2>${html(network.name)}</h2>
@@ -161,7 +162,7 @@ export async function bindAssets(
       ${custom ? `<label>ERC-20 contract address<input id="asset-contract" spellcheck="false" placeholder="0x…" maxlength="42" required></label>
         <p>Verify the contract with the issuer. Anyone can copy a token symbol.</p>` : ""}
       ${profile ? `<div class="network-address card-address"><span>${html(card ? card.symbol + " address" : "Your address")} · ${profile.chain === "ethereum" ? "Ethereum" : "Bitcoin"} card profile</span>
-          <code id="native-address">${html(address ?? "Open the matching card profile first.")}</code>
+          <code id="native-address">${html(address ?? (unavailable ? "Card address unavailable." : "Open the matching card profile first."))}</code>
           ${address ? `<div class="native-tools">
             <button type="button" class="text-button" id="native-copy">Copy address</button>
             <button type="button" class="text-button" id="native-show" aria-expanded="false">Show QR</button>
@@ -175,7 +176,8 @@ export async function bindAssets(
         <label>Public address<input id="watch-address" spellcheck="false" placeholder="${html("exampleHint" in network ? network.exampleHint : "")}" maxlength="128" required></label>
         <p class="asset-caution">Only paste a public address. Never enter private keys or recovery words.</p>`}
       <div id="asset-balance" role="status"></div>
-      ${needsCard ? `<p>${profile ? "Open an initialized IPI Card or set up all three profiles."
+      ${needsCard ? `<p>${unavailable ? "Check the connected card and reopen Networks &amp; tokens."
+        : profile ? "Open an initialized IPI Card or set up all three profiles."
         : "Connect an initialized IPI Card to check external balances."}</p>` : ""}
       <div class="asset-actions">
         <button id="asset-check" class="button primary" ${needsCard ? "disabled" : ""}>Check balance</button>

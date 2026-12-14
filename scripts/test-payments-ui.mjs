@@ -159,6 +159,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       },
       nativeAddresses:async owner=>{
         guard(owner===sender,'wrong native address owner');
+        if(window.addressFailure) throw new Error('Simulated address failure');
         return structuredClone(addresses);
       },
       solanaTokens:async(owner,address)=>{
@@ -454,7 +455,8 @@ try {
   await checkText('#mainnet [data-mode]','Preview only');
   assert.equal(await page.evaluate(()=>window.previewTarget),undefined);
   assert.equal(await page.evaluate(()=>window.historyTarget.chain),'bitcoin');
-  await $('#assets-back').click();
+  await $('#send-recipient').fill(btc(4));
+  await review('assets-bitcoin','BTC','0.0000021 BTC','0.0100021 BTC');
   await checkText('#native-address',btc(3));
   await click('[data-snapshots]','Clear all');
   stage('asset filters and delayed Polygon balance');
@@ -483,6 +485,11 @@ try {
   await checkText('#asset-transfer','Preview transfer');
   await $('#assets [data-filter=evm]').click();
   assert.equal(await $('#assets [data-network]').count(),catalog.evm.length);
+  const permissions=await page.evaluate(()=>[...document.querySelectorAll('[data-network]')].map(button=>{
+    button.click();
+    return [button.dataset.network,button.dataset.mode,!!document.querySelector('#asset-transfer')];
+  }));
+  assert.deepEqual(permissions.sort(),catalog.evm.map(n=>['evm-'+n.chainId,n.transfers?'card':'balance',n.transfers]).sort());
   await $('#assets [data-filter=all]').click();
   await $('#network-search').fill('MissingCoin');
   assert.equal(await $('#asset-transfer, #native-copy, #native-address, .native-qr').count(),0);
@@ -654,6 +661,18 @@ try {
     await take('assets-'+id+'-preview','#mainnet .review');
     await $('#assets-back').click();
   }
+  stage('address failure clears old account data and leaves dedicated profiles usable');
+  await nav('overview');
+  await page.evaluate(()=>{window.addressFailure=true;});
+  await nav('assets');
+  await $('[data-network=cosmos]').click();
+  await checkText('#native-address','Card address unavailable');
+  assert.equal(await $('#asset-check').isDisabled(),true);
+  assert.equal(await $('#asset-transfer, #native-copy, #native-show').count(),0);
+  await $('[data-network=bitcoin]').click();
+  await checkText('#native-address',btc(3));
+  await checkText('#asset-transfer','Preview transfer');
+  await page.evaluate(()=>{window.addressFailure=false;});
   stage('multipart checkout images, explicit authorization and settlement');
   await page.setViewportSize({width:1040,height:700});
   await nav('checkout');
@@ -683,7 +702,7 @@ try {
   await checkText('[data-recovery] summary','recovery is off');
   assert.deepEqual(await page.evaluate(()=>window.recoveryChoices),[true,false]);
   const final=await stats();
-  assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin','polygon-usdc',...Object.keys(native)],
+  assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin','bitcoin','polygon-usdc',...Object.keys(native)],
     assetReads:['custom','POL','USDC','solana','SPL','SPL'],nativeReads:Object.keys(native),mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});
   assert.deepEqual(failures,[]);
   console.log('Offline Chromium payments smoke passed', final);
