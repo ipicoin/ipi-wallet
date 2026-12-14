@@ -6,7 +6,13 @@ material value.
 - IPI runs on `ipi-testnet-1`.
 - Mainnet transaction previews are available. The main process refuses real
   ETH and BTC signing unless launched with `IPI_WALLET_MAINNET_SEND=1`.
+  Listed ERC-20s and other supported EVM networks require the additional
+  `IPI_WALLET_MULTICHAIN_SEND=1` switch. Both switches default to off.
   Software tests do not establish hardware or live-chain readiness.
+- One Ethereum card key controls all EVM assets. Verify the chain ID,
+  contract, recipient, amount and native fee independently. Avoid funding
+  accounts on networks where spending is unavailable. External watch
+  addresses give no signing rights.
 - Treat QR contents and local contacts as untrusted. Check the full destination
   and cost. An uncertain submission may already have reached the network.
 - The card has no trusted display or confirmation button; a compromised host

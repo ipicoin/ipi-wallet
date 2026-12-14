@@ -51,6 +51,17 @@ configured node's active terminal record. A compromised node can misreport
 ownership, balances, fee estimates and settlement. No local light client
 verifies the chain. For limitations see [payment checks](PAYMENTS.md).
 
+EVM reviews bind the numeric chain ID, sender, nonce, recipient, amount,
+contract and fee parameters. The Ethereum key is shared across EVM networks.
+A compromise affects every asset secured by that key. Network identity
+checks catch misconfiguration. A dishonest RPC can fabricate even a
+successful simulation. A contract may be upgraded, paused, charge transfer
+fees or behave differently at execution. A preset is a bundled address and
+precision, without guarantees about the issuer or value. A custom token
+cannot authorize a transaction. The renderer can request checks of public
+addresses on known networks, so a compromised renderer could disclose
+addresses to multiple providers.
+
 The card remains the key boundary, but it has no trusted display. A fully
 compromised host can misrepresent intent before signing; independent review,
 transaction policy and a future trusted confirmation device are required for

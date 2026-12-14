@@ -11,6 +11,23 @@ Switching card identities, logging out or quitting discards the list. A status
 check sends the transaction hash to the configured IPI REST endpoint. **Copy
 hash** places it on the system clipboard, where it may outlive the session.
 
+## Networks and tokens
+
+Browsing and searching the asset catalogue happens locally. The existing
+IPI, Ethereum and Bitcoin refreshes continue separately. **Check balance**
+contacts the selected [EVM provider](EVM-NETWORKS.md) or [public address
+provider](WATCH-NETWORKS.md). That service can see the public address,
+time, IP address and any queried contract. EVM addresses repeat across
+chains. Providers can link those accounts or associate a watch address
+with your other requests, regardless of who controls it.
+
+**Recent checks** keeps up to 20 results, including the public addresses,
+in the active page. **Clear all** removes the list. Leaving the view or
+switching cards discards it. These results and custom contracts stay out
+of contacts and the encrypted recovery file. The wallet does not control
+provider logs. Never enter private keys or recovery words into any address
+field.
+
 ## Optional encrypted recovery
 
 With recovery enabled, Wallet also saves pending IPI hashes, addresses,
@@ -40,8 +57,9 @@ not erase backups, public records, or current in-memory session history.
 
 Opening incoming payments sends an address filter and page number to the
 IPI REST provider. Checkout verification looks up merchant, terminal, product
-and replay identifiers before signing. ETH fee previews disclose the sender
-and intended recipient to the RPC provider. Bitcoin previews disclose the
+and replay identifiers before signing. EVM fee previews disclose the sender
+and intended recipient to the RPC provider. Gas estimation and token
+simulation can also disclose the amount and contract. Bitcoin previews disclose the
 sender, candidate transaction ID and input index to the Esplora provider.
 Providers can associate lookups with the device's network address.
 

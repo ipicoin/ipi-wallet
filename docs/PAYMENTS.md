@@ -61,7 +61,7 @@ after the terminal request expires. The first successful inclusion height
 stays pinned across checks and restarts. A session holds up to 100 checkout
 attempts, including restored entries.
 
-## ETH and BTC boundaries
+## EVM and Bitcoin mainnets
 
 A review expires after 90 seconds. Signing requires an explicit process opt-in,
 a matching connected recovery-enabled profile and a fresh Card Password
@@ -69,10 +69,42 @@ approval. The main process checks the network and spend state again, calls
 the card for one digest, verifies the DER signature locally and constructs
 the final transaction. Changing cards or locking invalidates the plan.
 
-- ETH uses [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) on chain 1.
-  Both accounts must have empty code. The amount is native ETH, with empty
-  data, 21000 gas, a maximum of 100 gwei per gas and 5 gwei priority. Pending
-  nonces are rejected. Wallet derives the recovery bit by matching the sender.
+The native BTC and Ethereum ETH paths require `IPI_WALLET_MAINNET_SEND=1`.
+All other eligible assets require that switch and
+`IPI_WALLET_MULTICHAIN_SEND=1`. Both default to off. The selector, sender,
+profile and credential salt must agree at execution. The renderer cannot
+authorize an altcoin by omitting the selector.
+
+| Chain | Transaction | Maximum price in gwei | Priority range in gwei |
+| --- | --- | ---: | --- |
+| Ethereum 1 | EIP-1559 | 100 | Positive through 5 |
+| Polygon PoS 137 | EIP-1559 | 500 | 25–150 |
+| Avalanche C-Chain 43114 | EIP-1559 | 150 | Positive through 10 |
+| Gnosis 100 | EIP-1559 | 100 | Positive through 5 |
+| BNB Smart Chain 56 | EIP-155 | 10 | Uses the gas price |
+
+These are [Wallet limits](../electron/evm-fees.ts). For
+[EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) the quote includes twice
+the next base fee plus priority. On [Polygon](https://docs.polygon.technology/tools/gas/polygon-gas-station/)
+only the extra headroom can shrink under the cap. The base fee plus priority
+must fit. BNB uses a chain-bound [legacy signature](https://eips.ethereum.org/EIPS/eip-155)
+and a quoted gas price. Other networks stay read-only pending verification
+of the entire debit, including any [additional L2 fees](https://docs.optimism.io/op-stack/transactions/fees).
+
+- EVM requests check the chain ID before disclosing the sender. Both
+  sender and recipient must have empty code at latest and pending state.
+  Wallet excludes low addresses and the [Coreth precompile ranges](https://github.com/ava-labs/coreth/blob/master/precompile/modules/registerer.go)
+  on Avalanche. Native transfers use empty data and 21,000 gas. Outside
+  Ethereum the estimate must match. Pending nonces are rejected. Wallet
+  derives the recovery bit by matching the sender.
+- [Listed ERC-20 transfers](TOKENS.md) have zero native value and fixed
+  `transfer(address,uint256)` calldata. The contract, precision, balance
+  and simulation are checked before review and again before signing.
+  Only ABI true is accepted, with an empty response allowed for the
+  [original Ethereum USDT contract](https://tether.to/en/supported-protocols/).
+  A false return always blocks signing. The gas limit includes a 25%
+  margin rounded up and cannot exceed 150,000. The reviewed native
+  maximum is displayed separately from the token amount.
 - BTC uses [BIP-143](https://bips.dev/143/) with SIGHASH_ALL. It requires a
   mempool.space-compatible Esplora service and verifies the mainnet genesis
   hash, funding transaction ID, amount, script and unspent status. One
@@ -84,5 +116,6 @@ The history holds up to 20 mainnet submissions in the current card session.
 A successful RPC submission is an acknowledgement. Independently check the
 locally calculated hash for confirmation. A timeout or mismatched response
 is ambiguous. The wallet never retries POST and blocks reuse of the same
-ETH nonce or BTC input during this session. Switching cards or restarting
+EVM nonce across assets on the same chain, or the same BTC input, during
+this session. Switching cards or restarting
 clears this guard. Before retrying, verify the original result externally.
