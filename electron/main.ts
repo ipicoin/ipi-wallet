@@ -39,7 +39,7 @@ import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js"
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
 import { verifyRelayPaymentEvents } from "./relay-events.js";
-import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, validateCredential, validateReviewId, withCredentialHex } from "./security.js";
+import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, hardenedPythonEnvironment, validateCredential, validateReviewId, withCredentialHex } from "./security.js";
 import { broadcastAndConfirm, CardTransfers } from "./transactions.js";
 import { walletAsset, walletEntry } from "./wallet-protocol.js";
 import { PublicWalletSession, type SessionChainStatus } from "./wallet-session.js";
@@ -203,17 +203,6 @@ function requireCurrentSession(session: CardTransfers): void {
   if (session !== cardTransfers || applicationQuitting) throw new Error("The wallet session changed");
 }
 
-function hardenedPythonEnvironment(): NodeJS.ProcessEnv {
-  const environment = { ...process.env };
-  for (const name of ["IPI_WALLET_BLOCKCYPHER_TOKEN", "PYTHONHOME", "PYTHONPATH", "PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONUSERBASE"]) {
-    delete environment[name];
-  }
-  environment.PYTHONDONTWRITEBYTECODE = "1";
-  environment.PYTHONNOUSERSITE = "1";
-  environment.PYTHONSAFEPATH = "1";
-  return environment;
-}
-
 function bytesToHex(value: Uint8Array): string {
   return Buffer.from(value).toString("hex");
 }
@@ -287,7 +276,7 @@ function bitcoinMainnetAddressFromPublicKey(publicKey: Uint8Array): string {
 async function runCardBridge(action: CardBridgeAction, ...arguments_: string[]): Promise<any> {
   return new Promise((resolve, reject) => {
     const child = spawn(pythonExecutable, [cardBridgePath, action], {
-      env: hardenedPythonEnvironment(),
+      env: hardenedPythonEnvironment(app.isPackaged),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -2082,7 +2071,7 @@ function startCardWatcher(window: BrowserWindow): void {
   const previousWatcher = cardWatcher;
   cardWatcher = null;
   previousWatcher?.kill();
-  const watcher = spawn(pythonExecutable, [cardBridgePath, "watch"], { env: hardenedPythonEnvironment() });
+  const watcher = spawn(pythonExecutable, [cardBridgePath, "watch"], { env: hardenedPythonEnvironment(app.isPackaged) });
   cardWatcher = watcher;
   let pending = "";
   watcher.stdout.setEncoding("utf8");

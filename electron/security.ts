@@ -2,6 +2,20 @@ const CREDENTIAL_BYTES = 32;
 const UINT128_MAX = (1n << 128n) - 1n;
 const REVIEW_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+export function hardenedPythonEnvironment(packaged: boolean, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const environment = { ...source };
+  for (const name of ["IPI_WALLET_BLOCKCYPHER_TOKEN", "PYTHONHOME", "PYTHONPATH", "PYTHONINSPECT", "PYTHONSTARTUP", "PYTHONUSERBASE"]) {
+    delete environment[name];
+  }
+  // The slot override is for source runs. Even an empty setting must reach
+  // the bridge in that mode so invalid configuration cannot enable fallback.
+  if (packaged) delete environment.IPI_WALLET_READER;
+  environment.PYTHONDONTWRITEBYTECODE = "1";
+  environment.PYTHONNOUSERSITE = "1";
+  environment.PYTHONSAFEPATH = "1";
+  return environment;
+}
+
 export class CredentialSession {
   #credential: Buffer | null;
   #expiryTimer: NodeJS.Timeout | null;

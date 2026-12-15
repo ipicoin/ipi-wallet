@@ -4,6 +4,7 @@
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import signal
@@ -58,6 +59,22 @@ def is_contactless_atr(atr):
     )
 
 
+def candidate_readers(available=None):
+    """Resolve the optional source-mode slot before opening any connections."""
+    name = os.environ.get("IPI_WALLET_READER")
+    if name is None:
+        return list(readers() if available is None else available)
+    if not name or name.strip() != name or not name.isprintable():
+        raise RuntimeError("Invalid PC/SC reader selection")
+    try:
+        matches = [reader for reader in (readers() if available is None else available) if str(reader) == name]
+    except Exception:
+        raise RuntimeError("Cannot check the selected PC/SC reader") from None
+    if len(matches) != 1:
+        raise RuntimeError("Selected PC/SC reader is unavailable or ambiguous")
+    return matches
+
+
 def present_interfaces(available):
     """Probe card presence cheaply and prefer contactless interfaces."""
     present = []
@@ -89,7 +106,7 @@ def transmit(connection, apdu):
 
 
 def connect(requested_profile=None):
-    available = list(readers())
+    available = candidate_readers()
     if not available:
         raise RuntimeError("No PC/SC reader is available")
 
@@ -120,19 +137,23 @@ def connect(requested_profile=None):
                 except Exception:
                     pass
 
+    if "IPI_WALLET_READER" in os.environ:
+        raise RuntimeError("Cannot open the requested IPI applet on the selected PC/SC reader")
     detail = "; ".join(attempts)
     raise RuntimeError(f"IPI Card applet was not found on any PC/SC interface ({detail})")
 
 
 def detect_card(available=None):
     """Detect any ISO 7816/PCSC card without requiring an IPI applet."""
-    available = list(readers()) if available is None else list(available)
+    available = candidate_readers(available)
     if not available:
         raise RuntimeError("No PC/SC reader is available")
     present, attempts = present_interfaces(available)
     if present:
         reader, atr = present[0]
         return {"connected": True, "reader": str(reader), "atr": atr.hex()}
+    if "IPI_WALLET_READER" in os.environ:
+        raise RuntimeError("No accessible card on the selected PC/SC reader")
     raise RuntimeError(f"No card is present on any PC/SC interface ({'; '.join(attempts)})")
 
 
@@ -423,7 +444,7 @@ def contacts_exchange(connection, action, arguments, contactless):
 
 def card_contacts(action, arguments):
     validate_contacts_arguments(action, arguments)
-    present, _ = present_interfaces(list(readers()))
+    present, _ = present_interfaces(candidate_readers())
     if action in ("contacts-init", "contacts-put", "contacts-delete") and len(present) != 1:
         raise ContactsError("Present exactly one card to change card contacts")
     secure_aid = dict(APPLETS)["secure"]
@@ -477,22 +498,36 @@ def main():
         print(json.dumps(result, separators=(",", ":")))
         return
     if action == "watch":
+        selected = os.environ.get("IPI_WALLET_READER")
+        if selected is not None:
+            candidate_readers()
         stop = threading.Event()
 
         class Observer(CardObserver):
             def update(self, observable, actions):
                 added, removed = actions
-                for card in added:
-                    print(json.dumps({"event": "inserted", "reader": str(card.reader)}), flush=True)
-                for card in removed:
-                    print(json.dumps({"event": "removed", "reader": str(card.reader)}), flush=True)
+                for event, cards in (("inserted", added), ("removed", removed)):
+                    for card in cards:
+                        name = str(card.reader)
+                        if selected is not None and name != selected:
+                            continue
+                        # Recheck uniqueness on insertion. A removal must still
+                        # reach Wallet when the reader has disappeared.
+                        if selected is not None and event == "inserted":
+                            try:
+                                candidate_readers()
+                            except RuntimeError:
+                                stop.set()
+                                return
+                        print(json.dumps({"event": event, "reader": name}), flush=True)
 
         monitor = CardMonitor()
         observer = Observer()
         monitor.addObserver(observer)
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         signal.signal(signal.SIGINT, lambda *_: stop.set())
-        print(json.dumps({"event": "watching"}), flush=True)
+        if not stop.is_set():
+            print(json.dumps({"event": "watching"}), flush=True)
         try:
             while not stop.wait(1):
                 # pyscard stops its internal thread when pcscd disappears, but

@@ -1,4 +1,10 @@
+import contextlib
+import io
+import json
+import os
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 import card_bridge
 
@@ -123,6 +129,10 @@ class CardProtocolV3RecoveryTests(unittest.TestCase):
 
 
 class CardPresenceTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("IPI_WALLET_READER", None)
+
     class Connection:
         def __init__(self, atr=None):
             self.atr = atr or [0x3B, 0x00]
@@ -139,14 +149,15 @@ class CardPresenceTests(unittest.TestCase):
             self.disconnected = True
 
     class Reader:
-        def __init__(self, connection):
+        def __init__(self, connection, name="Test reader 00 00"):
             self.connection = connection
+            self.name = name
 
         def createConnection(self):
             return self.connection
 
         def __str__(self):
-            return "Test reader 00 00"
+            return self.name
 
     def test_unprovisioned_card_is_still_detected(self):
         connection = self.Connection()
@@ -166,11 +177,87 @@ class CardPresenceTests(unittest.TestCase):
             self.Connection(bytes.fromhex("3BF81300008131FE454A434F5076323431B7"))
         )
         contactless = self.Reader(
-            self.Connection(bytes.fromhex("3B8A800150564A434F503453494471"))
+            self.Connection(bytes.fromhex("3B8A800150564A434F503453494471")), "Test reader 00 01"
         )
-        contactless.__str__ = lambda: "Test reader 00 01"
         present, _attempts = card_bridge.present_interfaces([contact, contactless])
         self.assertTrue(card_bridge.is_contactless_atr(present[0][1]))
+
+    def test_exact_slot_is_selected_before_presence_or_profile_probes(self):
+        for reverse in (False, True):
+            contact = self.Reader(self.Connection())
+            nfc = self.Reader(self.Connection(bytes.fromhex("3b8a8001")), "Test reader 00 01")
+            available = [nfc, contact] if reverse else [contact, nfc]
+            contact.connection.transmit = Mock(return_value=([], 0x90, 0))
+            os.environ["IPI_WALLET_READER"] = str(contact)
+            with patch.object(card_bridge, "readers", return_value=available):
+                self.assertEqual(card_bridge.detect_card()["reader"], str(contact))
+                for profile in card_bridge.PROFILE_SELECTORS.values():
+                    connection, name, selected = card_bridge.connect(profile)
+                    self.assertIs(connection, contact.connection)
+                    self.assertEqual((name, selected), (str(contact), profile))
+                    connection.disconnect()
+            self.assertFalse(nfc.connection.connected)
+
+    def test_invalid_missing_partial_and_duplicate_names_never_probe_or_echo(self):
+        one = self.Reader(self.Connection())
+        two = self.Reader(self.Connection())
+        for name in ("", " ", "Test reader", str(one).lower(), str(one) + "\n", "Unavailable", str(one)):
+            os.environ["IPI_WALLET_READER"] = name
+            with patch.object(card_bridge, "readers", return_value=[one, two]):
+                for check in (card_bridge.detect_card, card_bridge.connect):
+                    with self.assertRaises(RuntimeError) as error:
+                        check()
+                    if name.strip():
+                        self.assertNotIn(name, str(error.exception))
+            self.assertFalse(one.connection.connected or two.connection.connected)
+
+    def test_selected_slot_failure_never_falls_back_to_another_card(self):
+        contact = self.Reader(self.Connection())
+        other = self.Reader(self.Connection(), "Other reader")
+        os.environ["IPI_WALLET_READER"] = str(contact)
+        with patch.object(card_bridge, "readers", return_value=[other, contact]):
+            contact.connection.connect = Mock(side_effect=OSError("Locked " + str(contact)))
+            for check in (card_bridge.detect_card, card_bridge.connect):
+                with self.assertRaises(RuntimeError) as error:
+                    check()
+                self.assertNotIn(str(contact), str(error.exception))
+            contact.connection.connect = Mock()
+            contact.connection.transmit = Mock(side_effect=OSError("Lost " + str(contact)))
+            with self.assertRaises(RuntimeError) as error:
+                card_bridge.connect("secure")
+            self.assertNotIn(str(contact), str(error.exception))
+            self.assertFalse(other.connection.connected)
+
+    def test_watcher_excludes_other_slots_and_rechecks_after_hotplug(self):
+        name = "Test reader 00 00"
+        os.environ["IPI_WALLET_READER"] = name
+        selected, other = SimpleNamespace(reader=name), SimpleNamespace(reader="Test reader 00 01")
+
+        def watch(discovery):
+            output = io.StringIO()
+            stop = card_bridge.threading.Event()
+            with patch.object(card_bridge.sys, "argv", ["card_bridge.py", "watch"]), \
+                    patch.object(card_bridge, "readers", side_effect=discovery), \
+                    patch.object(card_bridge, "CardMonitor") as monitor, \
+                    patch.object(card_bridge.threading, "Event", return_value=stop), \
+                    patch.object(stop, "wait", return_value=True), \
+                    patch.object(card_bridge.signal, "signal"), contextlib.redirect_stdout(output):
+                monitor.return_value.addObserver.side_effect = lambda obs: obs.update(
+                    None, ([other, selected], [selected, other]))
+                card_bridge.main()
+                return [json.loads(line) for line in output.getvalue().splitlines()], stop.is_set()
+
+        available = [name, other.reader]
+        events, stopped = watch([available, available])
+        self.assertFalse(stopped)
+        self.assertEqual(events, [{"event": "inserted", "reader": name},
+                                  {"event": "removed", "reader": name}, {"event": "watching"}])
+        for unavailable in ([], [name, name]):
+            with self.assertRaises(RuntimeError):
+                watch([unavailable])
+            events, stopped = watch([available, unavailable])
+            self.assertTrue(stopped)
+            self.assertEqual(events, [])
 
 
 if __name__ == "__main__":

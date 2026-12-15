@@ -44,6 +44,13 @@ active when launching from source or set `IPI_WALLET_PYTHON` to its Python
 executable. The packaged app uses `/usr/bin/python3`. If Firefox or Chromium
 stalls with OpenSC and a card inserted, see the [reversible browser guard](docs/LINUX-SMARTCARD-BROWSERS.md).
 
+If a reader exposes the same card through both contact and NFC slots, close
+Wallet and run `IPI_WALLET_READER='Exact PC/SC contact slot name' npm run dev`
+with the full, case-sensitive name of the trusted slot. Source runs use only
+that slot for all card operations and events. An empty, invalid, missing or
+duplicate selection blocks access. Unset the variable to restore automatic
+selection. Packaged Wallet ignores this setting.
+
 ## Set up a card
 
 Drag the title bar to move the window. The sun or moon switches between

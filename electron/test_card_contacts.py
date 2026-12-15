@@ -4,6 +4,7 @@ import contextlib
 import hmac
 import io
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -101,10 +102,14 @@ class Connection:
 
 
 class Reader:
-    def __init__(self, *commands, atr=b"\x3b\x00", key=PUBLIC, secure=0x9000, contacts=0x9000):
+    def __init__(self, *commands, atr=b"\x3b\x00", key=PUBLIC, secure=0x9000, contacts=0x9000, name="Test contact"):
         self.commands = [(SELECT_IPI, secure), (GET_KEY, key), (SELECT_CONTACTS, contacts), *commands]
         self.atr = atr
+        self.name = name
         self.log, self.connections = [], []
+
+    def __str__(self):
+        return self.name
 
     def createConnection(self):
         session = Connection(self.commands, self.atr, self.log)
@@ -113,6 +118,10 @@ class Reader:
 
 
 class CardContactsTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("IPI_WALLET_READER", None)
+
     def invoke(self, action, arguments, *readers, raw=None):
         if action == "info":
             for reader in readers:
@@ -214,6 +223,36 @@ class CardContactsTests(unittest.TestCase):
             reader = Reader((INFO, FACTORY if action == "init" else metadata()), atr=bytes.fromhex("3b8a8001"))
             self.assertIn("contact interface", self.rejected(action, args, reader))
             self.assertEqual([a for _, a in reader.log], [SELECT_IPI, GET_KEY, SELECT_CONTACTS])
+
+    def test_selected_contact_slot_excludes_nfc_before_reads_and_writes(self):
+        os.environ["IPI_WALLET_READER"] = "Test contact"
+        for reverse in (False, True):
+            for action, args, commands, revision in (
+                ("info", AUTH[:1], [], 7),
+                ("list", AUTH, [(GET_CHALLENGE, CHALLENGE), (request(0x40), ack(0x40, [], 7))], 7),
+                ("put", AUTH + ["7", "199", BLOB.hex()],
+                 [(GET_CHALLENGE, CHALLENGE), (request(0x41), ack(0x41, [199], 8))], 8),
+            ):
+                nfc = Reader(atr=bytes.fromhex("3b8a8001"), name="Test NFC")
+                contact = Reader((INFO, metadata()), *commands)
+                available = [nfc, contact] if reverse else [contact, nfc]
+                result = self.invoke(action, args, *available)
+                self.assertEqual(result["revision"], revision)
+                self.assertFalse(contact.commands)
+                self.assertFalse(nfc.connections)
+
+    def test_selected_slot_preserves_owner_salt_and_media_checks(self):
+        os.environ["IPI_WALLET_READER"] = "Test contact"
+        for selected in (Reader(atr=None), Reader(atr=bytes.fromhex("3b8a8001")),
+                         Reader(key=PUBLIC[:-1] + b"\0"), Reader((INFO, metadata(salt=bytes(16)))),
+                         Reader((INFO, metadata(owner=bytes(32))))):
+            other = Reader(name="Other reader")
+            self.rejected("delete", AUTH + ["7", "199"], selected, other)
+            self.assertFalse(other.connections)
+            self.assertNotIn(GET_CHALLENGE, [a for _, a in selected.log])
+        for readers in ([Reader(), Reader()], [Reader(name="Test contact 2")]):
+            self.rejected("init", AUTH, *readers)
+            self.assertTrue(all(not reader.connections for reader in readers))
 
     def test_mutations_require_authenticated_revision_and_occupancy(self):
         for ins, action, slots, args in ((0x41, "put", [0, 7, 8, 199], AUTH + ["7", "199", BLOB.hex()]),

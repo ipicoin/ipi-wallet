@@ -1,5 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, validateCredential, validateReviewId } from "./security.js";
+import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, hardenedPythonEnvironment, validateCredential, validateReviewId } from "./security.js";
+
+it("passes an exact PC/SC slot only to source-mode Python processes", () => {
+  for (const slot of ["Test reader 00 00", ""]) {
+    const source = { IPI_WALLET_READER: slot, PYTHONPATH: "ignored", IPI_WALLET_BLOCKCYPHER_TOKEN: "ignored" };
+    const packaged = hardenedPythonEnvironment(true, source);
+    expect(packaged).not.toHaveProperty("IPI_WALLET_READER");
+    const local = hardenedPythonEnvironment(false, source);
+    expect(local.IPI_WALLET_READER).toBe(slot);
+    for (const environment of [local, packaged]) {
+      expect(environment).not.toHaveProperty("IPI_WALLET_BLOCKCYPHER_TOKEN");
+      expect(environment).not.toHaveProperty("PYTHONPATH");
+      expect(environment.PYTHONSAFEPATH).toBe("1");
+    }
+  }
+  expect(hardenedPythonEnvironment(false, {})).not.toHaveProperty("IPI_WALLET_READER");
+});
 
 describe("credential handling", () => {
   afterEach(() => vi.useRealTimers());
