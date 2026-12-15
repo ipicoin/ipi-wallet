@@ -221,8 +221,28 @@ querying or signing, the main process validates the address, exact configured
 code ID, absent migration administrator, contract response schema, current
 membership, fee grant and human-readable action. Contract execution uses the
 same opaque, expiring `SignDoc` review and local signature verification as
-native transfers. The vault sponsors execution fees when its restricted
-feegrant and balance are available; otherwise the controller address pays.
+native transfers.
+
+The main process queries the exact vault and signer at
+`/cosmos/feegrant/v1beta1/allowance/{granter}/{grantee}`. It checks the
+vault balance, the `MsgExecuteContract` restriction and the nested
+`BasicAllowance` expiry and remaining `aipi`. An explicit empty spend limit
+means unlimited sponsorship. Cosmos restricts the message type only, so a
+grant can cover execution of other contracts too.
+
+Sponsored acceptance must leave a positive allowance after the network fee.
+Otherwise the chain removes the grant before the vault can replace it. A
+funded controller can pay when the allowance is too low or exactly one fee
+remains. Before signing, Wallet checks the reviewed payer again. Changing
+the payer requires a new review.
+
+Card Vault code ID `2` revokes the invitee's grant on both acceptance and
+cancellation. Without that grant both operations would fail after charging
+fees. Wallet checks the invitee's bounded grant during review and before
+signing, even when the controller pays. Cancellation checks the invitee
+separately from the member who signs. If Wallet cannot verify the grant,
+it blocks both operations.
+
 The renderer always keeps personal and shared accounts separate. Overview,
 Send from card and Receive on card expose the active card's own IPI account.
 Vault, Send from vault, Receive on vault and Cards hide shared account details
