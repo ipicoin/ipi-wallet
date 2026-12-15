@@ -26,7 +26,17 @@ export function parseIpiRequest(text: string): { address: string; amount?: strin
   return { address: ipiRecipient(match[1]), amount: ipiAmount(match[2]) };
 }
 
-// Multipart transport for the unpadded base64url portion of an IPIQR3 envelope.
+// Keep pretty-printed native JSON intact. A scanner can also paste one
+// IPIQR3 frame per line in a single submission.
+export function qrLines(input: string): string[] {
+  const text = input.trim();
+  return text.startsWith("IPIQR3:") ? text.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean) : [text];
+}
+
+type Progress = { text?: string; count: number; total: number };
+const maxEncoded = Math.ceil(131072 * 4 / 3);
+const frame = /^IPIQR3:([a-f0-9]{64}):([1-9]\d{0,2})\/([1-9]\d{0,2}):([A-Za-z0-9_-]{1,2048})$/;
+
 // The checksum covers the encoded ASCII string. Only the terminal signature
 // authenticates the contents, and that is checked in the main process.
 export class QrParts {
@@ -34,28 +44,56 @@ export class QrParts {
   #total = 0;
   #chunks = new Map<number, string>();
 
-  async add(part: string): Promise<{ text?: string; count: number; total: number }> {
-    const match = /^IPIQR3:([a-f0-9]{64}):([1-9]\d{0,2})\/([1-9]\d{0,2}):([A-Za-z0-9_-]{1,2048})$/.exec(part);
-    if (!match) {
-      if (this.#total) throw new Error("Finish the current QR set or clear all parts first");
-      return { text: part, count: 1, total: 1 };
+  missing(): number[] {
+    return Array.from({ length: this.#total }, (_, i) => i + 1).filter(i => !this.#chunks.has(i));
+  }
+
+  add(part: string): Promise<Progress> {
+    return this.addBatch([part]);
+  }
+
+  async addBatch(parts: string[]): Promise<Progress> {
+    if (!parts.length || parts.length > 128) throw new Error("Choose up to 128 QR parts at a time");
+    // Validate the entire selection before committing any new parts. An
+    // extra frame after the last missing one must not trigger early review.
+    let checksum = this.#checksum;
+    let total = this.#total;
+    const chunks = new Map(this.#chunks);
+    for (const part of parts) {
+      const match = frame.exec(part);
+      if (!match) {
+        if (total || parts.length !== 1) throw new Error("Finish the current QR set or clear all parts first");
+        if (part.startsWith("IPIQR3:") && part.slice(7).includes(":")) throw new Error("Invalid multipart QR frame");
+        return { text: part, count: 1, total: 1 };
+      }
+      const [, digest, position, size, bytes] = match;
+      const index = Number(position);
+      const n = Number(size);
+      if (n < 2 || n > 128 || index > n || (total && (checksum !== digest || n !== total))) {
+        throw new Error("These QR parts do not belong to one request");
+      }
+      if (chunks.has(index) && chunks.get(index) !== bytes) throw new Error("Conflicting QR part");
+      checksum = digest;
+      total = n;
+      chunks.set(index, bytes);
     }
-    const [, checksum, position, size, bytes] = match;
-    const index = Number(position);
-    const total = Number(size);
-    if (total < 2 || total > 128 || index > total || (this.#total && (this.#checksum !== checksum || total !== this.#total))) {
-      throw new Error("These QR parts do not belong to one request");
+    const count = chunks.size;
+    if ([...chunks.values()].reduce((sum, chunk) => sum + chunk.length, 0) + total - count > maxEncoded) {
+      throw new Error("QR request exceeds the supported size");
     }
-    if (this.#chunks.has(index) && this.#chunks.get(index) !== bytes) throw new Error("Conflicting QR part");
-    this.#checksum = checksum;
-    this.#total = total;
-    this.#chunks.set(index, bytes);
-    const count = this.#chunks.size;
-    if (count < total) return { count, total };
-    const encoded = Array.from({ length: total }, (_, offset) => this.#chunks.get(offset + 1)).join("");
+    if (count < total) {
+      this.#checksum = checksum;
+      this.#total = total;
+      this.#chunks = chunks;
+      return { count, total };
+    }
+    const encoded = Array.from({ length: total }, (_, offset) => chunks.get(offset + 1)).join("");
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encoded));
-    if (Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") !== checksum) throw new Error("Invalid QR set checksum");
+    if (Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") !== checksum) {
+      throw new Error("Invalid QR set checksum. Rescan the missing parts or clear the set.");
+    }
     this.#chunks.clear();
+    this.#checksum = "";
     this.#total = 0;
     return { text: "IPIQR3:" + encoded, count, total };
   }

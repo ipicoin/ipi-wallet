@@ -8,6 +8,9 @@ import { PassThrough } from "node:stream";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bech32 } from "@scure/base";
+import QRCode from "qrcode";
+import jsQR from "jsqr";
+import { QrParts } from "../src/payment-qr";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { testKeyring } from "./fixtures/keyring.js";
 import { PaymentRecovery } from "./payment-recovery.js";
@@ -23,8 +26,37 @@ afterEach(() => { vi.useRealTimers(); });
 // The buyer key remains in this test and no production bridges are used.
 type Fixture = {
   account_number: string; sequence: string; balance: string; now: number;
-  raw: string; ordering: string; responses: Record<string, unknown>;
+  raw: string; ordering: string; rawFrames: string[]; orderingFrames: string[]; responses: Record<string, unknown>;
 };
+
+// Exercise the real QR detector on a synthetic, lossless scanner image.
+function scan(frame: string): string {
+  const { modules } = QRCode.create(frame, { errorCorrectionLevel: "M" });
+  const scale = 4;
+  const side = (modules.size + 8) * scale;
+  const pixels = new Uint8ClampedArray(side * side * 4).fill(255);
+  for (let y = 0; y < modules.size; y++) {
+    for (let x = 0; x < modules.size; x++) {
+      if (!modules.get(y, x)) continue;
+      for (let row = 0; row < scale; row++) {
+        const start = (((y + 4) * scale + row) * side + (x + 4) * scale) * 4;
+        for (let i = start; i < start + scale * 4; i += 4) pixels.fill(0, i, i + 3);
+      }
+    }
+  }
+  const decoded = jsQR(pixels, side, side);
+  expect(decoded?.data).toBe(frame);
+  return decoded!.data;
+}
+
+async function assemble(frames: string[], raw: string): Promise<string> {
+  const parts = new QrParts();
+  const scanned = frames.map(scan).reverse();
+  expect(scanned.length).toBeGreaterThan(1);
+  const result = await parts.addBatch([...scanned, scanned[0]]);
+  expect(result.text).toBe("IPIQR3:" + Buffer.from(raw).toString("base64url"));
+  return result.text!;
+}
 
 async function terminalFixture(buyer: string): Promise<Fixture> {
   const socket = createConnection({ path: process.env.IPI_TEST_ACCOUNT_SOCKET! });
@@ -86,7 +118,7 @@ it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the Go Checkout V2 reques
   }));
   await import("./main.js");
 
-  const { account_number, sequence, balance, now, raw, ordering, responses } = await terminalFixture(buyer);
+  const { account_number, sequence, balance, now, raw, ordering, rawFrames, orderingFrames, responses } = await terminalFixture(buyer);
   vi.setSystemTime(now);
   const txUrl = ENDPOINTS.rest + "/cosmos/tx/v1beta1/txs";
   const request = vi.mocked(fetchJson);
@@ -101,7 +133,8 @@ it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the Go Checkout V2 reques
   });
 
   const review = (input: string) => invoke("checkout:review", input) as Promise<CheckoutReview>;
-  const pair = await review(ordering);
+  await expect(new QrParts().addBatch([rawFrames[0], orderingFrames[1]])).rejects.toThrow(/one request/);
+  const pair = await review(await assemble(orderingFrames, ordering));
   expect(await invoke("payments:recovery", buyer)).toBe("off");
   expect(await invoke("payments:set-recovery", buyer, true)).toBe("on");
   expect(pair.request.products.map(p => p.product_id)).toEqual(["z-unit", "a-unit"]);
@@ -114,7 +147,7 @@ it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the Go Checkout V2 reques
   await expect(review(raw)).rejects.toThrow(/expired/);
   expect(signed).toHaveLength(0);
   vi.setSystemTime(now);
-  const fresh = await review(raw);
+  const fresh = await review(await assemble(rawFrames, raw));
   expect(fresh.request).toMatchObject({ buyer, total_amount: price, card_read_counter: "9007199254740995" });
   expect(fresh.total).toBe((BigInt(price) + BigInt(CHAIN.feeBase)).toString());
   const outcome = await invoke("checkout:execute", fresh.reviewId, "00".repeat(32), salt);

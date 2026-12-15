@@ -38,6 +38,7 @@ import { solanaTokens } from "./solana-tokens.js";
 import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
+import { coversVaultFee, queryVaultFeeGrant, requireInvitationGrant } from "./vault-feegrant.js";
 import { verifyRelayPaymentEvents } from "./relay-events.js";
 import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, hardenedPythonEnvironment, validateCredential, validateReviewId, withCredentialHex } from "./security.js";
 import { broadcastAndConfirm, CardTransfers } from "./transactions.js";
@@ -769,21 +770,6 @@ async function queryVaultStatus(rawContractAddress: unknown, currentCardAddress:
     members: members.members.map(normalizeVaultMember),
     invitations: invitations.invitations.map(normalizeVaultInvitation),
   };
-}
-
-async function hasVaultFeeGrant(contractAddress: string, cardAddress: string): Promise<boolean> {
-  const payload = await fetchJson(
-    `${ENDPOINTS.rest}/cosmos/feegrant/v1beta1/allowances/${encodeURIComponent(cardAddress)}?pagination.limit=100`,
-  ) as Record<string, any>;
-  if (!Array.isArray(payload?.allowances)) throw new Error("Fee grant query returned malformed data");
-  return payload.allowances.some((grant: any) => {
-    const allowedMessages = grant?.allowance?.allowed_messages ?? grant?.allowance?.allowedMessages;
-    return String(grant?.granter ?? "").toLowerCase() === contractAddress
-      && String(grant?.grantee ?? "").toLowerCase() === cardAddress
-      && grant?.allowance?.["@type"] === "/cosmos.feegrant.v1beta1.AllowedMsgAllowance"
-      && Array.isArray(allowedMessages)
-      && allowedMessages.includes("/cosmwasm.wasm.v1.MsgExecuteContract");
-  });
 }
 
 async function signReviewedTransaction(pending: { signDoc: SignDoc; publicKey: string; credentialSalt: string | null }): Promise<{ txBytes: Uint8Array; expectedHash: string }> {
@@ -1603,21 +1589,24 @@ function storeVaultReview(
   return complete;
 }
 
-async function vaultSigningContext(fee: string, rawVaultAddress?: unknown, allowFeeGrant = true) {
+async function vaultSigningContext(
+  fee: string, rawVaultAddress?: unknown, feePolicy: "execute" | "accept" | "controller" = "execute",
+) {
   const account = await accountSummary();
   requireIpiAccount(account);
   const vaultAddress = rawVaultAddress === undefined
     ? null
     : validateIpiAddress(rawVaultAddress, "Vault");
-  const [controllerBalance, cometStatus, chainAccount, vaultBalance, vaultHasFeeGrant] = await Promise.all([
+  const [controllerBalance, cometStatus, chainAccount, vaultBalance, grant] = await Promise.all([
     queryBalance(account.address),
     fetchJson(`${ENDPOINTS.comet}/status`) as Promise<Record<string, any>>,
     queryAccount(account.address),
     vaultAddress ? queryBalance(vaultAddress) : Promise.resolve("0"),
-    vaultAddress && allowFeeGrant ? hasVaultFeeGrant(vaultAddress, account.address).catch(() => false) : Promise.resolve(false),
+    vaultAddress && feePolicy !== "controller" ? queryVaultFeeGrant(vaultAddress, account.address) : null,
   ]);
   assertIpiChain(cometStatus);
-  const feeGranter = vaultAddress && vaultHasFeeGrant && BigInt(vaultBalance) >= BigInt(fee)
+  if (feePolicy === "accept") requireInvitationGrant(grant);
+  const feeGranter = vaultAddress && coversVaultFee(grant, fee, feePolicy === "accept") && BigInt(vaultBalance) >= BigInt(fee)
     ? vaultAddress
     : null;
   if (!feeGranter && BigInt(controllerBalance) < BigInt(fee)) {
@@ -1716,7 +1705,7 @@ handleIpc("vault:review-invite", async (_event, rawContractAddress: unknown, raw
 });
 
 handleIpc("vault:review-accept", async (_event, rawContractAddress: unknown) => {
-  const { account, controllerBalance, chainAccount, feeGranter } = await vaultSigningContext(CARD_VAULT.executeFeeBase, rawContractAddress);
+  const { account, controllerBalance, chainAccount, feeGranter } = await vaultSigningContext(CARD_VAULT.executeFeeBase, rawContractAddress, "accept");
   const status = await queryVaultStatus(rawContractAddress, account.address);
   if (status.currentMember) throw new Error("This card is already active in the vault");
   if (!status.currentInvitation) throw new Error("This card has no pending invitation");
@@ -1742,13 +1731,21 @@ handleIpc("vault:review-accept", async (_event, rawContractAddress: unknown) => 
   }, signDoc);
 });
 
+async function requireCancelableInvitation(vaultAddress: string, target: string): Promise<void> {
+  const [invitation, grant] = await Promise.all([
+    queryVaultSmart(vaultAddress, { invitation: { address: target } }),
+    queryVaultFeeGrant(vaultAddress, target),
+  ]);
+  if (invitation?.invitation?.address !== target) throw new Error("This card no longer has a pending invitation");
+  requireInvitationGrant(grant);
+}
+
 handleIpc("vault:review-cancel", async (_event, rawContractAddress: unknown, rawCardAddress: unknown) => {
   const cardAddress = validateCardAddress(rawCardAddress, "Invited card");
   const { account, controllerBalance, chainAccount, feeGranter } = await vaultSigningContext(CARD_VAULT.executeFeeBase, rawContractAddress);
   const status = await queryVaultStatus(rawContractAddress, account.address);
   if (!status.currentMember) throw new Error("Only an active vault card can cancel an invitation");
-  const invitation = await queryVaultSmart(status.contractAddress, { invitation: { address: cardAddress } });
-  if (!invitation?.invitation) throw new Error("This card no longer has a pending invitation");
+  await requireCancelableInvitation(status.contractAddress, cardAddress);
   const signDoc = makeVaultExecuteSignDoc(
     account.address,
     status.contractAddress,
@@ -1806,7 +1803,7 @@ handleIpc("vault:review-setup-relays", async (_event, rawContractAddress: unknow
   const { account, controllerBalance, chainAccount, feeGranter } = await vaultSigningContext(
     PAYMENT_RELAY.setupFeeBase,
     rawContractAddress,
-    false,
+    "controller",
   );
   if (feeGranter) throw new Error("Payment relay setup must be paid by the active card address");
   const status = await queryVaultStatus(rawContractAddress, account.address);
@@ -1906,24 +1903,6 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
     if (account.address !== pending.review.signer || account.publicKey !== pending.publicKey || account.credentialSalt !== pending.credentialSalt) {
       throw new Error("The signing card changed after vault review");
     }
-    if (pending.review.feeGranter) {
-      if (pending.review.feeGranter !== pending.review.contractAddress) {
-        throw new Error("The reviewed fee granter does not match the shared wallet");
-      }
-      const [feeBalance, grantExists] = await Promise.all([
-        queryBalance(pending.review.feeGranter),
-        hasVaultFeeGrant(pending.review.feeGranter, account.address),
-      ]);
-      if (!grantExists) throw new Error("The shared wallet fee grant is no longer available");
-      if (BigInt(feeBalance) < BigInt(pending.review.fee)) {
-        throw new Error("The shared wallet can no longer pay the network fee");
-      }
-    } else {
-      const controllerBalance = await queryBalance(account.address);
-      if (BigInt(controllerBalance) < BigInt(pending.review.fee)) {
-        throw new Error("The active card address cannot pay the network fee");
-      }
-    }
     if (pending.review.contractAddress) {
       const status = await queryVaultStatus(pending.review.contractAddress, account.address);
       if (pending.review.action === "invite" && !status.currentMember) throw new Error("The active card is no longer a vault member");
@@ -1935,8 +1914,7 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
       if (pending.review.action === "cancel") {
         if (!status.currentMember) throw new Error("The active card is no longer a vault member");
         if (!pending.review.target) throw new Error("The reviewed invitation target is missing");
-        const invitation = await queryVaultSmart(status.contractAddress, { invitation: { address: pending.review.target } });
-        if (!invitation?.invitation) throw new Error("The invitation no longer exists");
+        await requireCancelableInvitation(status.contractAddress, pending.review.target);
       }
       if (pending.review.action === "remove") {
         if (!status.currentMember) throw new Error("The active card is no longer a vault member");
@@ -1962,6 +1940,23 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
           throw new Error("The vault balance changed after review");
         }
       }
+    }
+    const { feeGranter, fee, action } = pending.review;
+    if (feeGranter && feeGranter !== pending.review.contractAddress) {
+      throw new Error("The reviewed fee granter does not match the shared wallet");
+    }
+    const [feeBalance, grant] = await Promise.all([
+      queryBalance(feeGranter ?? account.address),
+      pending.review.contractAddress && (feeGranter || action === "accept")
+        ? queryVaultFeeGrant(pending.review.contractAddress, account.address) : null,
+    ]);
+    if (action === "accept") requireInvitationGrant(grant);
+    if (feeGranter && !coversVaultFee(grant, fee, action === "accept")) {
+      throw new Error("The shared wallet fee grant is no longer available");
+    }
+    if (BigInt(feeBalance) < BigInt(fee)) {
+      throw new Error(feeGranter ? "The shared wallet can no longer pay the network fee"
+        : "The active card address cannot pay the network fee");
     }
     if (!unlockSession?.matches(pending.publicKey)) throw new Error("Unlock the IPI Card in Security before signing");
     requireCurrentSession(session);
