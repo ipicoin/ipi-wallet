@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bech32 } from "@scure/base";
-import { parseIpiRequest, ipiRequest, QrParts } from "./payment-qr";
+import { parseIpiRequest, ipiRequest, qrLines, QrParts } from "./payment-qr";
 import { formatNative } from "./format";
 
 const address = bech32.encode("ipi", bech32.toWords(new Uint8Array(20).fill(42)));
@@ -22,6 +22,38 @@ describe("payment requests", () => {
       expect(() => parseIpiRequest(raw)).toThrow();
     }
   });
+  it("stages complete scanner batches atomically and reports missing frames", async () => {
+    const encoded = "YWJjZA";
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encoded));
+    const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    const [a, b, c] = ["YW", "Jj", "ZA"].map((chunk, index) => `IPIQR3:${hash}:${index + 1}/3:${chunk}`);
+    const parts = new QrParts();
+    const pretty = '{\n  "merchant_id": "test"\n}';
+    expect(qrLines(pretty)).toEqual([pretty]);
+    expect(await parts.addBatch(qrLines(c + "\r\n" + c))).toEqual({ count: 1, total: 3 });
+    expect(parts.missing()).toEqual([1, 2]);
+    for (const extra of [address, a + "X", a.replace(hash, "0".repeat(64))]) {
+      await expect(parts.addBatch([a, b, extra])).rejects.toThrow();
+      expect(parts.missing()).toEqual([1, 2]);
+    }
+    await expect(parts.addBatch([a, b + "X"])).rejects.toThrow(/checksum/);
+    expect(parts.missing()).toEqual([1, 2]);
+    const result = await parts.addBatch(qrLines(" " + b + "\n\n" + a + "\r\n" + a));
+    expect(result).toEqual({ text: "IPIQR3:" + encoded, count: 3, total: 3 });
+    expect(parts.missing()).toEqual([]);
+  });
+
+  it("bounds multipart input before requesting review", async () => {
+    const parts = new QrParts();
+    const prefix = "IPIQR3:" + "0".repeat(64) + ":";
+    const large = Array.from({ length: 86 }, (_, i) => prefix + (i + 1) + "/86:" + "a".repeat(2048));
+    await expect(parts.addBatch(large)).rejects.toThrow(/size/);
+    await expect(parts.addBatch(Array(129).fill(large[0]))).rejects.toThrow(/128/);
+    await expect(parts.add(prefix + "0/2:A")).rejects.toThrow(/multipart/);
+    await expect(parts.addBatch([])).rejects.toThrow();
+    expect(parts.missing()).toEqual([]);
+  });
+
   it("joins out-of-order parts once and rejects mixed or inconsistent input", async () => {
     const bytes = new TextEncoder().encode("YWJjZA");
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");

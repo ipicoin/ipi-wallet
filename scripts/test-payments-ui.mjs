@@ -947,6 +947,15 @@ try {
   await page.setViewportSize({width:1040,height:700});
   await nav('checkout');
   await take('checkout-input','#read-qr');
+  await $('#qr-text').fill([parts.at(-1),parts.at(-1)].join('\n'));
+  await click('#read-qr','Read request');
+  await checkText('#read-qr [role=status]',/Read 1 of .*Add parts? 1/);
+  await $('#qr-text').fill([...parts.slice(0,-1),parts[0]+'X'].join('\n'));
+  await click('#read-qr','Read request');
+  await checkText('#read-qr [role=alert]',/Conflicting QR part/);
+  await checkText('#read-qr [role=status]',/Add parts? 1/);
+  assert.equal((await stats()).reviews,0);
+  await click('#read-qr','Clear');
   await $('#qr-files').setInputFiles((await Promise.all(parts.map(png))).reverse());
   await click('#read-qr','Read request');
   await checkText('.checkout-item','Gift wrap');

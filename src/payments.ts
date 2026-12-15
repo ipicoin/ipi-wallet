@@ -4,7 +4,7 @@ import type { MainnetReview, MainnetResult, PaymentTarget } from "../electron/ma
 import type { CheckoutReview, CheckoutOutcome } from "../electron/wallet-types";
 import { deriveCardCredential } from "./card-kdf";
 import { escapeHtml as html, formatIpi, formatUnits } from "./format";
-import { parseIpiRequest, QrParts, readQrImage } from "./payment-qr";
+import { parseIpiRequest, qrLines, QrParts, readQrImage } from "./payment-qr";
 import { attachRecipients, type OpenSend, paymentError } from "./recipients";
 
 type Profile = Pick<AccountStatus, "credentialSalt" | "profile">;
@@ -229,10 +229,10 @@ export async function bindMainnet(
 export const checkoutView = `<div id="checkout" class="send-layout">
   <section class="form-panel" data-checkout-form>
     <h3>Payment request</h3>
-    <p>Read an IPI Testnet payment code or a signed Checkout V2 request. For multipart codes, choose all images at once.</p>
+    <p>Read an IPI Testnet payment code or a signed Checkout V2 request. Add QR images in any order, or paste one part per line.</p>
     <form id="read-qr">
       <label>QR images<input type="file" id="qr-files" multiple accept="image/png,image/jpeg,image/webp"></label>
-      <label>Or paste the QR contents or terminal JSON<textarea id="qr-text" spellcheck="false" rows="5" maxlength="175000" placeholder="ipi1… or IPIQR3:…"></textarea></label>
+      <label>Or paste the QR contents or terminal JSON<textarea id="qr-text" spellcheck="false" rows="5" maxlength="185500" placeholder="ipi1… or IPIQR3:…"></textarea></label>
       <div class="inline-actions"><button class="button primary">Read request</button>
       <button type="reset" class="button secondary">Clear</button></div>
       <p role="status"></p><div class="dialog-error" role="alert"></div>
@@ -310,6 +310,12 @@ export function bindCheckout(account: AccountStatus, send: OpenSend, restart: ()
     } catch { receipts.textContent = "Receipts unavailable."; }
   }
   void load();
+  function missingParts(): string {
+    const missing = parts.missing();
+    if (!missing.length) return "";
+    const next = missing.slice(0, 8).join(", ");
+    return `Add ${missing.length === 1 ? "part" : "parts"} ${next}${missing.length > 8 ? "…" : "."}`;
+  }
   form.onreset = () => {
     revision++;
     parts = new QrParts();
@@ -327,17 +333,16 @@ export function bindCheckout(account: AccountStatus, send: OpenSend, restart: ()
     error.textContent = "";
     try {
       if ((!!files.length === !!raw) || files.length > 128) throw new Error("Choose QR images or enter one payment request");
-      let text: string | undefined;
-      for (const source of files.length ? files : [raw]) {
-        if (text) throw new Error("Choose images for one request at a time");
-        const content = typeof source === "string" ? source : await readQrImage(source);
+      const frames = files.length ? [] : qrLines(raw);
+      for (const file of files) {
+        const content = await readQrImage(file);
         if (revision !== current || !form.isConnected) return;
-        const result = await parts.add(content.trim());
-        text = result.text;
-        status.textContent = `Read ${result.count} of ${result.total} parts.`;
+        frames.push(content.trim());
       }
+      const { text, count, total } = await parts.addBatch(frames);
       if (!form.isConnected || revision !== current) return;
       if (!text) {
+        status.textContent = `Read ${count} of ${total} parts. ${missingParts()}`;
         input.value = images.value = "";
         return;
       }
@@ -365,7 +370,7 @@ export function bindCheckout(account: AccountStatus, send: OpenSend, restart: ()
       }, restart);
     } catch (cause) {
       if (current !== revision) return;
-      status.textContent = "";
+      status.textContent = missingParts();
       error.textContent = paymentError(cause);
     } finally {
       if (current === revision) submit.disabled = input.disabled = images.disabled = false;
