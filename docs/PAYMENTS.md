@@ -25,9 +25,10 @@ account keys, fees and signatures from a Cosmos SignDoc. Amounts are decimal
 strings in aipi. The card counter is a uint64 decimal string or an integer
 token. The parser preserves the original integer lexeme.
 
-Wallet accepts the message JSON directly or in the following **Wallet-local**
-transport. There is no assumption that a deployed terminal uses these QR
-wrappers. Let E be the UTF-8 message encoded as unpadded base64url.
+Wallet accepts the message JSON directly or in the **IPIQR3** format produced
+by the [Go lab adapter](../../ipi-tokenomy/lab/r1_native/chain/tools/checkoutqr/README.md).
+Hardware terminal compatibility still needs a separate trial.
+Let E be the UTF-8 message encoded as unpadded base64url.
 
 ```text
 IPIQR3:<E>
@@ -37,8 +38,11 @@ IPIQR3:<sha256-of-E>:<index>/<count>:<chunk>
 The first form holds a whole request. For multipart transport, split E into
 2–128 nonempty chunks of at most 2048 characters. Use one-based decimal
 indices and the same lowercase hex SHA-256 of E's ASCII bytes on every part.
-Wallet accepts any part order and identical repeated parts while assembling.
-Mixed sets, conflicting parts and checksum mismatches fail. The assembled
+Add up to 128 images at a time or paste one part per line. Wallet accepts
+any order and ignores identical duplicates. It lists up to eight missing
+indices at a time. If a selection mixes requests, contains conflicting
+parts or fails the checksum, Wallet keeps only previously accepted parts.
+Use **Clear** to start over. The assembled
 JSON size limit is 131072 bytes. The checksum detects mixing. The terminal
 signature authenticates the request.
 
