@@ -145,7 +145,7 @@
 }
 .network-summary span { color: var(--muted); flex-shrink: 0; }
 .network-summary strong { text-align: right; font-weight: 560; font-variant-numeric: tabular-nums; }
-.portfolio-grid .text-button {
+.portfolio-grid :is(.network-summary, .account-list-heading, .account-editor-heading) .text-button {
   display: flex;
   gap: 7px;
   align-items: center;
@@ -155,9 +155,12 @@
   font-size: 14px;
   font-weight: 580;
 }
-.portfolio-grid .text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
-.portfolio-grid .glyph { width: 16px; height: 16px; }
-.asset-list #open-assets { margin-left: 12px; }
+.portfolio-grid :is(.network-summary, .account-list-heading, .account-editor-heading) .text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.portfolio-grid :is(.network-summary, .account-list-heading, .account-editor-heading) .glyph { width: 16px; height: 16px; }
+.asset-icon.xrp { background: #313749; }
+.asset-icon.polygon { background: #8140df; }
+.asset-icon.usdc { background: #2775ca; }
+.asset-icon.usdt { background: #158469; }
 @media (max-width: 1190px) {
   .portfolio-card { padding: 24px; }
   .portfolio-grid { gap: 14px; }
@@ -177,3 +180,71 @@
   .personal .portfolio-top { width: 100%; }
   .personal .card-traces { display: none; }
 }
+
+.asset-picker select { max-width: 100%; text-overflow: ellipsis; }
+.asset-icon.additional { background: var(--accent-bg); color: var(--accent); }
+.asset-list { min-width: 0; }
+.asset-row.network-token { margin-left: 28px; width: calc(100% - 28px); padding-block: 9px; }
+.asset-row.network-token .asset-icon { width: 30px; height: 30px; }
+.asset-row.network-token .asset-icon svg { width: 21px; height: 21px; }
+.network-summary { align-self: start; }
+.account-list-heading, .account-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.account-list-heading { margin: -6px 12px 10px; }
+.account-list-heading h2, .account-editor-heading h2 { margin: 0; }
+.account-list-heading #open-assets, .account-editor-heading #close-assets {
+  padding: 7px 10px;
+  margin: 0;
+  border-radius: 8px;
+  background: var(--accent-bg);
+}
+#filter-accounts {
+  width: calc(100% - 24px);
+  margin: 0 12px 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  background: var(--field-bg);
+  color: var(--ink);
+  font-size: 13px;
+  border-radius: 10px;
+}
+.portfolio-status:not(:empty), .portfolio-error:not(:empty) { margin: 10px 12px; font-size: 13px; color: var(--muted); }
+.portfolio-error:not(:empty) { color: var(--amber); }
+#view-root:has(.portfolio-grid[data-mode]) > :is(.personal, .transfer-history),
+.portfolio-grid[data-mode=add] #open-assets,
+.portfolio-grid[data-mode] .network-summary,
+.portfolio-grid[data-mode] [data-transfer-list] { display: none; }
+.portfolio-grid[data-mode] { margin-top: 0; align-items: start; }
+.portfolio-grid[data-mode=detail] { grid-template-columns: minmax(340px, .92fr) minmax(0, 1.08fr); }
+#account-editor { min-width: 0; }
+.portfolio-grid[data-mode=add] #account-editor,
+.portfolio-grid[data-mode=add] .asset-list,
+.portfolio-grid:has(#mainnet) > * { grid-column: 1 / -1; }
+.portfolio-grid[data-mode=add] #account-editor, .portfolio-grid:has(#mainnet) #account-editor { grid-row: 1; }
+
+#account-editor .network-heading h2 { margin: 0; font-size: 21px; overflow-wrap: anywhere; }
+#account-editor .saved-account { grid-template-columns: minmax(0, 1fr); gap: 0; }
+#account-editor [data-membership] {
+  display: flex;
+  gap: 8px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+#account-editor [data-membership] small { margin: 0; }
+#account-editor #portfolio-remove { padding: 4px 0; color: var(--accent); }
+@media (max-width: 970px) {
+  .portfolio-grid[data-mode=detail] { grid-template-columns: minmax(0, 1fr); }
+  .portfolio-grid[data-mode=detail] #account-editor { grid-row: 1; }
+}
+#account-editor .network-layout .button { font-size: 14px; }
+#account-editor #asset-check:not(:only-child) { background: var(--inner-bg); border: 1px solid var(--line-strong); color: var(--ink); }
+#account-editor #asset-check:not(:disabled):hover { background: var(--panel-hover); }

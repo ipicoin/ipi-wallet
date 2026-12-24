@@ -65,7 +65,9 @@ try {
     await page.locator('[data-view="' + id + '"]').click({ timeout: 4000 });
     assert.match(await page.locator("#view-root").innerText(), /Card/i);
   }
-  await page.locator('[data-view="assets"]').click();
+  await page.locator('[data-view="overview"]').click();
+  assert.equal(await page.locator('[data-view="assets"]').count(), 0);
+  await page.locator("#open-assets").click();
   await page.waitForSelector("#asset-card", { timeout: 5000 });
   assert.equal(await page.locator("#asset-check").isDisabled(), true);
   assert.equal(await page.locator("#asset-transfer").count(), 0);
@@ -84,6 +86,7 @@ try {
     assert.match(await page.locator("#native-address").innerText(), /Open the matching card/);
     assert.equal(await page.locator("#asset-check").isDisabled(), true);
     assert.equal(await page.locator("#native-copy, #native-show, #asset-transfer").count(), 0);
+    assert.equal(await page.locator("#portfolio-add:enabled").count(), 0);
   }
   await page.locator('[data-filter="all"]').click();
   await page.locator('[data-network="solana"]').click();

@@ -1,0 +1,23 @@
+.portfolio-transfer {
+  margin: 10px 12px 0;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.portfolio-transfer summary { padding: 10px 0; cursor: pointer; color: var(--accent); font-weight: 600; }
+.portfolio-transfer p { margin: 4px 0 12px; }
+.portfolio-transfer [role=status]:empty { display: none; }
+.portfolio-transfer .inline-actions { margin: 10px 0; gap: 8px; }
+.portfolio-transfer ul {
+  padding: 0 12px;
+  max-height: 230px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  list-style: none;
+  border-radius: 10px;
+  background: var(--inner-bg);
+}
+.portfolio-transfer li { color: var(--ink); padding: 9px 0; }
+.portfolio-transfer li + li { border-top: 1px solid var(--line); }
+.portfolio-transfer code { display: block; color: var(--muted); font-size: 12px; user-select: all; }

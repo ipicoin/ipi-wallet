@@ -1,7 +1,8 @@
 import "./styles.css";
 import { assetIcon, cardTraces, icon, type AssetSelector } from "./icons";
 import { bindWindowBar, windowBar } from "./window-bar";
-import { bindAssets } from "./assets";
+import { accountListHeader, bindPortfolio } from "./portfolio";
+import { bindNfts } from "./nfts";
 import { bindRecovery } from "./payment-recovery";
 import { historySection, showTransfers } from "./card-transfers";
 import { escapeHtml, formatIpi, formatNative } from "./format";
@@ -25,7 +26,7 @@ if (!window.ipiDesktop) {
   if (!previewAllowed) throw new Error("The secure IPI Wallet desktop bridge is unavailable");
   const desktopOnly = async (): Promise<never> => { throw new Error("Open IPI Wallet on Linux to use this feature"); };
   window.ipiDesktop = {
-    assets: { catalog: desktopOnly, nativeAddresses: desktopOnly, copyNative: desktopOnly, solanaTokens: desktopOnly, evmBalance: desktopOnly, watchBalance: desktopOnly },
+    assets: { catalog: desktopOnly, nfts: async () => null, nativeAddresses: desktopOnly, copyNative: desktopOnly, solanaTokens: desktopOnly, evmBalance: desktopOnly, watchBalance: desktopOnly },
     cardContacts: {
       info: async () => ({ state: "missing" }), initialize: desktopOnly, unlock: desktopOnly,
       save: desktopOnly, remove: desktopOnly, lock: async () => {}, onLocked: () => () => undefined,
@@ -82,7 +83,7 @@ if (!window.ipiDesktop) {
   };
 }
 
-type ViewName = "overview" | "assets" | "contacts" | "send-card" | "receive-card" | "vault" | "send-vault" | "receive-vault" | "cards" | "checkout" | "hardware" | "security" | "settings";
+type ViewName = "overview" | "nfts" | "contacts" | "send-card" | "receive-card" | "vault" | "send-vault" | "receive-vault" | "cards" | "checkout" | "hardware" | "security" | "settings";
 let account: AccountStatus = { exists: false, installed: false, cardConnected: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, security: { supported: false, state: "disconnected", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false };
 const unavailableChain = (chain: "ethereum" | "bitcoin"): ChainAccountStatus => ({ chain, installed: false, initialized: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, authCounter: null, security: { supported: false, state: "unavailable", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false });
 let chainAccounts: Record<"ethereum" | "bitcoin", ChainAccountStatus> = { ethereum: unavailableChain("ethereum"), bitcoin: unavailableChain("bitcoin") };
@@ -136,7 +137,7 @@ const links = Object.freeze({
 
 const viewCopy: Record<ViewName, { title: string; description: string }> = {
   overview: { title: "Your wallet", description: "Assets authorized by your IPI Card." },
-  assets: { title: "Networks & tokens", description: "Choose a card account or check an external public address. Balances load on request." },
+  nfts: { title: "My NFTs", description: "Digital collectibles owned by your IPI address on IPI R1 Finance." },
   "send-card": { title: "Send from card", description: "Choose an asset, then review the recipient and network fee before signing." },
   "receive-card": { title: "Receive on card", description: "The public addresses derived from the active physical card." },
   vault: { title: "Vault", description: "The shared account is shown only while the IPI Card is unlocked." },
@@ -152,7 +153,7 @@ const viewCopy: Record<ViewName, { title: string; description: string }> = {
 
 const navItems: Array<{ id: ViewName; label: string }> = [
   { id: "overview", label: "Overview" },
-  { id: "assets", label: "Networks & tokens" },
+  { id: "nfts", label: "My NFTs" },
   { id: "send-card", label: "Send from card" },
   { id: "receive-card", label: "Receive on card" },
   { id: "vault", label: "Vault" },
@@ -440,9 +441,10 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
       </div>
       <div class="portfolio-grid">
         <section class="asset-list">
-          <h2>Card accounts</h2>
+          ${accountListHeader}
           ${assetRow("ipi")}${assetRow("ethereum")}${assetRow("bitcoin")}
-          <button class="text-button" id="open-assets">Browse networks &amp; tokens ${icon("arrow")}</button>
+          <div data-added-accounts></div>
+          <div data-transfer-list></div>
         </section>
         <section class="network-summary">
           <h2>Network details</h2>
@@ -454,18 +456,20 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
             <div><span>EVM head</span><strong id="evm-height">${formatHeight(lastNetwork?.evm.height ?? null)}</strong></div>
             <button class="text-button" data-external="explorer">Open explorer ${icon("external")}</button>` : ""}
         </section>
+        <section id="account-editor" hidden></section>
       </div>
       ${selectedAsset === "ipi" && account.exists ? historySection : ""}`;
+    bindPortfolio(viewRoot.querySelector<HTMLElement>(".portfolio-grid")!, account.address, chainAccounts,
+      account.cardConnected, () => renderView("hardware"));
     const copyWallet = document.querySelector<HTMLButtonElement>("#copy-wallet");
     if (copyWallet && active.address) {
       const address = active.address;
       copyWallet.onclick = () => void copyAddressWithFeedback(address, copyWallet);
     }
     document.querySelector("#open-card")?.addEventListener("click", () => renderView("hardware"));
-  } else if (view === "assets") {
-    viewRoot.innerHTML = '<div id="assets">Loading networks…</div>';
-    void bindAssets(viewRoot.firstElementChild as HTMLElement, account.address, chainAccounts,
-      account.cardConnected, () => renderView("hardware"));
+  } else if (view === "nfts") {
+    viewRoot.innerHTML = '<section class="nfts" aria-label="Digital collectibles"></section>';
+    bindNfts(viewRoot.firstElementChild as HTMLElement, account.address);
   } else if (view === "send-card") {
     const active = assetDetails();
     const panel = !account.exists ? notice("Connect your IPI Card first", "An initialized IPI Card is required to send funds.")
@@ -521,7 +525,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     else if (blockedProfiles.length > 0) viewRoot.innerHTML = `${notice("CARD BLOCKED", "Normal unlock is disabled. Enter the Recovery Password to set one new Card Password for every initialized profile; all addresses and private keys remain unchanged.")}<div class="form-panel settings">${statusRows}<h3>Recover card access</h3><form id="recovery-form"><label>Recovery Password<input id="recovery-password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required autofocus></label><label>New Card Password<input id="recovery-new-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat new Card Password<input id="recovery-new-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="dialog-error" id="security-error"></div><button class="button primary wide">Recover all card profiles</button></form></div>`;
     else viewRoot.innerHTML = `${securityToast ? `<div class="security-toast" role="status"><span>${icon("check")}</span>${escapeHtml(securityToast)}</div>` : ""}<div class="form-panel settings"><h3>Card access</h3>${statusRows}<div id="security-access"></div><h3>Change the Card Password</h3><p>One password protects every initialized IPI, ETH and BTC profile.</p><form id="change-password-form"><label>Current Card Password<input id="current-password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required></label><label>New Card Password<input id="new-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat new Card Password<input id="new-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="dialog-error" id="security-error"></div><button class="button primary wide">Change password on all profiles</button></form></div>`;
   } else {
-    viewRoot.innerHTML = `<div class="form-panel settings"><h3>Networks</h3><div class="setting-row"><div><strong>IPI Public Testnet</strong><span>Cosmos ipi-testnet-1 · EVM 42424</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Ethereum Mainnet</strong><span>Chain ID 1 · Native ETH</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Bitcoin Mainnet</strong><span>Native SegWit · P2WPKH</span></div><span class="tag green">ACTIVE</span></div><button class="text-button" id="open-assets">Browse networks &amp; tokens ${icon("arrow")}</button><h3>Security mode</h3><div class="setting-row"><div><strong>Fail closed</strong><span>Unavailable or unverified operations cannot be signed.</span></div><span class="tag green">ACTIVE</span></div><h3>Developer</h3><div class="setting-row"><div><strong>Endpoint details</strong><span>Ethereum and Bitcoin endpoints can be configured at launch.</span></div><button class="text-button" data-external="webWallet">View public config ${icon("external")}</button></div></div>`;
+    viewRoot.innerHTML = `<div class="form-panel settings"><h3>Networks</h3><div class="setting-row"><div><strong>IPI Public Testnet</strong><span>Cosmos ipi-testnet-1 · EVM 42424</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Ethereum Mainnet</strong><span>Chain ID 1 · Native ETH</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Bitcoin Mainnet</strong><span>Native SegWit · P2WPKH</span></div><span class="tag green">ACTIVE</span></div><h3>Security mode</h3><div class="setting-row"><div><strong>Fail closed</strong><span>Unavailable or unverified operations cannot be signed.</span></div><span class="tag green">ACTIVE</span></div><h3>Developer</h3><div class="setting-row"><div><strong>Endpoint details</strong><span>Ethereum and Bitcoin endpoints can be configured at launch.</span></div><button class="text-button" data-external="webWallet">View public config ${icon("external")}</button></div></div>`;
   }
   bindDynamicActions();
   const value = document.querySelector(".portfolio-value");
@@ -558,7 +562,9 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
   const copyAddressButton = document.querySelector<HTMLButtonElement>("#copy-address");
   copyAddressButton?.addEventListener("click", () => activeReceiveAddress && void copyAddressWithFeedback(activeReceiveAddress, copyAddressButton));
   document.querySelector<HTMLSelectElement>("#asset-select")?.addEventListener("change", (event) => {
-    selectedAsset = (event.currentTarget as HTMLSelectElement).value as AssetSelector;
+    const choice = (event.currentTarget as HTMLSelectElement).value;
+    if (choice !== "ipi" && choice !== "ethereum" && choice !== "bitcoin") return;
+    selectedAsset = choice;
     renderView("overview");
     document.querySelector<HTMLElement>("#asset-select")?.focus({ preventScroll: true });
   });
@@ -1105,7 +1111,6 @@ function bindDynamicActions(): void {
     button.onclick = () => void openExternal(button.dataset.external as keyof typeof links);
   });
   ["initialize-selected", "receive-create", "initialize-all"].forEach((id) => document.querySelector(`#${id}`)?.addEventListener("click", openAccountDialog));
-  document.querySelector("#open-assets")?.addEventListener("click", () => renderView("assets"));
   document.querySelector("#portfolio-receive")?.addEventListener("click", () => renderView("receive-card"));
   document.querySelector("#portfolio-send")?.addEventListener("click", () => renderView("send-card"));
 }
@@ -1356,7 +1361,10 @@ async function refreshNetwork(): Promise<void> {
 }
 
 document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((button) => button.addEventListener("click", () => renderView(button.dataset.view as ViewName)));
-document.querySelector("#refresh")!.addEventListener("click", () => void refreshNetwork());
+document.querySelector("#refresh")!.addEventListener("click", () => {
+  document.querySelector<HTMLButtonElement>(".nfts [data-refresh]")?.click();
+  void refreshNetwork();
+});
 document.querySelector("#logout")!.addEventListener("click", () => void window.ipiDesktop.logout());
 document.querySelector("#dialog-close")!.addEventListener("click", () => initializationDialog.close());
 const toggleTheme = document.querySelector<HTMLButtonElement>("#theme-toggle")!;
@@ -1424,7 +1432,7 @@ window.ipiDesktop.onSecurityLocked(() => {
   const activeView = currentView();
   if (activeView === "security" && document.querySelector("#security-lock")) renderSecurityAccess();
   if (["vault", "send-card", "send-vault", "receive-vault", "cards"].includes(activeView) ||
-      (activeView === "assets" && document.querySelector("#mainnet")) ||
+      (activeView === "overview" && document.querySelector("#mainnet")) ||
       (activeView === "checkout" && document.querySelector(".authorize-payment"))) renderView(activeView);
 });
 vaultConfiguration = await window.ipiDesktop.getVaultConfiguration();

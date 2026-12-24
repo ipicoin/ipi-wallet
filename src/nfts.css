@@ -1,0 +1,40 @@
+.nfts { display: grid; gap: 20px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.nft-header, .nft-list li {
+  padding: 20px 24px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.nft-heading, .nft-header .button, .nft-pages, .nft-list li { display: flex; align-items: center; gap: 12px; }
+.nft-heading h3 { margin: 0; color: var(--ink); font-size: 21px; }
+.nft-heading .button { margin-left: auto; gap: 8px; }
+.nft-header dl {
+  margin: 16px 0 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 20px;
+  font-size: 13px;
+}
+.nft-header dd { margin: 0; }
+.nfts code { overflow-wrap: anywhere; user-select: text; color: var(--ink); }
+.nft-results [role="alert"] { color: var(--bad); }
+.nft-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 12px;
+}
+.nft-list li { padding: 18px; gap: 16px; }
+.nft-list .glyph {
+  width: 48px;
+  height: 48px;
+  padding: 11px;
+  flex: none;
+  border-radius: 13px;
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+.nft-list span { display: block; font-size: 12px; }
+.nft-list code { font-size: 15px; font-weight: 650; }
+.nft-pages { justify-content: center; margin-top: 20px; gap: 20px; }

@@ -32,9 +32,10 @@ import { EVM_NETWORKS } from "./evm-networks.js";
 import type { AssetCatalog } from "./evm-types.js";
 import type { PaymentTarget } from "./mainnet-types.js";
 import { isNative, nativeAddress, samePaymentTarget } from "./native-assets.js";
-import { NATIVE_COINS, nativeCoin, nativeTarget, type NativeAddresses } from "./native-coins.js";
+import { NATIVE_COINS, nativeCoin, nativeTarget, type NativeAddresses, type NativeCoin } from "./native-coins.js";
 import { utxoBroadcastReady } from "./native-utxo.js";
 import { solanaTokens } from "./solana-tokens.js";
+import { nftPage, readNftDeployment } from "./nft-inventory.js";
 import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
@@ -1232,25 +1233,53 @@ handleIpc("assets:catalog", (): AssetCatalog => ({
   watch: [...WATCH_NETWORKS],
 }));
 
-function cardAddresses(): NativeAddresses {
-  const result: NativeAddresses = {};
-  for (const { id, profile } of NATIVE_COINS) {
-    const active = publicWalletSession.chain(profile);
-    if (active?.initialized && active.publicKey && active.address) {
-      result[id] = nativeAddress(id, profile, Buffer.from(active.publicKey, "hex"));
-    }
+let nftDeployment: ReturnType<typeof readNftDeployment> | undefined;
+handleIpc("assets:nfts", async (_, rawOwner, startAfter) => {
+  const session = cardTransfers;
+  const owner = ownerAddress(rawOwner);
+  const requireSession = () => {
+    requireCurrentSession(session);
+    ownerAddress(owner);
+  };
+  // Keep the collection fixed throughout this run, including across page changes.
+  nftDeployment ??= readNftDeployment(process.env.IPI_WALLET_NFT_DEPLOYMENT,
+    app.isPackaged ? null : join(currentDir, "../protocol/nft-deployment.local.json"));
+  try {
+    const pinned = await nftDeployment;
+    requireSession();
+    if (!pinned) return null;
+    return await nftPage(pinned, owner, startAfter, requireSession);
+  } catch {
+    // Keep file paths and untrusted REST/JSON diagnostics out of IPC errors.
+    requireSession();
+    throw new Error("Cannot verify the NFT collection or ownership");
   }
-  return result;
+});
+
+function cardAddress({ id, profile }: NativeCoin): string | undefined {
+  const active = publicWalletSession.chain(profile);
+  if (!active?.initialized || !active.publicKey || !active.address) return;
+  return nativeAddress(id, profile, Buffer.from(active.publicKey, "hex"));
 }
 
-handleIpc("assets:native-addresses", (_, owner) => {
+handleIpc("assets:native-addresses", (_, owner, ids: unknown) => {
   ownerAddress(owner);
-  return cardAddresses();
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length > NATIVE_COINS.length)) {
+    throw new Error("Invalid native network list");
+  }
+  // Validate the entire selection before deriving any addresses. Only legacy callers omit it.
+  const coins = ids === undefined ? NATIVE_COINS : Array.from(new Set(ids), nativeCoin);
+  const result: NativeAddresses = {};
+  for (const coin of coins) {
+    const address = cardAddress(coin);
+    if (address) result[coin.id] = address;
+  }
+  return result;
 });
 
 handleIpc("assets:copy-native", (_, owner, id, expected) => {
   ownerAddress(owner);
-  const address = cardAddresses()[nativeCoin(id).id];
+  const address = cardAddress(nativeCoin(id));
   if (!address || address !== expected) throw new Error("Card account changed");
   clipboard.writeText(address);
 });
@@ -1319,7 +1348,7 @@ handleIpc("mainnet:enabled", (_, raw) => signingEnabled(paymentTarget(undefined,
 handleIpc("mainnet:history", (_, rawChain, rawTarget) => {
   const chain = validateChainSelector(rawChain);
   const target = paymentTarget(chain, rawTarget);
-  const sender = isNative(target) ? cardAddresses()[target.native] : publicWalletSession.chain(chain)?.address;
+  const sender = isNative(target) ? cardAddress(nativeCoin(target.native)) : publicWalletSession.chain(chain)?.address;
   return mainnetHistory.filter(item => item.chain === chain && item.sender === sender &&
     (isNative(target) ? item.coin?.native === target.native : !item.coin && sameTarget(item.asset, target)));
 });

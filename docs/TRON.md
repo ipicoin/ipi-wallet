@@ -1,6 +1,6 @@
 # TRON Mainnet
 
-Choose TRON under **Networks & tokens**. The card view derives a TRX
+Choose TRON under **Overview → Add account**. The card view derives a TRX
 address from the Ethereum profile's public key. The [TRON address](https://developers.tron.network/docs/account)
 uses the last 20 bytes of Keccak-256 of the uncompressed public key
 coordinates, prefixed with `41` and encoded with Base58Check. Anyone can

@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { base58, bech32 } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
@@ -230,9 +230,14 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       copyNative:async(owner,id,address)=>{
         guard(owner===sender && addresses[id]===address,'wrong card address copied');
       },
-      nativeAddresses:async owner=>{
+      nativeAddresses:async (owner,ids)=>{
         guard(owner===sender,'wrong native address owner');
         if(window.addressFailure) throw new Error('Simulated address failure');
+        if(ids){
+          guard(ids.every(id=>Object.hasOwn(addresses,id)),'unknown card account');
+          window.derivedIds=ids;
+          return Object.fromEntries(ids.map(id=>[id,addresses[id]]));
+        }
         return structuredClone(addresses);
       },
       solanaTokens:async(owner,address)=>{
@@ -338,6 +343,16 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       },
     },
   };
+  if(new URLSearchParams(location.search).has('disconnected')){
+    const empty={installed:false,address:null,publicKey:null,reader:'',profile:'none',credentialSalt:null,unlocked:false,
+      security:{supported:false,state:'disconnected',recoverySupported:false}};
+    const unavailable=chain=>({...empty,chain,initialized:false,authCounter:null});
+    window.ipiDesktop.getWalletStatus=async()=>({
+      account:{...empty,exists:false,cardConnected:false},
+      chains:{ethereum:unavailable('ethereum'),bitcoin:unavailable('bitcoin')},
+    });
+    window.ipiDesktop.getBalance=window.ipiDesktop.getChainBalance=async()=>guard(false,'balance without a wallet');
+  }
 },{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),checkout,encoded,hash,catalog,usdc,customContract,solanaAddress,splTokens,native,addresses});
 const $=s=>page.locator(s);
 const nav=view=>$('[data-view="'+view+'"]').click();
@@ -361,12 +376,213 @@ const take=async(name,s)=>{
 };
 let step='';
 const stage=s=>{step=s;console.log('Checking '+step);};
+const openAssetPicker=async()=>{
+  if(await $('[aria-current=page]').getAttribute('data-view')!=='overview') await nav('overview');
+  await $('#open-assets').click();
+  await show('#network-search');
+  assert.equal(await $('[aria-current=page]').getAttribute('data-view'),'overview');
+};
+const portfolioRow=key=>$('[data-portfolio-key="'+key+'"]');
+const openAccount=async key=>{
+  await portfolioRow(key).click();
+  await $('#portfolio-remove').waitFor();
+  assert.equal(await $('[aria-current=page]').getAttribute('data-view'),'overview');
+  assert.equal(await $('#network-search').count(),0);
+};
+const addAccount=async key=>{
+  await $('#portfolio-add').click();
+  await portfolioRow(key).waitFor();
+  assert.equal(await portfolioRow(key).count(),1);
+  assert.equal(await $('#assets').count(),0);
+};
+const removeAccount=async key=>{
+  await $('#portfolio-remove').click();
+  await $('#open-assets').waitFor();
+  assert.equal(await portfolioRow(key).count(),0);
+};
+const checkAssetReads=async (expected=[])=>{
+  const {assetReads,nativeReads,errors}=await stats();
+  assert.deepEqual({assetReads,nativeReads,errors},{assetReads:expected,nativeReads:[],errors:[]});
+};
+const testAccountTransfer=async ethUsdc=>{
+  stage('download, preview and confirm a local account list');
+  const other=await context.newPage();
+  other.setDefaultTimeout(7500);
+  other.on('pageerror',e=>failures.push(e.message));
+  try{
+    await other.goto(page.url());
+    const panel=other.locator('.portfolio-transfer');
+    const xrp=other.locator('[data-portfolio-key="xrp"]');
+    await xrp.waitFor();
+    assert.ok(await panel.locator('#portfolio-export').isHidden());
+    await panel.locator('summary').click();
+    const downloading=other.waitForEvent('download');
+    await panel.locator('#portfolio-export').click();
+    const download=await downloading;
+    const buffer=readFileSync(await download.path());
+    assert.equal(JSON.parse(buffer).entries.length,3);
+    assert.ok(!buffer.includes(sender) && !buffer.includes('DEMO'));
+    await xrp.click();
+    await other.locator('#portfolio-remove').click();
+    await panel.locator('summary').click();
+    const file={name:download.suggestedFilename(),mimeType:'application/json',buffer};
+    await panel.locator('#portfolio-file').setInputFiles({...file,buffer:Buffer.alloc(256*1024+1)});
+    await panel.getByRole('status').filter({hasText:'256 KiB'}).waitFor();
+    assert.ok(await panel.locator('#portfolio-merge').isHidden());
+    const choosing=other.waitForEvent('filechooser');
+    await panel.locator('#portfolio-import').click();
+    await (await choosing).setFiles(file);
+    await panel.locator('#portfolio-merge').waitFor();
+    const text=await panel.locator('ul').innerText();
+    for(const label of ['XRP Ledger',ethUsdc.contract,customContract,'Unverified token']) assert.ok(text.includes(label));
+    assert.equal(await xrp.count(),0);
+    await panel.locator('#portfolio-merge').evaluate(button=>{
+      document.querySelector('[data-view="hardware"]').click();
+      button.click();
+    });
+    await other.locator('[data-view="overview"]').click();
+    await panel.locator('summary').click();
+    assert.equal(await xrp.count(),0);
+    await panel.locator('#portfolio-file').setInputFiles(file);
+    await panel.locator('#portfolio-merge').click();
+    await xrp.waitFor();
+    assert.equal(await other.locator('[data-portfolio-key]').count(),3);
+    const {assetReads,nativeReads,errors}=await other.evaluate(()=>window.paymentStats);
+    assert.deepEqual({assetReads,nativeReads,errors},{assetReads:[],nativeReads:[],errors:[]});
+  }finally{await other.close();}
+};
+const testPortfolio=async()=>{
+  const ethUsdc=catalog.tokens.find(t=>t.chainId===1 && t.symbol==='USDC');
+  const usdcKey='evm-1:'+ethUsdc.contract.toLowerCase();
+  const customKey='evm-137:'+customContract;
+  assert.equal(await $('[data-portfolio-key]').count(),0);
+  await openAssetPicker();
+  await $('[data-network="xrp"]').click();
+  await checkText('#native-address',native.xrp.address);
+  await take('overview-add-xrp','#portfolio-add');
+  await addAccount('xrp');
+  await openAccount('xrp');
+  assert.deepEqual(await page.evaluate(()=>window.derivedIds),['xrp']);
+  await checkText('#native-address',native.xrp.address);
+  await removeAccount('xrp');
+  await openAssetPicker();
+  await $('[data-network="xrp"]').click();
+  await checkText('#native-address',native.xrp.address);
+  await addAccount('xrp');
+  await openAssetPicker();
+  await $('#network-search').fill('USDC');
+  await $('[data-network="evm-1"]').click();
+  assert.equal(await $('#asset-currency').inputValue(),ethUsdc.contract);
+  await addAccount(usdcKey);
+  await $('#filter-accounts').fill(ethUsdc.contract);
+  assert.equal(await $('.asset-row:visible').count(),1);
+  assert.ok(await portfolioRow(usdcKey).isVisible());
+  await $('#filter-accounts').fill('');
+  assert.equal(await portfolioRow(usdcKey).evaluate(row=>row.previousElementSibling?.dataset.asset),'ethereum');
+  await page.mouse.move(0,0);
+  await take('overview-portfolio','[data-portfolio-key="xrp"]');
+  await $('#asset-select').selectOption('xrp');
+  await checkText('#native-address',native.xrp.address);
+  await take('overview-xrp-details');
+  await $('#close-assets').click();
+  await openAccount(usdcKey);
+  await checkText('[data-network-details]',ethUsdc.contract);
+  await $('#close-assets').click();
+  await checkAssetReads();
+
+  stage('custom ERC-20 is checked before adding and remains view-only');
+  await openAssetPicker();
+  await $('#network-search').fill(customContract);
+  assert.equal(await $('#asset-check,#portfolio-add,#asset-transfer').count(),0);
+  await $('[data-network="evm-137"]').click();
+  assert.equal(await $('#asset-currency').inputValue(),'custom');
+  assert.equal(await $('#asset-contract').inputValue(),customContract);
+  assert.equal(await $('#portfolio-add:enabled').count(),0);
+  await $('#asset-check').click();
+  await checkText('#asset-balance','3.00000001 DEMO');
+  await $('#asset-contract').fill('0x'+'56'.repeat(20));
+  assert.equal(await $('#portfolio-add:enabled').count(),0);
+  await $('#asset-contract').fill(customContract);
+  await $('#asset-check').click();
+  await checkText('#asset-balance','3.00000001 DEMO');
+  await addAccount(customKey);
+  await checkText('[data-portfolio-key="'+customKey+'"]','3.00000001 DEMO');
+  await checkAssetReads(['custom','custom']);
+
+  stage('restoring accounts by card on reload and card swap');
+  await page.reload();
+  const assertRestored=async()=>{
+    for(const key of ['xrp',usdcKey,customKey]) await portfolioRow(key).waitFor();
+    assert.equal(await $('[data-portfolio-key]').count(),3);
+  };
+  await assertRestored();
+  assert.ok((await portfolioRow(customKey).innerText()).includes('Unverified'));
+  assert.ok(!(await portfolioRow(customKey).innerText()).includes('3.00000001'));
+  await openAssetPicker();
+  await $('[data-network="xrp"]').click();
+  await checkText('[data-membership]','Already in Card accounts');
+  assert.equal(await $('#portfolio-add').count(),0);
+  await $('#close-assets').click();
+  await openAccount(customKey);
+  assert.equal(await $('#asset-contract').inputValue(),customContract);
+  assert.equal(await $('#asset-contract').isEditable(),false);
+  assert.equal(await $('#asset-transfer').count(),0);
+  await $('#close-assets').click();
+  await $('[data-asset="ethereum"]').click();
+  await page.evaluate(({recipient,eth})=>{
+    const api=window.ipiDesktop;
+    const read=api.getWalletStatus;
+    window.switchPortfolioCard=second=>{
+      api.getWalletStatus=second?async()=>{
+        const wallet=await read();
+        wallet.account.address=recipient;
+        wallet.chains.ethereum.address=eth;
+        return wallet;
+      }:read;
+      window.changeCard();
+    };
+    window.switchPortfolioCard(true);
+  },{recipient,eth});
+  await checkText('#wallet-address',eth);
+  assert.equal(await $('[data-portfolio-key]').count(),0);
+  await page.evaluate(()=>window.switchPortfolioCard(false));
+  await assertRestored();
+  await testAccountTransfer(ethUsdc);
+  await openAccount('xrp');
+  await checkText('#native-address',native.xrp.address);
+  await removeAccount('xrp');
+  for(const key of [usdcKey,customKey]){
+    await openAccount(key);
+    await removeAccount(key);
+  }
+  await checkAssetReads();
+  await page.reload();
+  await checkText('#wallet-balance','10 IPI');
+  assert.equal(await $('[data-portfolio-key]').count(),0);
+};
 try {
-  await page.goto('https://wallet.test/index.html'+(process.env.THEME==='light'?'?theme=light':''));
+  const theme=process.env.THEME==='light'?'light':'dark';
+  const url='https://wallet.test/index.html?theme='+theme;
+  stage('overview account picker without a wallet session');
+  await page.goto(url+'&disconnected');
+  await checkText('#card-status','No card connected');
+  await take('overview-disconnected');
+  await page.setViewportSize({width:1040,height:700});
+  assert.equal(await $('[data-view="assets"], [data-explore]').count(),0);
+  await openAssetPicker();
+  await $('[data-network="xrp"]').click();
+  assert.equal(await $('#portfolio-add:enabled').count(),0);
+  assert.equal(await $('#asset-check').isDisabled(),true);
+  await $('#close-assets').click();
+  await checkAssetReads();
+  await page.setViewportSize({width:1440,height:920});
+  await page.goto(url);
   await $('[data-view="contacts"]').waitFor();
+  stage('adding, opening and removing accounts directly in Overview');
+  await testPortfolio();
   stage('desktop theme, account shortcuts and scrollbars');
   await checkText('#wallet-balance','10 IPI');
-  const theme=process.env.THEME==='light'?'light':'dark';
+  await page.mouse.move(0,0);
   const thumb=()=>$('.content').evaluate(el=>getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor);
   const initialThumb=await thumb();
   assert.notEqual(initialThumb,'rgba(0, 0, 0, 0)');
@@ -693,8 +909,7 @@ try {
   await $('#send-amount').waitFor();
   assert.equal(await $('#send-recipient').inputValue(),recipient);
   stage('asset catalogue, custom token and delayed Polygon balance');
-  await nav('assets');
-  await show('#network-search');
+  await openAssetPicker();
   assert.equal(await $('#assets [data-network]').count(),catalog.evm.length+catalog.watch.length+1);
   const cards=catalog.evm.filter(n=>n.transfers).length+NATIVE_COINS.length+1;
   const modes=await $('#assets [data-network]').evaluateAll(buttons=>buttons.map(b=>b.dataset.mode));
@@ -728,13 +943,15 @@ try {
   assert.equal(await $('#assets [data-network]').count(),catalog.watch.length);
   await $('[data-network=xrp]').click();
   assert.equal(await $('#native-mode').inputValue(),'watch');
+  assert.equal(await $('#portfolio-add:enabled').count(),0);
   await $('#assets [data-filter=preview]').click();
   assert.equal(await $('#assets [data-network]').count(),cards);
   assert.equal(await $('[data-network=solana]').count(),0);
-  const derived=await page.evaluate(ids=>Object.fromEntries(ids.map(id=>{
-    document.querySelector('[data-network="'+id+'"]').click();
-    return [id,document.querySelector('#native-address').textContent];
-  })),Object.keys(addresses));
+  const derived={};
+  for(const id of Object.keys(addresses)){
+    await $('[data-network="'+id+'"]').evaluate(button=>button.click());
+    derived[id]=await $('#native-address').textContent();
+  }
   assert.deepEqual(derived,addresses);
   await $('#network-search').fill('cosmoshub-4');
   await checkText('#native-address',native.cosmos.address);
@@ -817,6 +1034,7 @@ try {
   await $('[data-network="solana"]').click();
   assert.equal(await $('[data-network="evm-137"]').isVisible(),false);
   await checkText('[data-network-details]','WATCH ONLY');
+  assert.equal(await $('#portfolio-add:enabled').count(),0);
   await $('#watch-address').fill(solanaAddress);
   assert.equal(await $('#asset-transfer').count(),0);
   assert.deepEqual((await stats()).assetReads,['custom','POL','USDC']);
@@ -830,8 +1048,7 @@ try {
   assert.equal(await $('#asset-contract').inputValue(),customContract);
   assert.equal(await $('#asset-balance').textContent(),'');
   await nav('contacts');
-  await nav('assets');
-  await show('#network-search');
+  await openAssetPicker();
   assert.equal(await $('#assets [data-check]').count(),0);
   assert.deepEqual((await stats()).assetReads,['custom','POL','USDC','solana']);
   stage('SPL and Token-2022 checks by mint, changing address while waiting');
@@ -934,7 +1151,7 @@ try {
   stage('address failure clears old account data and leaves dedicated profiles usable');
   await nav('overview');
   await page.evaluate(()=>{window.addressFailure=true;});
-  await nav('assets');
+  await openAssetPicker();
   await $('[data-network=cosmos]').click();
   await checkText('#native-address','Card address unavailable');
   assert.equal(await $('#asset-check').isDisabled(),true);
@@ -980,6 +1197,62 @@ try {
   await click('[data-recovery]','Delete saved data');
   await checkText('[data-recovery] summary','recovery is off');
   assert.deepEqual(await page.evaluate(()=>window.recoveryChoices),[true,false]);
+  stage('read-only digital NFTs, pagination, refresh and card swap');
+  await page.evaluate(({sender,recipient,collection})=>{
+    const api=window.ipiDesktop;
+    const read=api.getWalletStatus;
+    const base={chainId:'ipi-r1-finance-37905100-1',collection,next:null};
+    window.nftState='disabled';
+    api.assets.nfts=async(owner,after)=>{
+      if(owner===recipient) return {...base,owner,tokens:['second-card']};
+      if(owner!==sender) throw new Error('Unrecognized card');
+      if(window.nftState==='disabled') return null;
+      if(window.nftState==='empty') return {...base,owner,tokens:[]};
+      if(window.nftState==='mismatch') return {...base,owner:recipient,tokens:['old-card']};
+      if(window.nftState==='delayed') return new Promise(resolve=>{
+        window.finishNfts=()=>resolve({...base,owner,tokens:['old-card']});
+      });
+      if(after==='ticket:08') return {...base,owner,tokens:['ticket:09']};
+      return {...base,owner,tokens:Array.from({length:8},(_,i)=>'ticket:0'+(i+1)),next:'ticket:08'};
+    };
+    window.swapNftCard=second=>{
+      api.getWalletStatus=second?async()=>{
+        const wallet=await read();
+        wallet.account.address=recipient;
+        return wallet;
+      }:read;
+      window.changeCard();
+    };
+  },{sender,recipient,collection:bech32.encode('ipi',bech32.toWords(Buffer.alloc(32,12)))});
+  await nav('nfts');
+  await checkText('.nfts','NFT viewing is off');
+  const refreshNfts=async state=>{
+    await page.evaluate(s=>{window.nftState=s;},state);
+    await click('.nfts','Refresh');
+  };
+  await refreshNfts('empty');
+  await checkText('.nfts','no NFTs');
+  await refreshNfts('owned');
+  await checkText('.nft-list','ticket:08');
+  assert.equal(await $('.nft-list li').count(),8);
+  await take('nfts');
+  await click('.nfts','Next');
+  await checkText('.nft-list','ticket:09');
+  await click('.nfts','Previous');
+  await checkText('.nft-list','ticket:01');
+  await page.evaluate(()=>{window.nftState='mismatch';});
+  await $('#refresh').click();
+  await checkText('.nfts [role="alert"]','Could not verify');
+  assert.equal(await $('.nft-list').count(),0);
+  await refreshNfts('delayed');
+  await page.waitForFunction(()=>window.finishNfts);
+  await page.evaluate(()=>window.swapNftCard(true));
+  assert.equal(await $('.nfts').count(),0);
+  await checkText('.nft-list','second-card');
+  await page.evaluate(()=>window.finishNfts());
+  assert.ok(!(await $('.nfts').innerText()).includes('old-card'));
+  await page.evaluate(()=>{window.nftState='owned';window.swapNftCard(false);});
+  await checkText('.nft-list','ticket:01');
   stage('card swap during an outstanding balance check and session lock');
   await nav('overview');
   await $('[data-asset="ethereum"]').click();

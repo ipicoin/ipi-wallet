@@ -98,7 +98,7 @@
 .settings { width: 100%; }
 .settings .text-button { display: inline-flex; gap: 6px; align-items: center; color: var(--accent); }
 .settings .text-button .glyph { width: 16px; height: 16px; }
-.settings #open-assets { margin-top: 9px; padding: 10px 3px; }.settings h3:not(:first-child) { margin-top: 31px; }.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--inner-bg); }.setting-row + .setting-row { margin-top: 8px; }.setting-row strong,.setting-row span { display: block; }.setting-row div span { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.settings h3:not(:first-child) { margin-top: 31px; }.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--inner-bg); }.setting-row + .setting-row { margin-top: 8px; }.setting-row strong,.setting-row span { display: block; }.setting-row div span { margin-top: 5px; color: var(--muted); font-size: 13px; }
 
 dialog { width: min(480px,calc(100% - 40px)); max-height: calc(100% - 40px); padding: 0; border: 1px solid var(--line-strong); border-radius: 20px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; color: var(--ink); background: var(--panel); box-shadow: 0 35px 100px rgba(0,0,0,.60); }
 #resume-confirmation label { grid-template-columns: auto 1fr; line-height: 1.5; align-items: start; }

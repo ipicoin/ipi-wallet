@@ -105,7 +105,12 @@ const xrp: Adapter = {
     const query = async (method: string, params: object) => {
       const reply = record(await get(this.origin, post({ method, params: [params] })));
       const result = record(reply.result);
-      check(!("error" in reply) && result.status === "success" && !("error" in result));
+      check(!("error" in reply));
+      if (method === "account_info" && result.status === "error" && result.error === "actNotFound") {
+        check(!("validated" in result) || result.validated === true);
+        throw new Error("XRP address is not activated on the ledger yet");
+      }
+      check(result.status === "success" && !("error" in result));
       return result;
     };
     const server = await query("server_info", {});

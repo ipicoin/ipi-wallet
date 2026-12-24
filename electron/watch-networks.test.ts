@@ -144,6 +144,24 @@ describe("read-only balance requests", () => {
       params: [{ account: classic, ledger_index: "validated" }] });
   });
 
+  it("distinguishes an inactive XRP address from provider errors without returning a balance", async () => {
+    const mainnet = { result: { status: "success", info: { network_id: 0 } } };
+    const missing = { status: "error", error: "actNotFound", error_message: "untrusted diagnostic" };
+    for (const result of [missing, { ...missing, validated: true }]) {
+      json.mockResolvedValueOnce(mainnet).mockResolvedValueOnce({ result });
+      await expect(watchBalance("xrp", classic)).rejects.toThrow(/^XRP address is not activated on the ledger yet$/);
+    }
+    json.mockResolvedValueOnce({ result: missing });
+    await expect(watchBalance("xrp", classic)).rejects.toThrow("Invalid balance response");
+    for (const reply of [
+      { result: { ...missing, error: "lgrNotFound" } }, { result: { ...missing, validated: false } },
+      { result: { ...missing, status: "success" } }, { error: "unavailable", result: missing },
+    ]) {
+      json.mockResolvedValueOnce(mainnet).mockResolvedValueOnce(reply);
+      await expect(watchBalance("xrp", classic)).rejects.toThrow("Invalid balance response");
+    }
+  });
+
   it("converts a checked TRON address to the 20-byte JSON-RPC account and keeps sun", async () => {
     json.mockImplementation(async (_url, init) => {
       const { id, method } = request(init);

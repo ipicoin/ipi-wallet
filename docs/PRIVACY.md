@@ -13,6 +13,21 @@ hash** places it on the system clipboard, where it may outlive the session.
 
 ## Networks and tokens
 
+**Overview** saves the networks and tokens you add in local storage under
+a hash of the current public IPI address. The records contain network IDs,
+token contract addresses and optional display symbols for custom tokens.
+Anyone with access to the profile can read them and match a known IPI
+address to its list. They survive logout. Hiding all additional rows removes
+the stored list. Different app profiles and launch modes can have separate
+storage on the same computer.
+
+**Transfer account list** exports an unencrypted JSON file containing
+network and contract identifiers and a fingerprint of the IPI address.
+The fingerprint helps detect a different card. It cannot authenticate the
+file. Check every contract before merging. Imports preserve existing rows
+and cannot enable signing, change a provider or trigger a balance request.
+The file contains no keys, credentials, wallet addresses or balances.
+
 Browsing and searching the asset catalogue happens locally. The existing
 IPI, Ethereum and Bitcoin refreshes continue separately. **Check balance**
 contacts the selected [EVM provider](EVM-NETWORKS.md), Bitcoin provider or
@@ -30,12 +45,23 @@ locally. **Copy address** places the public address on the system clipboard,
 which may retain it after logout. **Check SPL tokens** discloses the
 Solana owner to the provider for both token programs.
 
-**Recent checks** keeps up to 20 results, including the public addresses,
-in the active page. **Clear all** removes the list. Leaving the view or
-switching cards discards it. These results and custom contracts stay out
+**Recent checks** keeps up to 20 results, including public addresses,
+while the account picker is open. **Clear all** removes the list. Closing
+the picker discards these snapshots. An added row can still display its last
+checked balance until you leave or reload Overview or change cards.
+These results and custom contracts stay out
 of contacts and the encrypted recovery file. The wallet does not control
 provider logs. Never enter private keys or recovery words into any address
 field.
+
+## My NFTs
+
+Opening [My NFTs](../README.md#my-nfts), changing pages or refreshing sends
+requests to the configured IPI Digital REST provider. After the collection
+checks pass, that provider can link the public IPI address to token IDs and
+query times. The wallet relies on the provider for current ownership. It
+does not contact artwork hosts. Use the loopback HTTP option only with a
+trusted local tunnel.
 
 ## Optional encrypted recovery
 

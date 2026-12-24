@@ -1,6 +1,6 @@
 # Dash card transfers
 
-Choose **Networks & tokens → Dash → My card** to display the Dash Mainnet
+Choose **Overview → Add account → Dash → My card** to display the Dash Mainnet
 address, copy it or show its QR code. Wallet derives the address locally
 from the Ethereum profile’s compressed secp256k1 public key. It uses
 [Dash Mainnet’s Base58Check prefix 76](https://github.com/dashpay/dash/blob/master/src/chainparams.cpp)

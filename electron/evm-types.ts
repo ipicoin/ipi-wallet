@@ -16,10 +16,12 @@ export type EvmBalance = EvmCurrency & { address: string; balance: string; known
 export type ObservedBalance = { id: string; address: string; balance: string };
 
 export type SolanaToken = { mint: string; program: "SPL" | "Token-2022"; decimals: number; balance: string };
+export type NftPage = { owner: string; chainId: string; collection: string; tokens: string[]; next: string | null };
 
 export interface AssetsBridge {
   catalog(): Promise<AssetCatalog>;
-  nativeAddresses(owner: string): Promise<import("./native-coins.js").NativeAddresses>;
+  nfts(owner: string, startAfter?: string): Promise<NftPage | null>;
+  nativeAddresses(owner: string, ids?: string[]): Promise<import("./native-coins.js").NativeAddresses>;
   evmBalance(owner: string, address: string, target: EvmTarget): Promise<EvmBalance>;
   copyNative(owner: string, id: string, address: string): Promise<void>;
   solanaTokens(owner: string, address: string): Promise<SolanaToken[]>;

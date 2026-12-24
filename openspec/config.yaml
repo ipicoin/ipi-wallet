@@ -1,0 +1,13 @@
+schema: spec-driven
+
+context: |
+  IPI Wallet is an Electron and TypeScript desktop wallet for Linux.
+  The main process validates renderer requests and owns network and card access.
+  Preserve card session boundaries, explicit signing gates and read-only views.
+  Keep documents and scenarios in English. See SECURITY.md and docs/PRIVACY.md.
+rules:
+  specs:
+    - Describe user-visible behavior and failure cases with testable scenarios.
+  tasks:
+    - Include relevant offline tests and strict OpenSpec validation.
+    - Record hardware and live-network evidence separately from simulated results.

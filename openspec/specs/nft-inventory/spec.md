@@ -1,0 +1,36 @@
+# NFT inventory Specification
+
+## Purpose
+
+Display an IPI account's IPI Digital token IDs on R1 Finance. The wallet relies on a trusted REST node for current state. The offline checks in `electron/nft-inventory.test.ts`, `electron/mainnet-ipc.test.ts` and `scripts/test-payments-ui.mjs` use simulated responses and sessions.
+
+## Requirements
+
+### Requirement: Deployment verification before owner lookup
+
+The main process SHALL select a local deployment for the session from an absolute configured path or the source checkout fallback. Packaged builds SHALL require the explicit path. Every page SHALL verify the R1 Finance chain, collection address, code ID, absence of an administrator, downloaded Wasm checksum and IPI Digital name and symbol before disclosing the owner. Requests SHALL use the configured HTTPS origin or `http://127.0.0.1:11317` and reject redirects.
+
+#### Scenario: No configured collection
+
+- **WHEN** the user opens My NFTs without a deployment
+- **THEN** the wallet indicates that viewing is disabled and sends no NFT requests
+
+#### Scenario: The reported checksum matches but the downloaded Wasm differs
+
+- **WHEN** the wallet verifies the collection
+- **THEN** it rejects the page before sending the owner's address
+
+### Requirement: Read-only inventory for the active account
+
+My NFTs SHALL show at most eight strictly increasing IDs per page after checking each with `owner_of`. It SHALL discard stale results on session changes, fetch no artwork or token URLs, and leave payment configuration and signing untouched.
+
+#### Scenario: Page through nine tokens and refresh
+
+- **WHEN** the first query returns nine ordered IDs for the current owner
+- **THEN** the first page shows eight and the next query starts after the eighth
+- **AND** Refresh restarts from the first page and repeats ownership checks
+
+#### Scenario: Account or ownership changes
+
+- **WHEN** the card session changes during a request or any displayed token has a different owner
+- **THEN** the wallet discards the page

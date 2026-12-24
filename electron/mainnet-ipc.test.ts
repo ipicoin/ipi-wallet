@@ -11,6 +11,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import type { MainnetReview } from "./mainnet-types.js";
 import { evmNetwork } from "./evm-networks.js";
 import type { AssetCatalog } from "./evm-types.js";
+import { NATIVE_COINS } from "./native-coins.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -67,6 +68,34 @@ function cardFixture(ethereum = secp256k1.keygen(), bitcoin = secp256k1.keygen()
 
   return { invoke, ethereum, recipient, credential, salt, signatures, writeText };
 }
+
+it("keeps the NFT inventory scoped to the current card and drops results after logout", async () => {
+  const { invoke, signatures } = cardFixture();
+  const pinned = { collection: "test" };
+  const readNftDeployment = vi.fn(async () => pinned);
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const nftPage = vi.fn(async (_config, _owner, _cursor, requireSession) => {
+    started.resolve();
+    await release.promise;
+    requireSession();
+  });
+  vi.stubEnv("IPI_WALLET_NFT_DEPLOYMENT", undefined);
+  vi.doMock("./nft-inventory.js", () => ({ readNftDeployment, nftPage }));
+  onTestFinished(() => { vi.doUnmock("./nft-inventory.js"); });
+  await import("./main.js");
+  const { account: { address: owner } } = await invoke("wallet:status") as { account: { address: string } };
+  await expect(invoke("assets:nfts", "other-card")).rejects.toThrow("changed");
+  expect(readNftDeployment).not.toHaveBeenCalled();
+  const pending = invoke("assets:nfts", owner, "token-8", "https://ignored.example");
+  await started.promise;
+  expect(readNftDeployment).toHaveBeenCalledWith(undefined, expect.stringMatching(/\/protocol\/nft-deployment\.local\.json$/));
+  expect(nftPage).toHaveBeenCalledWith(pinned, owner, "token-8", expect.any(Function));
+  await invoke("wallet:logout");
+  release.resolve();
+  await expect(pending).rejects.toThrow("session changed");
+  expect(signatures).toEqual([]);
+});
 
 it.each([
   [1, false, false], [1, true, false], [137, false, true], [137, true, false], [137, true, true],
@@ -209,6 +238,29 @@ function sampleKey(n: number) {
 }
 
 const xrpSender = "rBgGZ9tc4him9KBzD8fKFiQz3fSZpaSwMH";
+
+it("derives only requested native addresses after validating the whole list and session", async () => {
+  const { invoke, signatures } = cardFixture(sampleKey(1), sampleKey(2));
+  const derive = vi.spyOn(await import("./native-assets.js"), "nativeAddress");
+  onTestFinished(() => { derive.mockRestore(); });
+  await import("./main.js");
+  const { account: { address: owner } } = await invoke("wallet:status") as { account: { address: string } };
+  await expect(invoke("assets:native-addresses", "other-card", ["xrp"])).rejects.toThrow("changed");
+  for (const invalid of ["xrp", null, {}, ["xrp", "solana"], ["xrp", 1], ["__proto__"], new Array(NATIVE_COINS.length + 1).fill("xrp")]) {
+    await expect(invoke("assets:native-addresses", owner, invalid)).rejects.toThrow("native");
+  }
+  expect(await invoke("assets:native-addresses", owner, [])).toEqual({});
+  expect(derive).not.toHaveBeenCalled();
+  expect(await invoke("assets:native-addresses", owner, ["xrp", "dogecoin", "xrp"])).toEqual({
+    xrp: xrpSender, dogecoin: "D5kTEGxmas71USKAcAaJptKjq8NJc6EK8C",
+  });
+  expect(derive.mock.calls.map(([id]) => id)).toEqual(["xrp", "dogecoin"]);
+  derive.mockClear();
+  await invoke("assets:copy-native", owner, "xrp", xrpSender);
+  await invoke("mainnet:history", "ethereum", { native: "tron" });
+  expect(derive.mock.calls.map(([id]) => id)).toEqual(["xrp", "tron"]);
+  expect(signatures).toEqual([]);
+});
 
 it("returns public addresses for the matching card profiles and binds Solana reads to the active session", async () => {
   const { invoke, signatures, writeText } = cardFixture(sampleKey(1), sampleKey(2));

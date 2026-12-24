@@ -6,6 +6,7 @@ import type { AssetCatalog, EvmCurrency } from "../electron/evm-types";
 import { escapeHtml as html, formatUnits } from "./format";
 import { bindMainnet, mainnetPanel } from "./payments";
 import { paymentError } from "./recipients";
+import type { PortfolioEntry, ResolvedPortfolioEntry } from "./portfolio-accounts";
 
 type CardNetwork = AssetCatalog["evm"][number];
 type Network = CardNetwork | AssetCatalog["watch"][number];
@@ -30,6 +31,14 @@ function tokensFor(catalog: AssetCatalog, network: CardNetwork) {
 
 type Filter = "all" | "preview" | "evm" | "watch";
 type Result = { network: Network; mode: "card" | "balance" | "watch"; token?: Token; rank: number };
+type PortfolioActions = {
+  catalog: AssetCatalog;
+  initial?: ResolvedPortfolioEntry;
+  has: (entry: PortfolioEntry) => boolean;
+  change: (entry: PortfolioEntry, add: boolean) => void;
+  checked: (entry: PortfolioEntry, amount: string, time: string) => void;
+  clearChecks: (entry?: PortfolioEntry) => void;
+};
 
 // Keep native account matches ahead of wrapped tokens (BTC vs WBTC) and
 // chain IDs ahead of substring matches. A search never queries a provider.
@@ -76,28 +85,21 @@ function assetPicker(network: CardNetwork, tokens: Token[], selected: string) {
 
 export async function bindAssets(
   root: HTMLElement, owner: string | null, profiles: Record<"ethereum" | "bitcoin", ChainAccountStatus>, connected: boolean, openCard: () => void,
+  portfolio: PortfolioActions,
 ) {
   const api = window.ipiDesktop.assets;
-  let catalog: AssetCatalog;
-  let addresses: NativeAddresses = {};
-  try {
-    catalog = await api.catalog();
-    if (!catalog.evm.length) throw new Error("Missing network catalogue");
-  } catch {
-    root.textContent = "Network list unavailable. Open the desktop wallet and try again.";
-    return;
-  }
-  if (!root.isConnected) return;
-  if (owner) {
-    try { addresses = await api.nativeAddresses(owner); }
-    catch { /* The dedicated Bitcoin and Ethereum accounts remain available. */ }
-    if (!root.isConnected) return;
-  }
+  const { catalog, initial } = portfolio;
+  const addresses: NativeAddresses = {};
   const networks = networkResults(catalog, "all", "");
   const previews = networks.filter(row => row.mode === "card").length;
   const ethereum = profiles.ethereum;
-  let chosen = networks[0].network;
-  let selected = "native";
+  const entry = initial ? networks.find(row => key(row.network) === initial.entry.networkKey) : networks[0];
+  if (!entry) {
+    root.textContent = "Account unavailable. Close this panel and try again.";
+    return;
+  }
+  let chosen = entry.network;
+  let selected = initial?.custom ? "custom" : initial?.entry.contract ?? "native";
   let filter: Filter = "all";
   let query = "";
   let snapshots: Snapshot[] = [];
@@ -105,10 +107,10 @@ export async function bindAssets(
   function openTransfer(profile: ChainAccountStatus, address: string, asset?: EvmCurrency | NativeCoin) {
     if (!owner || !address) return;
     const account = { ...profile, address };
-    root.innerHTML = `<button type="button" class="text-button" id="assets-back">← Networks &amp; tokens</button>
+    root.innerHTML = `<button type="button" class="text-button" id="assets-back">← Back to account</button>
       ${mainnetPanel(profile.chain, connected && supportsReview(profile), asset)}`;
     root.querySelector<HTMLButtonElement>("#assets-back")!.onclick = () => explore();
-    void bindMainnet(owner, account, () => explore(), () => { snapshots = []; }, asset);
+    void bindMainnet(owner, account, () => explore(), () => { snapshots = []; portfolio.clearChecks(); }, asset);
     root.scrollIntoView({ block: "nearest" });
   }
 
@@ -121,7 +123,7 @@ export async function bindAssets(
         <span>${html(s.network.name)}<small>${html(s.time)}</small></span>
         <span>${html(s.amount)}<small>${html(s.input || (s.currency === "native" ? "Card account" : s.currency))}</small></span>
       </button>`).join("")}`;
-    section.querySelector("button")!.onclick = () => { snapshots = []; recent(); };
+    section.querySelector("button")!.onclick = () => { snapshots = []; portfolio.clearChecks(); recent(); };
     section.querySelectorAll<HTMLButtonElement>("[data-check]").forEach((button, i) => {
       button.onclick = () => {
         const row = snapshots[i];
@@ -144,24 +146,38 @@ export async function bindAssets(
     const coin = nativeFor(network);
     const card = coin && selected !== "watch" ? coin : undefined;
     const profile = evm ? ethereum : network === bitcoin ? profiles.bitcoin : card ? profiles[card.profile] : undefined;
+    const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
+    if (card && owner && profile?.initialized && !Object.hasOwn(addresses, card.id)) {
+      // Only derive the selected address. A second selection or a card event
+      // removes this pending node, so an older result cannot replace it.
+      const pending = document.createElement("p");
+      pending.textContent = "Reading card address…";
+      panel.replaceChildren(pending);
+      void api.nativeAddresses(owner, [card.id]).then(result => result[card.id], () => undefined).then(value => {
+        if (!pending.isConnected) return;
+        addresses[card.id] = value;
+        details(input);
+      });
+      return;
+    }
     const address = owner && profile?.installed && profile.initialized && profile.address && profile.publicKey
       ? card ? addresses[card.id] : profile.address : null;
     const payable = evm ? network.transfers && (selected === "native" || !!preset) : !!profile;
     const ready = profile && supportsReview(profile);
     const needsCard = !owner || (!!profile && !address);
     const unavailable = card && owner && profile?.initialized && !address;
-    const panel = root.querySelector<HTMLElement>("[data-network-details]")!;
     panel.innerHTML = `
-      <div class="network-heading"><h2>${html(network.name)}</h2>
+      <div class="network-heading"><h2>${html(initial?.entry.contract ? initial.symbol + " · " + network.name : network.name)}</h2>
       <span class="tag">MAINNET · ${evm ? "CHAIN ID " + network.chainId : profile ? "CARD ACCOUNT" : "WATCH ONLY"}</span></div>
       <form autocomplete="off">
-      ${evm ? assetPicker(network, tokens, selected) : coin ? `<label>Account<select id="native-mode">
+      ${initial ? "" : evm ? assetPicker(network, tokens, selected) : coin ? `<label>Account<select id="native-mode">
         <option value="native" ${card ? "selected" : ""}>My card · ${html(coin.symbol)}</option>
         <option value="watch" ${card ? "" : "selected"}>Watch an external address</option>
       </select></label>` : ""}
       ${preset ? `<div class="network-address"><span>Token contract</span><code>${html(preset.contract)}</code></div>` : ""}
-      ${custom ? `<label>ERC-20 contract address<input id="asset-contract" spellcheck="false" placeholder="0x…" maxlength="42" required></label>
+      ${custom ? `<label>ERC-20 contract address<input id="asset-contract" spellcheck="false" placeholder="0x…" maxlength="42" ${initial ? "readonly" : ""} required></label>
         <p>Verify the contract with the issuer. Anyone can copy a token symbol.</p>` : ""}
+      ${profile ? '<div data-membership></div>' : ""}
       ${profile ? `<div class="network-address card-address"><span>${html(card ? card.symbol + " address" : "Your address")} · ${profile.chain === "ethereum" ? "Ethereum" : "Bitcoin"} card profile</span>
           <code id="native-address">${html(address ?? (unavailable ? "Card address unavailable." : "Open the matching card profile first."))}</code>
           ${address ? `<div class="native-tools">
@@ -177,7 +193,7 @@ export async function bindAssets(
         <label>Public address<input id="watch-address" spellcheck="false" placeholder="${html("exampleHint" in network ? network.exampleHint : "")}" maxlength="128" required></label>
         <p class="asset-caution">Only paste a public address. Never enter private keys or recovery words.</p>`}
       <div id="asset-balance" role="status"></div>
-      ${needsCard ? `<p>${unavailable ? "Check the connected card and reopen Networks &amp; tokens."
+      ${needsCard ? `<p>${unavailable ? "Check the connected card and reopen this account."
         : profile ? "Open an initialized IPI Card or set up all three profiles."
         : "Connect an initialized IPI Card to check external balances."}</p>` : ""}
       <div class="asset-actions">
@@ -219,6 +235,34 @@ export async function bindAssets(
     const field = form.querySelector("input");
     const result = form.querySelector<HTMLElement>("#asset-balance")!;
     const check = form.querySelector<HTMLButtonElement>("#asset-check")!;
+    const membership = form.querySelector<HTMLElement>("[data-membership]");
+    function showMembership(verified?: PortfolioEntry) {
+      if (!membership) return;
+      if (network === bitcoin || (evm && network.chainId === 1 && selected === "native")) {
+        membership.textContent = "Included in Card accounts";
+        return;
+      }
+      const target = initial?.entry ?? (custom ? verified : { networkKey: key(network), contract: preset?.contract });
+      if (!target) {
+        membership.textContent = "Check the balance to validate this contract before adding it.";
+        return;
+      }
+      const added = portfolio.has(target);
+      if (added && !initial) {
+        membership.textContent = "Already in Card accounts";
+        return;
+      }
+      membership.innerHTML = added
+        ? '<button type="button" class="text-button" id="portfolio-remove">Hide from Overview</button><small>Your keys and funds stay unchanged.</small>'
+        : `<button type="button" class="button primary" id="portfolio-add" ${needsCard ? "disabled" : ""}>+ Add to Overview</button>
+           <small>${owner ? "Saved for this card on this computer." : "Connect an initialized card to save this account."}</small>`;
+      membership.querySelector("button")!.onclick = () => {
+        if (!form.isConnected || !owner || (!added && needsCard)) return;
+        if (custom && !added && field?.value.trim().toLowerCase() !== target.contract?.toLowerCase()) return;
+        portfolio.change(target, !added);
+      };
+    }
+    showMembership();
     const picker = form.querySelector("select");
     if (picker) picker.onchange = () => {
       selected = picker.value;
@@ -271,6 +315,7 @@ export async function bindAssets(
       field.value = input;
       field.oninput = () => {
         version++;
+        if (custom) showMembership();
         result.textContent = "";
         loading(false);
       };
@@ -282,6 +327,8 @@ export async function bindAssets(
       const raw = field?.value.trim() ?? address ?? "";
       const active = () => form.isConnected && request === version;
       loading(true);
+      if (evm || card) portfolio.clearChecks({ networkKey: key(network), contract: custom ? raw : preset?.contract });
+      if (custom) showMembership();
       result.textContent = "Checking…";
       try {
         if (tokensOnly) {
@@ -295,6 +342,7 @@ export async function bindAssets(
         }
         let amount: string;
         let reference: string;
+        let target: PortfolioEntry | undefined;
         if (evm) {
           if (!address) throw new Error("Ethereum profile unavailable");
           const contract = custom ? raw : preset?.contract ?? null;
@@ -303,6 +351,8 @@ export async function bindAssets(
               row.contract?.toLowerCase() !== contract?.toLowerCase()) throw new Error("Unexpected asset response");
           amount = formatUnits(row.balance, row.decimals, row.symbol) + (row.known ? "" : " · Unverified token");
           reference = row.contract ?? "";
+          target = { networkKey: key(network), contract: row.contract ?? undefined };
+          if (custom && !row.known) target.customSymbol = row.symbol;
         } else if (network === bitcoin) {
           if (!address) throw new Error("Bitcoin profile unavailable");
           const row = await window.ipiDesktop.getChainBalance("bitcoin", address);
@@ -314,9 +364,14 @@ export async function bindAssets(
           if (row.id !== network.id || (card && row.address !== address)) throw new Error("Unexpected network response");
           amount = formatUnits(row.balance, network.decimals, network.symbol);
           reference = row.address;
+          if (card) target = { networkKey: card.id };
         }
         if (!active()) return;
         const time = new Date().toLocaleTimeString();
+        if (target) {
+          portfolio.checked(target, amount, time);
+          if (custom) showMembership(target);
+        }
         result.innerHTML = `<small>Balance at ${html(time)}</small><strong>${html(amount)}</strong>
           ${field ? `<code>${html(reference)}</code>` : ""}`;
         const snapshot = { network, currency: selected, input: field ? reference : "", amount, time };
@@ -336,9 +391,15 @@ export async function bindAssets(
   }
 
   function explore(input = "") {
+    if (initial) {
+      root.innerHTML = `<div class="network-layout saved-account"><section class="form-panel" data-network-details></section>
+        <section data-snapshots hidden></section></div>`;
+      details(initial.custom ? initial.entry.contract : "");
+      return;
+    }
     root.innerHTML = `<div class="network-layout"><section class="form-panel network-browser">
       <label>Find a network or token
-        <span class="network-search-field">${icon("search")}<input type="search" id="network-search" autocomplete="off" spellcheck="false" placeholder="Name, ticker or ID" title="Search by name, symbol, chain ID or contract"></span>
+        <span class="network-search-field">${icon("search")}<input type="search" id="network-search" autocomplete="off" spellcheck="false" placeholder="Name, ticker, ID or contract" title="Search by name, symbol, chain ID or contract"></span>
       </label>
       <div class="network-filters" role="group" aria-label="Filter networks">
         <button data-filter="all">All ${networks.length}</button>
@@ -357,34 +418,43 @@ export async function bindAssets(
     const filters = root.querySelectorAll<HTMLButtonElement>("[data-filter]");
     function draw(changed = false) {
       filters.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.filter === filter)));
-      const results = networkResults(catalog, filter, query);
-      count.textContent = query.trim() ? `${results.length} matching network${results.length === 1 ? "" : "s"}`
+      let results = networkResults(catalog, filter, query);
+      // An unknown contract does not identify a chain. Keep its original
+      // checksum and require an explicit network before offering a lookup.
+      const contract = !results.length && (filter === "all" || filter === "evm") &&
+        /^0x[0-9a-fA-F]{40}$/.test(query.trim()) ? query.trim() : "";
+      if (contract) results = networkResults(catalog, "evm", "");
+      count.textContent = contract ? "Choose a network for this contract" : query.trim() ? `${results.length} matching network${results.length === 1 ? "" : "s"}`
         : { all: "Card accounts first", preview: "Card accounts with transfer previews",
           evm: "Ethereum card profile", watch: "External public addresses" }[filter];
       list.replaceChildren();
       for (const { network, mode, token } of results) {
         const evm = "chainId" in network;
-        const label = mode === "watch" ? "Watch only" : mode === "balance" ? "Balance only" : "Card";
+        const included = !contract && mode !== "watch" && (network === bitcoin || (evm && network.chainId === 1 && !token) ||
+          portfolio.has({ networkKey: key(network), contract: token?.contract }));
+        const label = included ? "In Overview" : mode === "watch" ? "Watch only" : contract || mode === "balance" ? "Balance only" : "Card";
         const coin = nativeFor(network);
         const profile = evm ? "EVM " + network.chainId : coin?.cosmosChain ??
           (network === bitcoin || coin?.profile === "bitcoin" ? "BTC key" : "ETH key");
         const button = document.createElement("button");
         button.dataset.network = key(network);
         button.dataset.mode = mode;
-        button.setAttribute("aria-pressed", String(chosen === network));
+        button.setAttribute("aria-pressed", String(!contract && chosen === network));
         button.innerHTML = `<span>${html(network.name)}<small>${label}${mode === "watch" ? "" : " · " + html(profile)}</small></span>
           <strong>${html(token?.symbol ?? network.symbol)}</strong>`;
         button.onclick = () => {
           chosen = network;
-          selected = mode === "watch" ? "watch" : token?.contract ?? "native";
+          selected = contract ? "custom" : mode === "watch" ? "watch" : token?.contract ?? "native";
           list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
           button.setAttribute("aria-pressed", "true");
-          details();
+          details(contract);
         };
         list.append(button);
       }
       const first = list.querySelector("button");
-      if (!first) {
+      if (contract) {
+        root.querySelector("[data-network-details]")!.textContent = "Select the network where this ERC-20 contract is deployed. Custom tokens support balance checks only.";
+      } else if (!first) {
         list.textContent = "No matching networks.";
         root.querySelector("[data-network-details]")!.textContent = "Try another name, ticker or chain ID.";
       } else if (changed) {

@@ -1,7 +1,10 @@
 // Fixed 24px line art. No icon fonts or external renderer requests.
 const paths = {
+  plus: "M5 12h14M12 5v14",
+  token: "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20Zm0 5 5 5-5 5-5-5Z",
   overview: "M3 4a1 1 0 0 1 1-1h5v8H3ZM15 3h5a1 1 0 0 1 1 1v4h-6ZM3 16h6v5H4a1 1 0 0 1-1-1ZM15 13h6v7a1 1 0 0 1-1 1h-5Z",
   assets: "m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5",
+  nfts: "M12 2 21 7v10l-9 5-9-5V7ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5",
   "send-card": "M5 19 19 5M6 5h13v13",
   "receive-card": "M19 5 5 19M5 6v13h13",
   vault: "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0M12 6v2m0 8v2m-6-6h2m8 0h2",
@@ -53,6 +56,18 @@ export type AssetSelector = keyof typeof assetMarks;
 
 export function assetIcon(asset: AssetSelector): string {
   return `<span aria-hidden="true" class="asset-icon ${asset}">${assetMarks[asset]}</span>`;
+}
+
+const catalogPaths = {
+  xrp: "M3 5h2l4 4q3 3 6 0l4-4h2M3 19h2l4-4q3-3 6 0l4 4h2",
+  polygon: "M10 10V7L6 4.7 2 7v5l4 2.3L18 8l4 2.3v5l-4 2.3-4-2.3v-3",
+  usdc: "M8 3a10 10 0 0 0 0 18M16 3a10 10 0 0 1 0 18M15 9c0-3-6-3-6 .1s6 2 6 5.5-6 3.2-6 .4M12 5v2m0 10v2",
+  usdt: "M5 5h14M12 5v15M3 11c0-2.5 18-2.5 18 0s-18 2.5-18 0Z",
+};
+
+export function catalogIcon(id: keyof typeof catalogPaths): string {
+  return `<span aria-hidden="true" class="asset-icon ${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="${id === "usdc" ? 1.6 : 2.2}" stroke-linejoin="round" stroke-linecap="round"><path d="${catalogPaths[id]}"/></svg></span>`;
 }
 
 const traces = `<svg viewBox="0 0 460 260" stroke="currentColor" fill="none" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round">

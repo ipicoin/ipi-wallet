@@ -6,7 +6,7 @@
 
 IPI Wallet is a Linux desktop prototype for sending and receiving IPI on
 `ipi-testnet-1`. It also supports shared vaults, terminal checkout and
-[other networks and tokens](#networks--tokens). The applets on a physical
+[other networks and tokens](#customize-card-accounts). The applets on a physical
 IPI Card generate and retain the private keys.
 
 > **Unaudited laboratory software.** Use test funds only. Mainnet signing
@@ -55,7 +55,8 @@ selection. Packaged Wallet ignores this setting.
 
 Drag the title bar to move the window. The sun or moon switches between
 light and dark themes. Select **Overview** in the sidebar to return to your
-accounts. You can browse **Networks & tokens** before connecting a card.
+accounts. Use **Add account** next to **Card accounts** to browse the
+available networks even before connecting a card.
 
 Insert or tap an initialized card to open its session. In **Overview**, select
 IPI, ETH or BTC to see the full address, copy it or open **Receive** for a QR
@@ -213,15 +214,35 @@ the final relay as the immediate bank sender. The entire route, vault,
 controller, amount and recipient remain public and traceable through the
 **Deanonimizer** view in `ipi-pokedex`.
 
-## Networks & tokens
+## Customize Card accounts
 
-Open **Networks & tokens → Card** to find the **68 network entries** with
-a transfer preview. Search by ticker, network, chain ID or full token contract.
-Select a network and, where offered, **My card**. Verify the network before
-using **Copy address** or **Show QR**. The QR contains only the address.
+Open **Overview → Card accounts → Add account**. Search by ticker, network,
+chain ID or full token contract. The **Card** filter shows the 68 entries
+with a transfer preview. The **Watch** filter lets you look up external
+addresses separately.
+
+1. Select a network and, where offered, **My card**. For a token, select
+   its network and contract. For an unknown ERC-20 contract, paste its
+   address, choose the network and select **Check balance** first.
+2. Select **Add to Overview**. The row appears alongside IPI, Ethereum
+   and Bitcoin. Tokens appear under their network when it is on the list.
+   Adding a row uses an existing card key. It creates no key or on-chain
+   account and sends no transaction.
+3. Open an added row to check its balance, view its address or review a
+   supported transfer. Verify the network before using **Copy address**
+   or **Show QR**. The QR contains only the address. **Hide from Overview**
+   removes the row and leaves keys and funds unchanged. Add it again to
+   restore access from the list.
+
+Wallet reloads the selection for the current IPI address from this computer
+after a restart or card change. The card stores the three key pairs. To
+move the extra rows, use **Transfer account list → Download list**. Open
+the same card on the other computer, choose **Import list**, review the
+networks and contracts and select **Merge into Overview**. The file is
+unencrypted and cannot restore a lost card. See [privacy](docs/PRIVACY.md#networks-and-tokens).
 
 **Check balance** contacts the provider for the selected network. **Recent checks**
-keeps up to 20 results until you leave the view or switch cards. Use
+keeps up to 20 results while the account picker is open. Use
 **Preview transfer** to review the recipient, amount and network fee.
 **Prepare transfer** appears when signing is enabled for the selected asset.
 
@@ -268,6 +289,40 @@ Check confirmation independently before retrying. The
 [offline card test](docs/NATIVE-CARD-TEST.md) verified synthetic XRP, TRX, LTC and DOGE
 signatures without submitting transactions. See [transfer limits](docs/PAYMENTS.md).
 
+## My NFTs
+
+Open **My NFTs** to view IPI Digital (IPID) token IDs owned by the current
+card's IPI address on R1 Finance. After a purchase or transfer to that address,
+choose **Refresh** to reload from the first page. This view cannot sign or
+transfer assets. It leaves the wallet's payment network unchanged.
+
+The view is disabled without a deployment. Set `IPI_WALLET_NFT_DEPLOYMENT` to
+the absolute path of a trusted local JSON file. When the variable is unset,
+`npm run dev` and `npm start` look for `protocol/nft-deployment.local.json` in
+the source checkout. Packaged builds require the explicit path. Restart Wallet
+after changing the file.
+
+Use the collection address, decimal code ID string and lowercase SHA-256 of
+the released Wasm from an independently checked IPI Digital deployment.
+Replace the placeholders before starting Wallet.
+
+```json
+{
+  "chainId": "ipi-r1-finance-37905100-1",
+  "rest": "http://127.0.0.1:11317",
+  "collection": "<32-byte ipi contract address>",
+  "codeId": "<decimal code ID>",
+  "wasmSha256": "<64 lowercase hex characters>"
+}
+```
+
+Use a trusted HTTPS origin or the exact loopback origin above with your own
+trusted tunnel. Each page checks the chain, immutable contract, downloaded
+Wasm and collection identity before querying the address. It rechecks each
+displayed ID with `owner_of`. The REST operator sees the address and can
+return stale or incorrect data. Wallet does not verify consensus proofs,
+load token URLs or download artwork.
+
 ## Configuration and privacy
 
 Set overrides in the launch environment. See [.env.example](.env.example)
@@ -294,6 +349,11 @@ npm start
 The UI test uses synthetic profiles, blocks external requests and writes
 screenshots to `out/preview`. It requires Chromium at `/usr/bin/chromium`
 or the path in `CHROMIUM`. `npm start` launches the built app in production mode.
+
+OpenSpec covers the [card portfolio](openspec/specs/card-portfolio/spec.md)
+and [NFT inventory](openspec/specs/nft-inventory/spec.md). With the OpenSpec
+CLI installed, run `openspec validate --all --strict --no-interactive`
+from the repository root to check the specifications.
 
 | Additional command | Purpose |
 | --- | --- |

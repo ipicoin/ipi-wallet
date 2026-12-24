@@ -31,7 +31,8 @@ const windowControls = Object.freeze({
 
 const assets: AssetsBridge = {
   catalog: () => ipcRenderer.invoke("assets:catalog"),
-  nativeAddresses: owner => ipcRenderer.invoke("assets:native-addresses", owner),
+  nfts: (owner, startAfter) => ipcRenderer.invoke("assets:nfts", owner, startAfter),
+  nativeAddresses: (owner, ids) => ipcRenderer.invoke("assets:native-addresses", owner, ids),
   evmBalance: (owner, address, target) => ipcRenderer.invoke("assets:evm-balance", owner, address, target),
   copyNative: (owner, id, address) => ipcRenderer.invoke("assets:copy-native", owner, id, address),
   solanaTokens: (owner, address) => ipcRenderer.invoke("assets:solana-tokens", owner, address),
