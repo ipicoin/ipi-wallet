@@ -1,3 +1,4 @@
+import { IPI_CHAIN_ID, IPI_NETWORK_NAME } from "../electron/ipi-network";
 import "./nfts.css";
 import { escapeHtml } from "./format";
 import { icon } from "./icons";
@@ -32,10 +33,10 @@ export function bindNfts(root: HTMLElement, owner: string | null): void {
         results.textContent = "NFT viewing is off. Configure the IPI Digital collection and restart Wallet.";
         return;
       }
-      if (page.owner !== address) throw new Error("Account changed");
+      if (page.owner !== address || page.chainId !== IPI_CHAIN_ID) throw new Error("Account or network changed");
       details.insertAdjacentHTML("beforeend", `
         <dt>Collection</dt><dd><code>${escapeHtml(page.collection)}</code></dd>
-        <dt>Network</dt><dd><code>${escapeHtml(page.chainId)}</code></dd>`);
+        <dt>Network</dt><dd>${IPI_NETWORK_NAME} · <code>${escapeHtml(page.chainId)}</code></dd>`);
       const empty = cursors.length ? "No more NFTs on this page." : "This address has no NFTs in IPI Digital yet.";
       results.innerHTML = page.tokens.length ? `
         <ul class="nft-list">${page.tokens.map(id => `

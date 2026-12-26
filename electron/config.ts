@@ -1,6 +1,7 @@
+import { IPI_CHAIN_ID, IPI_REST_TUNNEL, ipiRestOrigin } from "./ipi-network.ts";
+
 export const CHAIN = Object.freeze({
-  cosmosChainId: "ipi-testnet-1",
-  evmChainId: 42_424,
+  cosmosChainId: IPI_CHAIN_ID,
   baseDenom: "aipi",
   displayDenom: "IPI",
   decimals: 18,
@@ -20,19 +21,20 @@ function secureEndpoint(name: string, fallback: string): string {
   return endpoint.toString().replace(/\/$/, "");
 }
 
-function optionalCodeId(name: string): string | null {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return null;
-  if (!/^[1-9]\d{0,19}$/.test(raw) || BigInt(raw) > 0xffffffffffffffffn) {
-    throw new Error(`${name} must be a positive uint64`);
+function financeEndpoint(): string {
+  try {
+    return ipiRestOrigin(process.env.IPI_REST_ENDPOINT ?? IPI_REST_TUNNEL);
+  } catch {
+    throw new Error("IPI_REST_ENDPOINT must be a trusted R1 HTTPS origin or " + IPI_REST_TUNNEL);
   }
-  return raw;
 }
 
-const VERIFIED_TESTNET_CARD_VAULT_CODE_ID = "2";
+// The deployed Checkout module requires the retired chain ID. No R1 release is recorded.
+export const CHECKOUT_AVAILABLE = false;
 
+// Legacy IDs and environment overrides belong to a different chain. R1 code 2 is IPID.
 export const CARD_VAULT = Object.freeze({
-  codeId: optionalCodeId("IPI_CARD_VAULT_CODE_ID") ?? VERIFIED_TESTNET_CARD_VAULT_CODE_ID,
+  codeId: null as string | null,
   executeFeeBase: "1200000000000000",
   executeGasLimit: 800_000n,
   instantiateFeeBase: "2250000000000000",
@@ -40,7 +42,7 @@ export const CARD_VAULT = Object.freeze({
 });
 
 export const PAYMENT_RELAY = Object.freeze({
-  codeId: optionalCodeId("IPI_PAYMENT_RELAY_CODE_ID"),
+  codeId: null as string | null,
   count: 5,
   setupFeeBase: "7500000000000000",
   setupGasLimit: 5_000_000n,
@@ -48,14 +50,8 @@ export const PAYMENT_RELAY = Object.freeze({
   paymentGasLimit: 5_000_000n,
 });
 
-if (PAYMENT_RELAY.codeId === CARD_VAULT.codeId) {
-  throw new Error("IPI_PAYMENT_RELAY_CODE_ID must differ from the Card Vault code ID");
-}
-
 export const ENDPOINTS = Object.freeze({
-  comet: secureEndpoint("IPI_COMET_ENDPOINT", "https://rpc-testnet.ipi.io"),
-  evm: secureEndpoint("IPI_EVM_ENDPOINT", "https://evm-rpc-testnet.ipi.io"),
-  rest: secureEndpoint("IPI_REST_ENDPOINT", "https://rest-testnet.ipi.io"),
+  rest: financeEndpoint(),
   ethereumMainnet: secureEndpoint("IPI_ETHEREUM_MAINNET_RPC", "https://ethereum-rpc.publicnode.com"),
   bitcoinMainnet: secureEndpoint("IPI_BITCOIN_MAINNET_API", "https://mempool.space/api"),
 });

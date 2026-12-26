@@ -14,6 +14,22 @@ assert.ok(browser, "Electron did not start");
 try {
   const context = browser.contexts()[0];
   const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 5000 });
+  if (process.env.WALLET_PROBE === "shared") {
+    await page.waitForSelector(".shared-wallet", { timeout: 10000 });
+    assert.equal(page.url(), "ipi-wallet://desktop/index.html");
+    assert.deepEqual(await page.locator("nav [data-view]").allTextContents(),
+      ["Overview", "Send", "Receive", "My NFTs", "Cards", "IPI Card", "Security"]);
+    assert.equal(await page.evaluate(() => typeof window.ipiDesktop.shared.review), "function");
+    await assert.rejects(page.evaluate(() => window.ipiDesktop.getVaultConfiguration()), /disabled/);
+    console.log("Offline package test passed for shared mode. No card or network access.");
+  } else {
+    await personal(page);
+  }
+} finally {
+  await browser.close();
+}
+
+async function personal(page) {
   await page.waitForSelector("#portfolio-send", { timeout: 10000 });
   assert.equal(page.url(), "ipi-wallet://desktop/index.html");
   assert.deepEqual(await page.evaluate(() => window.ipiDesktop.windowControls.getState()),
@@ -37,6 +53,13 @@ try {
     await page.locator("#asset-select").selectOption(asset);
     assert.ok(await page.locator(".personal .card-emblem." + asset).isVisible());
   }
+  assert.doesNotMatch(await page.innerText("body"), /testnet|42424|faucet/i);
+  assert.match(await page.innerText("body"), /R1 Finance/);
+  assert.deepEqual(await page.evaluate(() => window.ipiDesktop.getVaultConfiguration()), {
+    chainId: "ipi-r1-finance-37905100-1", available: false, codeId: null,
+    relayAvailable: false, relayCodeId: null, relayCount: 5,
+  });
+  await assert.rejects(page.evaluate(() => window.ipiDesktop.payments.reviewCheckout("unsupported")), /unavailable/);
   const actual = await page.evaluate(async () => ({
     checkout: typeof window.ipiDesktop.payments.reviewCheckout,
     contacts: typeof window.ipiDesktop.payments.saveContact,
@@ -98,6 +121,4 @@ try {
   await page.locator('[data-view="overview"]').click();
   await page.waitForSelector("#portfolio-send", { timeout: 4000 });
   console.log("Offline package test passed. Verified Debian checksum, wallet origin, title bar, IPC and mainnet signing gate.");
-} finally {
-  await browser.close();
 }

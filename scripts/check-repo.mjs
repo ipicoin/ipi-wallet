@@ -13,7 +13,7 @@ const candidates = git(["ls-files", "--cached", "--others", "--exclude-standard"
   .split("\0")
   .filter(Boolean);
 
-const forbiddenPath = /(?:^|\/)(?:node_modules|dist|dist-electron|out|target|__pycache__)(?:\/|$)|(?:^|\/)\.env(?:\.|$)|\.(?:log|pem|key|p12|pfx|pyc)$/i;
+const forbiddenPath = /(?:^|\/)(?:node_modules|dist|dist-electron|out|target|__pycache__|ipi-nft-[a-z0-9]{6})(?:\/|$)|(?:^|\/)\.env(?:\.|$)|\.(?:log|pem|key|p12|pfx|pyc|ipi|ipicard|ipibackup|ipisync|ipivault)$/i;
 const secretPatterns = [
   /-----BEGIN (?:EC |RSA |OPENSSH )?PRIVATE KEY-----/,
   /(?:^|\n)\s*(?:PRIVATE_KEY|MNEMONIC|SEED_PHRASE|SCP03_(?:ENC|MAC|DEK))\s*=/i,

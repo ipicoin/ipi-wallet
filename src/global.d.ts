@@ -1,11 +1,11 @@
 type NetworkStatus = {
   checkedAt: string;
   cosmos: { online: boolean; height: number | null; error: string | null };
-  evm: { online: boolean; height: number | null; error: string | null };
 };
 
 interface Window {
   ipiDesktop: {
+    shared?: import("../electron/shared-types").SharedBridge;
     windowControls?: {
       minimize(): Promise<void>;
       toggleMaximize(): Promise<void>;

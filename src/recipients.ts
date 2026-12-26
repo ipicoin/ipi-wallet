@@ -1,10 +1,11 @@
+import { IPI_NETWORK_NAME } from "../electron/ipi-network";
 import "./contacts.css";
 import type { Asset, CardBook, CardContactsInfo, Contact, IncomingPage, NewContact } from "../electron/wallet-types";
 import { deriveCardCredential, deriveContactsCredential, normalizeCardPassword } from "./card-kdf";
 import { escapeHtml as html, formatIpi } from "./format";
 import { icon } from "./icons";
 
-const networks = { ipi: "IPI Testnet", ethereum: "Ethereum Mainnet", bitcoin: "Bitcoin Mainnet" };
+const networks = { ipi: IPI_NETWORK_NAME, ethereum: "Ethereum Mainnet", bitcoin: "Bitcoin Mainnet" };
 const limit = 200;
 export type OpenSend = (asset: Asset, recipient: string, amount?: string) => void;
 
@@ -219,7 +220,7 @@ function renderBook(panel: HTMLElement, send: OpenSend, book: Book): void {
   <form class="form-panel" id="edit-contact" autocomplete="off">
     <h3>Add a recipient</h3>
     <label>Name<input name="name" maxlength="64" required autocomplete="off" spellcheck="false"></label>
-    <label>Network<select name="asset"><option value="ipi">IPI Testnet</option><option value="ethereum">Ethereum Mainnet</option><option value="bitcoin">Bitcoin Mainnet</option></select></label>
+    <label>Network<select name="asset"><option value="ipi">${IPI_NETWORK_NAME}</option><option value="ethereum">Ethereum Mainnet</option><option value="bitcoin">Bitcoin Mainnet</option></select></label>
     <label>Address<input name="address" autocomplete="off" spellcheck="false" required></label>
     <div class="inline-actions"><button class="button primary">Save recipient</button><button type="reset" class="button secondary" hidden>Cancel</button></div>
     <p role="status"></p>
@@ -346,17 +347,17 @@ export async function attachRecipients(form: HTMLFormElement, owner: string, ass
   } catch { /* The full address can still be entered manually. */ }
 }
 
-export function bindIncoming(owner: string): void {
+export function bindIncoming(owner: string, shared?: { digital: string; load(page: number): Promise<IncomingPage> }): void {
   const panel = document.querySelector<HTMLElement>("#incoming-payments");
   if (!panel) return;
   const view = panel.querySelector<HTMLElement>("[data-incoming]")!;
   let revision = 0;
   async function load(page: number): Promise<void> {
     const current = ++revision;
-    view.textContent = "Looking up transfers on IPI Testnet…";
+    view.textContent = `Looking up ${shared ? "wallet " : ""}transfers on ${IPI_NETWORK_NAME}…`;
     let result: IncomingPage;
     try {
-      result = await window.ipiDesktop.payments.incoming(owner, page);
+      result = shared ? await shared.load(page) : await window.ipiDesktop.payments.incoming(owner, page);
     } catch {
       if (current !== revision || !panel!.isConnected) return;
       view.innerHTML = '<p>Transfer index unavailable. Your balance is queried separately.</p><button class="button secondary">Try again</button>';
@@ -365,7 +366,7 @@ export function bindIncoming(owner: string): void {
     }
     if (current !== revision || !panel!.isConnected) return;
     view.innerHTML = result.payments.map(row => `<details class="transfer-row">
-      <summary><span class="transfer-target">From ${html(row.sender.slice(0, 8))}…${html(row.sender.slice(-6))}</span>
+      <summary><span class="transfer-target">${row.sender === shared?.digital ? "From IPI Digital" : `From ${html(row.sender.slice(0, 8))}…${html(row.sender.slice(-6))}`}</span>
       <strong>+${formatIpi(row.amount)}</strong><time>${html(new Date(row.timestamp).toLocaleString())}</time>
       <span class="transfer-state confirmed">Received</span></summary>
       <div class="transfer-detail"><dl><dt>Sender</dt><dd><code>${html(row.sender)}</code></dd>

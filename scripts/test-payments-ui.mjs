@@ -93,9 +93,10 @@ const encoded = Buffer.from(JSON.stringify(checkout)).toString('base64url');
 const checksum = createHash('sha256').update(encoded).digest('hex');
 const chunks = encoded.match(/.{1,600}/g);
 const parts = chunks.map((s,i)=>'IPIQR3:'+checksum+':'+(i+1)+'/'+chunks.length+':'+s);
-const ipiUri='ipi:'+recipient+'?chain=ipi-testnet-1&amount='+one;
+const chainId='ipi-r1-finance-37905100-1';
+const ipiUri='ipi:'+recipient+'?chain='+chainId+'&amount='+one;
 const png = async (value,i) => ({name:'part-'+i+'.png',mimeType:'image/png',buffer:await qr.toBuffer(value,{scale:7,margin:4})});
-await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encoded,hash,catalog,usdc,customContract,solanaAddress,splTokens,native,addresses})=>{
+await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,catalog,usdc,customContract,solanaAddress,splTokens,native,addresses})=>{
   const stats = window.paymentStats = {pages:[],saves:0,removes:0,previews:[],assetReads:[],nativeReads:[],mainnetSends:0,ipiSends:0,reviews:0,signs:0,checks:0,errors:[]};
   const guard = (ok,msg) => {if(!ok){stats.errors.push(msg); throw new Error(msg);}};
   const security={supported:true,state:'locked',triesRemaining:10,retryLimit:10,recoverySupported:true,recoveryTriesRemaining:10,recoveryRetryLimit:10};
@@ -183,16 +184,15 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
   }));
   window.outgoingCount = 0;
   window.lookups = [];
-  let receipt,reviewId;
   let recovery = 'off';
   window.recoveryChoices = [];
   window.ipiDesktop={
     cardContacts,
     onCardChanged:callback=>{window.changeCard=callback;return ()=>{};},
     onSecurityLocked:callback=>{window.lockSession=callback;return ()=>{};},
-    getNetworkStatus:async()=>({checkedAt:new Date().toISOString(),cosmos:node,evm:node}),
+    getNetworkStatus:async()=>({checkedAt:new Date().toISOString(),cosmos:node}),
     getWalletStatus:async()=>structuredClone({account,chains}),
-    getVaultConfiguration:async()=>({available:true,codeId:'2',chainId:'ipi-testnet-1',relayAvailable:false,relayCodeId:null,relayCount:5}),
+    getVaultConfiguration:async()=>({available:false,codeId:null,chainId,relayAvailable:false,relayCodeId:null,relayCount:5}),
     getBalance:async address=>({address,amount:'10000000000000000000'}),
     getChainBalance:async(chain,address)=>({chain,address,amount:chain==='ethereum'?'3100000000000000000':'8123436'}),
     copyAddress:async address=>{
@@ -223,7 +223,12 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
       if(txHash===outgoing[3].txHash) return new Promise(resolve=>{window.finishLookup=()=>resolve(result);});
       throw new Error('Unavailable');
     },
-    reviewSend:async()=>guard(false,'QR or contact started an IPI review automatically'),
+    reviewSend:async(address,amount)=>{
+      guard(window.allowIpiReview && address===recipient && amount==='0.000000000000000001','unexpected IPI review');
+      return {reviewId:crypto.randomUUID(),expiresAt:new Date(Date.now()+60000).toISOString(),
+        sender,recipient:address,amount:'1',fee:'300000000000000',balance:'10000000000000000000',
+        chainId:window.reviewChain??chainId,hasPendingMatch:false};
+    },
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
     assets:{
       catalog:async()=>structuredClone(catalog),
@@ -326,21 +331,9 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
           recipient:to,amount:isEth?'10000000000000000':'1000000',fee:isEth?'42000000000000':'210',
           total:isEth?'10042000000000000':'1000210',details:[isEth?'Gas limit 21,000 · Max 2 gwei':'Single confirmed input · 210 sat fee']};
       },
-      reviewCheckout:async raw=>{
-        stats.reviews++;guard(raw==='IPIQR3:'+encoded,'multipart request corrupted');
-        reviewId=crypto.randomUUID();
-        return {reviewId,request:structuredClone(checkout),fee:'375000000000000',total:'3500375000000000001',expiresAt:checkout.expires_at_ms};
-      },
-      executeCheckout:async(id,credential,salt)=>{
-        stats.signs++;guard(stats.signs===1 && id===reviewId && /^[a-f0-9]{64}$/.test(credential) && salt===account.credentialSalt,'wrong checkout confirmation');
-        receipt={checkoutId:checkout.checkout_id,state:'pending',txHash:hash,height:null,code:null};return {...receipt};
-      },
-      checkoutHistory:async owner=>{guard(owner===sender,"wrong checkout account");return receipt?[{...receipt}]:[];},
-      checkCheckout:async (owner,id)=>{
-        guard(owner===sender,"wrong settlement account");
-        guard(id===receipt?.checkoutId,'wrong checkout status');stats.checks++;
-        receipt={...receipt,state:'settled',height:'12346',code:0};return {...receipt};
-      },
+      reviewCheckout:async()=>{stats.reviews++;guard(false,'unexpected terminal review');},
+      executeCheckout:async()=>{stats.signs++;guard(false,'unexpected terminal signature');},
+      checkCheckout:async()=>{stats.checks++;guard(false,'unexpected terminal settlement');},
     },
   };
   if(new URLSearchParams(location.search).has('disconnected')){
@@ -353,21 +346,24 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,checkout,encode
     });
     window.ipiDesktop.getBalance=window.ipiDesktop.getChainBalance=async()=>guard(false,'balance without a wallet');
   }
-},{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),checkout,encoded,hash,catalog,usdc,customContract,solanaAddress,splTokens,native,addresses});
+},{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),chainId,hash,catalog,usdc,customContract,solanaAddress,splTokens,native,addresses});
 const $=s=>page.locator(s);
 const nav=view=>$('[data-view="'+view+'"]').click();
 const click=(s,label)=>$(s).getByRole('button',{name:label,exact:true}).click();
 const show=async s=>{await $(s).waitFor();await $(s).scrollIntoViewIfNeeded();};
 const checkText=async(s,expected)=>{await $(s).filter({hasText:expected}).first().waitFor();};
 const stats=()=>page.evaluate(()=>window.paymentStats);
-const assertAddressQr=async expected=>{
-  await $('#native-show').click();
-  await $('.native-qr canvas').waitFor();
-  const matrix = await $('.native-qr canvas').evaluate(canvas=>({
+const assertQr=async(selector,expected)=>{
+  await $(selector).waitFor();
+  const matrix = await $(selector).evaluate(canvas=>({
     pixels:[...canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data],
     width:canvas.width, height:canvas.height,
   }));
   assert.equal(jsQR(new Uint8ClampedArray(matrix.pixels),matrix.width,matrix.height)?.data,expected);
+};
+const assertAddressQr=async expected=>{
+  await $('#native-show').click();
+  await assertQr('.native-qr canvas',expected);
 };
 const take=async(name,s)=>{
   if(s) await show(s);
@@ -642,6 +638,15 @@ try {
   assert.equal(await $('[aria-current=page]').getAttribute('data-view'),'overview');
   assert.ok(await $('.content').evaluate(el=>el.scrollTop===0 && el.scrollWidth===el.clientWidth));
   await page.setViewportSize({width:1440,height:920});
+  stage('R1 Finance network identity and personal account actions');
+  await checkText('#network-label','Network operational');
+  await checkText('.network-summary','IPI R1 Finance');
+  await checkText('.network-summary',chainId);
+  assert.equal(await $('[data-view=vault], [data-view=cards], [data-view=send-vault], [data-view=receive-vault], [data-external]').count(),0);
+  assert.doesNotMatch(await page.innerText('body'),/testnet|42424|checkout|\$2\.00|EVM head/i);
+  await nav('settings');
+  await checkText('.settings',chainId);
+  assert.doesNotMatch(await page.innerText('body'),/testnet|42424/i);
   stage('incoming transfers');
   await nav('overview');
   await checkText('[data-recovery] summary','recovery is off');
@@ -715,25 +720,41 @@ try {
   await page.evaluate(()=>{window.outgoingCount=0;});
   stage('IPI request from a PNG and bad chain rejection');
   await nav('receive-card');
+  const request='ipi:'+sender+'?chain='+chainId;
+  await assertQr('#receive-qr',request);
   await $('#request-amount input').fill(one);
   await click('#request-amount','Update QR');
   await checkText('#qr-caption',one);
+  await assertQr('#receive-qr',request+'&amount='+one);
   await take('qr-request','#receive-qr');
   await $('#request-amount input').fill('2e-6');
   await click('#request-amount','Update QR');
   await checkText('#request-amount [role=alert]',/positive amount/);
+  await assertQr('#receive-qr',request);
   await nav('checkout');
-  await $('#qr-text').fill(ipiUri.replace('ipi-testnet-1','other'));
-  await click('#read-qr','Read request');
-  await checkText('#read-qr [role=alert]',/IPI Testnet/);
-  await click('#read-qr','Clear');
+  for(const raw of [ipiUri.replace(chainId,'ipi-testnet-1'),recipient]){
+    await $('#qr-text').fill(raw);
+    await click('#read-qr','Read request');
+    await checkText('#read-qr [role=alert]',/IPI R1 Finance/);
+    await click('#read-qr','Clear');
+  }
   await $('#qr-files').setInputFiles(await png(ipiUri,0));
   await click('#read-qr','Read request');
   await $('#send-amount').waitFor();
   assert.equal(await $('#send-recipient').inputValue(),recipient);
   assert.equal(await $('#send-amount').inputValue(),one);
   assert.equal((await stats()).reviews,0);
+  await checkText('#send-review',chainId);
   await take('qr-prefill','#send-form');
+  await page.evaluate(()=>{window.allowIpiReview=true;window.reviewChain='ipi-testnet-1';});
+  await $('#send-submit').click();
+  await checkText('#send-error','IPI R1 Finance');
+  await page.evaluate(()=>{window.reviewChain=null;});
+  await $('#send-submit').click();
+  await checkText('#send-review','Total debit');
+  await checkText('#send-review',chainId);
+  assert.equal((await stats()).ipiSends,0);
+  await page.evaluate(()=>{window.allowIpiReview=false;});
   stage('card contacts availability, setup and password isolation');
   const storage=tab=>$('#book-'+tab).click();
   const configureBook=async(state,contactless=false)=>{
@@ -1160,33 +1181,20 @@ try {
   await checkText('#native-address',btc(3));
   await checkText('#asset-transfer','Preview transfer');
   await page.evaluate(()=>{window.addressFailure=false;});
-  stage('multipart checkout images, explicit authorization and settlement');
+  stage('unsupported terminal requests never reach review or signature');
   await page.setViewportSize({width:1040,height:700});
   await nav('checkout');
-  await take('checkout-input','#read-qr');
-  await $('#qr-text').fill([parts.at(-1),parts.at(-1)].join('\n'));
-  await click('#read-qr','Read request');
-  await checkText('#read-qr [role=status]',/Read 1 of .*Add parts? 1/);
-  await $('#qr-text').fill([...parts.slice(0,-1),parts[0]+'X'].join('\n'));
-  await click('#read-qr','Read request');
-  await checkText('#read-qr [role=alert]',/Conflicting QR part/);
-  await checkText('#read-qr [role=status]',/Add parts? 1/);
+  await take('qr-input','#read-qr');
+  for(const raw of [parts[0],'IPIQR3:'+encoded,JSON.stringify(checkout)]){
+    await $('#qr-text').fill(raw);
+    await click('#read-qr','Read request');
+    await checkText('#read-qr [role=alert]','IPI R1 Finance');
+    await click('#read-qr','Clear');
+  }
   assert.equal((await stats()).reviews,0);
-  await click('#read-qr','Clear');
-  await $('#qr-files').setInputFiles((await Promise.all(parts.map(png))).reverse());
-  await click('#read-qr','Read request');
-  await checkText('.checkout-item','Gift wrap');
-  await checkText('[data-checkout-form]','3.500375000000000001 IPI');
   assert.equal((await stats()).signs,0);
-  await take('checkout-review','[data-checkout-form] h3');
-  await take('checkout-total','[data-checkout-form] .authorize-payment');
-  await $('.authorize-payment input[type=password]').fill('Dummy offline demo');
-  await click('.authorize-payment','Sign and pay');
-  await checkText('[data-receipts]','Awaiting confirmation');
-  await click('[data-receipts]','Check settlement');
-  await checkText('[data-receipts]','Settlement verified');
-  await checkText('[data-receipts]',hash);
-  await take('settled','[data-receipts]');
+  await nav('overview');
+  await $('#asset-select').selectOption('ipi');
   stage('shared recovery setting and explicit deletion');
   await checkText('[data-recovery] summary','recovery is on');
   await $('[data-recovery] summary').click();
@@ -1293,7 +1301,7 @@ try {
   assert.equal(await $('#security-lock').count(),0);
   const final=await stats();
   assert.deepEqual(final,{pages:[1,2,1],saves:2,removes:1,previews:['ethereum','bitcoin','bitcoin','polygon-usdc',...Object.keys(native)],
-    assetReads:['custom','POL','USDC','solana','SPL','SPL'],nativeReads:Object.keys(native),mainnetSends:0,ipiSends:0,reviews:1,signs:1,checks:1,errors:[]});
+    assetReads:['custom','POL','USDC','solana','SPL','SPL'],nativeReads:Object.keys(native),mainnetSends:0,ipiSends:0,reviews:0,signs:0,checks:0,errors:[]});
   assert.deepEqual(failures,[]);
   console.log('Offline Chromium payments smoke passed', final);
 } catch(error) {

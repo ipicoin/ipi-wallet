@@ -1,3 +1,4 @@
+import { IPI_NETWORK_NAME } from "../electron/ipi-network";
 import type { RecoveryMode } from "../electron/transfer-types";
 
 const labels = {
@@ -20,7 +21,7 @@ export async function bindRecovery(owner: string, connected: boolean): Promise<v
     <summary></summary>
     <div class="transfer-detail">
       <p data-warning></p>
-      <p>Keep this account’s pending IPI transfers and Checkout details encrypted on this computer.
+      <p>Keep this account’s pending ${IPI_NETWORK_NAME} transfers encrypted on this computer.
       Wallet deletes each saved copy on resolution or 30 days after the attempt, whichever comes first.
       If closed, Wallet cleans up at next start.</p>
       <p>After restarting, connect the same card to check status without signing again.</p>
@@ -49,7 +50,7 @@ export async function bindRecovery(owner: string, connected: boolean): Promise<v
   cancel.onclick = () => { render(); button.focus(); };
   button.onclick = async () => {
     if (mode !== "off" && cancel.hidden) {
-      status.textContent = "Delete saved transfers and Checkout evidence for this account? This cannot undo a payment. Save any hashes first.";
+      status.textContent = "Delete saved transfers for this account? This cannot undo a payment. Save any hashes first.";
       button.textContent = "Delete saved data";
       cancel.hidden = false;
       return;

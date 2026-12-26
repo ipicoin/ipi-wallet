@@ -5,11 +5,15 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, re
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkAssetTree } from "./production-assets.mjs";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outRoot = resolve(projectRoot, "out");
 const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : null;
 if (!arch) throw new Error(`Unsupported Linux architecture: ${process.arch}`);
+
+// Refuse stale build outputs before removing an earlier package.
+for (const dir of ["dist", "dist-electron", "node_modules/electron/dist"]) checkAssetTree(join(projectRoot, dir));
 
 const appRoot = resolve(outRoot, `ipi-wallet-linux-${arch}`);
 const bundleRoot = resolve(outRoot, ".app-bundle");
@@ -58,6 +62,7 @@ writeFileSync(join(bundleRoot, "package.json"), `${JSON.stringify({
 }, null, 2)}\n`, { mode: 0o644 });
 
 mkdirSync(join(appRoot, "resources"), { recursive: true });
+checkAssetTree(bundleRoot);
 await createPackage(bundleRoot, join(appRoot, "resources/app.asar"));
 cpSync(join(projectRoot, "electron/card_bridge.py"), join(appRoot, "resources/card_bridge.py"));
 cpSync(join(projectRoot, "icon.png"), join(appRoot, "resources/ipi-wallet.png"));

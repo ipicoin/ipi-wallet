@@ -3,8 +3,15 @@
 This repository is an unaudited laboratory prototype. Do not use it to protect
 material value.
 
-- IPI runs on `ipi-testnet-1`.
-- All mainnet signing requires `IPI_WALLET_MAINNET_SEND=1`. Listed ERC-20s
+- Native IPI uses R1 Finance (`ipi-r1-finance-37905100-1`). Use a private
+  REST tunnel at `http://127.0.0.1:11317` or a trusted HTTPS gateway. The
+  node supplies balances, ownership and receipts. Check its identity with
+  `npm run check:r1`. Wallet does not verify consensus proofs.
+- Verify the chain ID on IPI payment QRs. Saved IPI addresses have no
+  network binding, so confirm legacy contacts separately on Finance.
+- Native IPI transfers can move funds on R1 after review and card approval.
+  The launch flags below apply to the other networks.
+- Signing on other mainnets requires `IPI_WALLET_MAINNET_SEND=1`. Listed ERC-20s
   and additional EVM networks also require `IPI_WALLET_MULTICHAIN_SEND=1`.
   XRP, TRX, LTC, DOGE and DASH require `IPI_WALLET_NATIVE_SEND=1`. Cosmos
   SDK transfers require `IPI_WALLET_COSMOS_SEND=1`. All default to off.
@@ -26,8 +33,10 @@ material value.
   isolated applet. Exhausting both leaves no supported recovery path.
 - Production cards require controlled issuance, unique GlobalPlatform keys,
   attestation and an independently reviewed applet.
-- Vault Payment Relay is transparent receiver-balance privacy, not anonymity.
-  The vault, controller, five hops, amount and recipient remain public on-chain.
+- V1 Card Vault, Payment Relay and terminal Checkout are unavailable on
+  Finance. In the opt-in [V2 profile](docs/SHARED-WALLET.md), any one
+  accepted card can spend all shared funds, move digital NFTs and remove
+  other members. Physical transfers also require a fresh chip proof.
 
 Never report passwords, derived credentials, administrative card keys or
 private operational logs in a public issue. Use GitHub's private

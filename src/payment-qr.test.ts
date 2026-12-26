@@ -10,15 +10,24 @@ const message = ipiRequest(address, one);
 describe("payment requests", () => {
   it("round trips a single aipi without floating point or changing the chain", () => {
     expect(parseIpiRequest(message)).toEqual({ address, amount: one });
-    expect(parseIpiRequest(address)).toEqual({ address });
+    expect(message).toBe(`ipi:${address}?chain=ipi-r1-finance-37905100-1&amount=${one}`);
+    expect(ipiRequest(address)).toBe(`ipi:${address}?chain=ipi-r1-finance-37905100-1`);
+    expect(parseIpiRequest(ipiRequest(address))).toEqual({ address });
+    const vault = bech32.encode("ipi", bech32.toWords(new Uint8Array(32).fill(42)));
+    expect(parseIpiRequest(ipiRequest(vault))).toEqual({ address: vault });
     expect(formatNative("bitcoin", "1")).toBe("0.00000001 BTC");
     expect(formatNative("ethereum", "1")).toBe("0.000000000000000001 ETH");
   });
-  it.each(["0", "-1", "3e3", "0.", "0.0000000000000000001", "340282366920938463464"])("rejects amount %s", value => {
+  it.each(["", "0", "-1", "3e3", "0.", "0.0000000000000000001", "340282366920938463464"])("rejects amount %s", value => {
     expect(() => ipiRequest(address, value)).toThrow();
   });
   it("rejects unintended networks, fields and addresses", () => {
-    for (const raw of ["https://example.com", message + "&amount=2", message.replace("ipi-testnet-1", "test"), address + "q"]) {
+    for (const raw of [
+      "https://example.com", address, `ipi:${address}`, message + "&amount=2",
+      message.replace("ipi-r1-finance-37905100-1", "ipi-testnet-1"),
+      message.replace("ipi-r1-finance-37905100-1", "other"), message + "&chain=ipi-testnet-1",
+      message.replace(address, address + "q"), ipiRequest(address) + "&amount=",
+    ]) {
       expect(() => parseIpiRequest(raw)).toThrow();
     }
   });

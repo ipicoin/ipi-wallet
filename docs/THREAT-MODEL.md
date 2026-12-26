@@ -7,7 +7,6 @@
 - the exact Cosmos `SignDoc` approved by the user;
 - card AID/profile selection and chain identity;
 - IPI Card Vault membership, invitations and immutable code identity;
-- Payment Relay code identity, vault binding, exact five-hop route and amount;
 - release artifacts and update provenance.
 
 ## Trust boundaries and controls
@@ -22,33 +21,26 @@ main process accepts only the configured Card Vault code ID with no migration
 administrator, then rechecks active membership or invitation immediately before
 signing. Invitation acceptance proves control of the invited card address.
 
-The vault deliberately uses one-of-N authority. Adding cards increases the
-number of independent authorization paths: any active card with valid password
-access can transfer all vault funds and invite or remove cards. Losing a locked
-card alone does not authorize an attacker, but the card should be removed from
-membership when practical. The vault normally sponsors CosmWasm execution
-through equal fee grants. An
-invited controller receives only a bounded acceptance allowance; active member
-allowances are revoked atomically when membership is removed. If sponsorship
-is unavailable, the controller must pay the fee itself.
+In [Card Vault V2](SHARED-WALLET.md), any active card with valid credentials
+can transfer all shared IPI and digital NFTs, invite new cards and remove
+other members. Each controller pays its own fees. Removing a card cancels
+its pending invitations. Transferring a physical NFT also requires a fresh
+chip proof. Deposits from a card use a membership assertion in the same
+transaction. External transfers into the vault can bypass that check.
 
-Every relay address remembered by the renderer is untrusted. Before setup or
-payment, the main process requires the configured relay code ID, no admin, the
-expected vault, five unique contracts and slots `0..4`. The first relay enforces
-four remaining unique relay slots. Relays retain no portion of a successful
-payment. This system does not defend against public-chain analysis and must not
-be represented as anonymity or transaction confidentiality.
+Native IPI QR requests include the Finance chain ID. Contacts hold only
+addresses, so reconfirm previously saved recipients. The retired V1 vault,
+Payment Relay and terminal Checkout are unavailable on Finance.
 
 The signing credential is held in a zeroable main-process buffer for at most two
 minutes and one signing attempt. It is cleared on use, lock, window blur, screen
-lock, suspend, confirmed card removal and application quit. Mainnet and
-checkout approvals use a separate credential for each attempt. The host
+lock, suspend, confirmed card removal and application quit. Mainnet
+approvals use a separate credential for each attempt. The host
 derives it for the reviewed profile and clears the main-process signing
 buffer after the operation. JS strings cannot be guaranteed to be erased.
 
 The main process builds the transaction and computes its digest. IPC exposes
-only review and execution calls. Terminal signatures are checked against the
-configured node's active terminal record. A compromised node can misreport
+only review and execution calls for signing. A compromised node can misreport
 ownership, balances, fee estimates and settlement. No local light client
 verifies the chain. For limitations see [payment checks](PAYMENTS.md).
 

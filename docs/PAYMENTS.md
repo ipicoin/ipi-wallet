@@ -1,13 +1,20 @@
 # Payment formats and checks
 
-## IPI Testnet QR
+## IPI Finance QR
 
-**Receive on card** produces a bare bech32 IPI address, or a request with
-an explicit testnet and a positive display amount of at most 18 decimals.
+IPI receive requests specify `ipi-r1-finance-37905100-1`, including requests
+without an amount. The optional amount is a positive decimal in IPI with up
+to 18 decimal places.
 
 ```text
-ipi:<address>?chain=ipi-testnet-1&amount=<decimal IPI>
+ipi:<address>?chain=ipi-r1-finance-37905100-1
+ipi:<address>?chain=ipi-r1-finance-37905100-1&amount=<decimal IPI>
 ```
+
+Personal IPI payments use a Cosmos bank transfer with 200,000 gas and
+a fixed fee of 300,000,000,000,000 aipi (0.0003 IPI). Check an unresolved
+payment by hash before preparing another one. An unavailable transaction
+index leaves the outcome uncertain.
 
 A plain request has no merchant authentication. The renderer fills the form,
 then the main process validates the recipient, amount, balance and network
@@ -15,7 +22,13 @@ during review. No QR can select a signing digest, node URL or RPC method.
 Wallet accepts scanner text and PNG, JPEG or WebP files up to 8 MB each.
 It does not request access to a camera.
 
-## Checkout V2 transport
+## Historical Checkout V2 transport
+
+The following protocol describes the retired `ipi-testnet-1` integration
+and its offline fixtures. The deployed Checkout keeper requires that chain
+ID as well as equality with the executing chain. R1 Finance cannot settle
+these requests. Wallet blocks terminal Checkout in both the user interface
+and IPC. The native IPI QR format above remains available.
 
 The native payload is the JSON message for
 `/ipi.checkout.v1.MsgExecuteCheckoutV2`, with the exact snake_case field

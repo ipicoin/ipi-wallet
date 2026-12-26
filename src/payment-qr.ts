@@ -1,3 +1,4 @@
+import { IPI_CHAIN_ID, IPI_NETWORK_NAME } from "../electron/ipi-network";
 import { bech32 } from "@scure/base";
 
 function ipiAmount(input: string): string {
@@ -11,19 +12,20 @@ function ipiAmount(input: string): string {
 function ipiRecipient(address: string): string {
   const decoded = bech32.decodeUnsafe(address, 90);
   const bytes = decoded && bech32.fromWordsUnsafe(decoded.words);
-  if (!bytes || decoded?.prefix !== "ipi" || ![20, 32].includes(bytes.length)) throw new Error("Invalid IPI Testnet recipient");
+  if (!bytes || decoded?.prefix !== "ipi" || ![20, 32].includes(bytes.length)) throw new Error(`Invalid ${IPI_NETWORK_NAME} recipient`);
   return address.toLowerCase();
 }
 
-export function ipiRequest(address: string, amount: string): string {
-  return "ipi:" + ipiRecipient(address) + "?chain=ipi-testnet-1&amount=" + ipiAmount(amount);
+export function ipiRequest(address: string, amount?: string): string {
+  const request = `ipi:${ipiRecipient(address)}?chain=${IPI_CHAIN_ID}`;
+  return amount === undefined ? request : request + "&amount=" + ipiAmount(amount);
 }
 
 export function parseIpiRequest(text: string): { address: string; amount?: string } {
-  if (/^ipi1/i.test(text)) return { address: ipiRecipient(text) };
-  const match = /^ipi:(ipi1[a-z0-9]+)\?chain=ipi-testnet-1&amount=([0-9.]+)$/.exec(text);
-  if (!match) throw new Error("Expected an IPI Testnet request or signed Checkout V2 message");
-  return { address: ipiRecipient(match[1]), amount: ipiAmount(match[2]) };
+  const match = /^ipi:(ipi1[a-z0-9]+)\?chain=([a-z0-9-]+)(?:&amount=([0-9.]+))?$/.exec(text);
+  if (!match || match[2] !== IPI_CHAIN_ID) throw new Error(`Expected an ${IPI_NETWORK_NAME} payment request`);
+  const address = ipiRecipient(match[1]);
+  return match[3] === undefined ? { address } : { address, amount: ipiAmount(match[3]) };
 }
 
 // Keep pretty-printed native JSON intact. A scanner can also paste one

@@ -13,12 +13,13 @@ import { MsgSend } from "cosmjs-types/cosmos/bank/v1beta1/tx";
 import { MsgExecuteContract, MsgInstantiateContract } from "cosmjs-types/cosmwasm/wasm/v1/tx";
 import { AuthInfo, Fee, ModeInfo, SignDoc, SignerInfo, TxBody, TxRaw } from "cosmjs-types/cosmos/tx/v1beta1/tx";
 import { SignMode } from "cosmjs-types/cosmos/tx/signing/v1beta1/signing";
-import { CARD_VAULT, CHAIN, ENDPOINTS, PAYMENT_RELAY } from "./config.js";
+import { financeHeight, verifyFinanceNode } from "./finance-node.js";
+import { CARD_VAULT, CHAIN, CHECKOUT_AVAILABLE, ENDPOINTS, PAYMENT_RELAY } from "./config.js";
 import { verifiedRelaySlot, verifyContractInfo } from "./contract-info.js";
 import { validateBitcoinMainnetAddress, validateIpiAddress } from "./addresses.js";
 import { CardContactStore, type ContactsAction } from "./card-contacts.js";
 import { AddressBook } from "./contacts.js";
-import { incomingPayments } from "./incoming.js";
+import { incomingPayments, parseIncoming } from "./incoming.js";
 import { MainnetTransfers, type MainnetIdentity, type MainnetResult } from "./mainnet.js";
 import { checkoutMessage, decodeCheckout, verifyCheckout } from "./checkout.js";
 import { expirePayments, PaymentRecovery } from "./payment-recovery.js";
@@ -35,7 +36,10 @@ import { isNative, nativeAddress, samePaymentTarget } from "./native-assets.js";
 import { NATIVE_COINS, nativeCoin, nativeTarget, type NativeAddresses, type NativeCoin } from "./native-coins.js";
 import { utxoBroadcastReady } from "./native-utxo.js";
 import { solanaTokens } from "./solana-tokens.js";
-import { nftPage, readNftDeployment } from "./nft-inventory.js";
+import { address, readSharedProfile } from "./shared-network.js";
+import { SharedWallet } from "./shared-wallet.js";
+import { discoverWallets } from "./shared-discovery.js";
+import { financeDigital, nftPage, readNftDeployment } from "./nft-inventory.js";
 import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
@@ -64,10 +68,10 @@ if (!hasSingleInstanceLock) app.quit();
 const ALLOWED_EXTERNAL_HOSTS = new Set([
   "wallet.ipi.io",
   "scan.ipi.io",
-  "faucet-testnet.ipi.io",
-  "status-testnet.ipi.io",
 ]);
 
+const sharedPath = process.env.IPI_WALLET_SHARED_DEPLOYMENT;
+let sharedWallet: SharedWallet | undefined;
 let sendInProgress = false;
 let cardWatcher: ChildProcessWithoutNullStreams | null = null;
 let cardWatcherRestartTimer: NodeJS.Timeout | null = null;
@@ -229,6 +233,7 @@ function clearAllUnlocks(): void {
   clearUnlockCredential();
   pendingReviews.clear();
   pendingVaultReviews.clear();
+  sharedWallet?.lock();
   if (wasUnlocked && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("security:locked");
   }
@@ -442,11 +447,12 @@ function validateCardAddress(raw: unknown, label = "Card"): string {
   return address;
 }
 
-function parseBaseAccount(payload: any): { accountNumber: bigint; sequence: bigint } {
+function parseBaseAccount(payload: any, expected: string): { accountNumber: bigint; sequence: bigint } {
   let account = payload?.account;
   while (account && !("account_number" in account) && !("accountNumber" in account)) {
     account = account.base_account ?? account.baseAccount ?? account.base_vesting_account ?? account.baseVestingAccount;
   }
+  if (account?.address !== expected) throw new Error("Unexpected signing account");
   const accountNumber = account?.account_number ?? account?.accountNumber;
   const sequence = account?.sequence;
   if (!/^\d+$/.test(String(accountNumber)) || !/^\d+$/.test(String(sequence))) throw new Error("Malformed account response");
@@ -456,8 +462,11 @@ function parseBaseAccount(payload: any): { accountNumber: bigint; sequence: bigi
 async function queryBalance(address: string): Promise<string> {
   const url = `${ENDPOINTS.rest}/cosmos/bank/v1beta1/balances/${encodeURIComponent(address)}/by_denom?denom=${CHAIN.baseDenom}`;
   const payload = await fetchJson(url) as Record<string, any>;
-  const amount = String(payload?.balance?.amount ?? "0");
-  if (!/^[0-9]+$/.test(amount)) throw new Error("Malformed balance response");
+  if (payload?.balance === null) return "0";
+  const amount = payload?.balance?.amount;
+  if (payload?.balance?.denom !== CHAIN.baseDenom || typeof amount !== "string" || !/^(0|[1-9]\d{0,77})$/.test(amount)) {
+    throw new Error("Malformed IPI balance response");
+  }
   return amount;
 }
 
@@ -484,10 +493,10 @@ async function queryBitcoinBalance(address: string): Promise<string> {
 async function queryAccount(address: string): Promise<{ accountNumber: bigint; sequence: bigint }> {
   try {
     const payload = await fetchJson(`${ENDPOINTS.rest}/cosmos/auth/v1beta1/accounts/${encodeURIComponent(address)}`);
-    return parseBaseAccount(payload);
+    return parseBaseAccount(payload, address);
   } catch (cause) {
     if (cause instanceof Error && cause.message === "HTTP 404") {
-      throw new Error("This card address is not active on IPI Testnet yet. Fund its IPI Receive address with test IPI, wait for confirmation and try again");
+      throw new Error("No account found for this card on IPI R1 Finance");
     }
     throw cause;
   }
@@ -498,9 +507,9 @@ function encodeEthPubkey(key: Uint8Array): Uint8Array {
   return Uint8Array.from([0x0a, key.length, ...key]);
 }
 
-function makeMessagesSignDoc(messages: Any[], publicKey: Uint8Array, accountNumber: bigint, sequence: bigint, fee: string, gasLimit: bigint, feeGranter = "") {
+function makeMessagesSignDoc(messages: Any[], publicKey: Uint8Array, accountNumber: bigint, sequence: bigint, fee: string, gasLimit: bigint, feeGranter = "", chainId: string = CHAIN.cosmosChainId, timeoutHeight = 0n) {
   if (messages.length === 0 || messages.length > 16) throw new Error("Transaction message count is unsupported");
-  const bodyBytes = TxBody.encode(TxBody.fromPartial({ messages, memo: "" })).finish();
+  const bodyBytes = TxBody.encode(TxBody.fromPartial({ messages, memo: "", timeoutHeight })).finish();
   const authInfoBytes = AuthInfo.encode(AuthInfo.fromPartial({
     signerInfos: [SignerInfo.fromPartial({
       publicKey: Any.fromPartial({ typeUrl: CHAIN.publicKeyTypeUrl, value: encodeEthPubkey(publicKey) }),
@@ -508,7 +517,7 @@ function makeMessagesSignDoc(messages: Any[], publicKey: Uint8Array, accountNumb
     })],
     fee: Fee.fromPartial({ amount: [{ denom: CHAIN.baseDenom, amount: fee }], gasLimit, granter: feeGranter }),
   })).finish();
-  return SignDoc.fromPartial({ bodyBytes, authInfoBytes, chainId: CHAIN.cosmosChainId, accountNumber });
+  return SignDoc.fromPartial({ bodyBytes, authInfoBytes, chainId, accountNumber });
 }
 
 function makeMessageSignDoc(message: Any, publicKey: Uint8Array, accountNumber: bigint, sequence: bigint, fee: string, gasLimit: bigint, feeGranter = "") {
@@ -830,12 +839,6 @@ function instantiatedContractAddress(events: unknown[]): string {
   throw new Error("The instantiate transaction did not report a vault address");
 }
 
-function hexToNumber(value: unknown): number | null {
-  if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) return null;
-  const parsed = Number.parseInt(value.slice(2), 16);
-  return Number.isSafeInteger(parsed) ? parsed : null;
-}
-
 function assertTrustedSender(event: IpcMainInvokeEvent): void {
   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) throw new Error("IPC request came from an untrusted frame");
   const sender = new URL(event.senderFrame.url);
@@ -848,6 +851,15 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
 function handleIpc(channel: string, listener: (event: IpcMainInvokeEvent, ...arguments_: any[]) => unknown): void {
   ipcMain.handle(channel, (event, ...arguments_) => {
     assertTrustedSender(event);
+    if (sharedPath !== undefined && /^(vault:|send:|checkout:|account:balance|network:status|assets:nfts|payments:incoming)/.test(channel)) {
+      throw new Error("Legacy IPI operations are disabled in shared mode");
+    }
+    if (channel.startsWith("vault:") && channel !== "vault:configuration" && !CARD_VAULT.codeId) {
+      throw new Error("Card Vault V1 is unavailable on IPI R1 Finance");
+    }
+    if (!CHECKOUT_AVAILABLE && (channel === "checkout:review" || channel === "checkout:execute")) {
+      throw new Error("Terminal Checkout V2 is unavailable on IPI R1 Finance");
+    }
     return listener(event, ...arguments_);
   });
 }
@@ -876,41 +888,12 @@ handleIpc("window:toggle-maximize", event => {
 
 handleIpc("network:status", async () => {
   const checkedAt = new Date().toISOString();
-  const [comet, evm, evmChain] = await Promise.allSettled([
-    fetchJson(`${ENDPOINTS.comet}/status`),
-    fetchJson(ENDPOINTS.evm, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }),
-    }),
-    fetchJson(ENDPOINTS.evm, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "eth_chainId", params: [] }),
-    }),
-  ]);
-
-  const cometPayload = comet.status === "fulfilled" ? comet.value as Record<string, any> : null;
-  const evmPayload = evm.status === "fulfilled" ? evm.value as Record<string, any> : null;
-  const evmChainPayload = evmChain.status === "fulfilled" ? evmChain.value as Record<string, any> : null;
-  const cosmosHeight = Number.parseInt(String(cometPayload?.result?.sync_info?.latest_block_height ?? ""), 10);
-  const cosmosNetwork = String(cometPayload?.result?.node_info?.network ?? "");
-
-  return {
-    checkedAt,
-    cosmos: {
-      online: Number.isSafeInteger(cosmosHeight) && cosmosHeight > 0 && cosmosNetwork === CHAIN.cosmosChainId,
-      height: Number.isSafeInteger(cosmosHeight) ? cosmosHeight : null,
-      error: comet.status === "rejected" ? "Endpoint unavailable" : null,
-    },
-    evm: {
-      online: hexToNumber(evmPayload?.result) !== null && hexToNumber(evmChainPayload?.result) === CHAIN.evmChainId,
-      height: hexToNumber(evmPayload?.result),
-      error: evm.status === "rejected" || evmChain.status === "rejected"
-        ? "Endpoint unavailable"
-        : hexToNumber(evmChainPayload?.result) !== CHAIN.evmChainId ? "Unexpected chain identity" : null,
-    },
-  };
+  try {
+    const height = await financeHeight();
+    return { checkedAt, cosmos: { online: true, height, error: null } };
+  } catch {
+    return { checkedAt, cosmos: { online: false, height: null, error: "Cannot verify the IPI R1 Finance node" } };
+  }
 });
 
 handleIpc("external:open", async (_event, rawUrl: unknown) => {
@@ -1122,8 +1105,13 @@ handleIpc("security:change-password", async (_event, rawCurrentCredential: unkno
 handleIpc("security:lock", async () => { clearAllUnlocks(); return accountSummary(); });
 
 handleIpc("account:balance", async (_event, rawAddress: unknown) => {
-  const address = validateIpiAddress(rawAddress);
-  return { address, amount: await queryBalance(address) };
+  const session = cardTransfers;
+  const address = ownerAddress(validateIpiAddress(rawAddress));
+  await verifyFinanceNode();
+  requireCurrentSession(session);
+  const amount = await queryBalance(address);
+  requireCurrentSession(session);
+  return { address, amount };
 });
 
 function ownerAddress(expected: unknown): string {
@@ -1233,6 +1221,98 @@ handleIpc("assets:catalog", (): AssetCatalog => ({
   watch: [...WATCH_NETWORKS],
 }));
 
+if (sharedPath !== undefined) {
+  let load: Promise<SharedWallet> | undefined;
+  const shared = () => load ??= readSharedProfile(sharedPath).then(profile => {
+    sharedWallet = new SharedWallet(profile, app.getPath("userData"), (plan, chain, key, timeout) =>
+      makeMessagesSignDoc(plan.messages, Buffer.from(key, "hex"), plan.account.number, plan.account.sequence,
+        plan.fee, plan.gas, "", chain, timeout), instantiatedContractAddress);
+    return sharedWallet;
+  });
+  const sessionCheck = (card: string) => {
+    ownerAddress(card);
+    const session = cardTransfers;
+    return () => {
+      requireCurrentSession(session);
+      ownerAddress(card);
+    };
+  };
+  handleIpc("shared:acknowledge", async (_, card, hash) => {
+    const current = sessionCheck(card);
+    return (await shared()).acknowledge(card, hash, current);
+  });
+  handleIpc("shared:discover", async (_, card) => {
+    const current = sessionCheck(card);
+    const wallet = await shared();
+    if (wallet.store.read(card).pending) throw new Error("Check the outstanding transaction before changing wallets");
+    return discoverWallets(wallet.profile, card, current);
+  });
+  handleIpc("shared:status", async (_, card, requested) => {
+    const current = sessionCheck(card);
+    return (await shared()).status(card, requested, current);
+  });
+  async function activeNetwork(card: string, vault: string) {
+    const current = sessionCheck(card);
+    return (await shared()).readNetwork(card, vault, current);
+  }
+  handleIpc("shared:page", async (_, card, vault, inventory, cursor) =>
+    (await activeNetwork(card, vault)).page(card, vault, inventory, cursor));
+  handleIpc("shared:incoming", async (_, card, vault, page) => {
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100) throw new Error("Invalid incoming page");
+    const net = await activeNetwork(card, vault);
+    await net.member(card, vault);
+    const query = new URLSearchParams({
+      query: "transfer.recipient='" + vault + "'", order_by: "ORDER_BY_DESC", page: String(page), limit: "10",
+    });
+    const data = await net.rest.get("/cosmos/tx/v1beta1/txs?" + query, 2 * 1024 * 1024);
+    net.current();
+    return parseIncoming(data, vault, page);
+  });
+  handleIpc("shared:item-history", async (_, card, vault, token, page) =>
+    (await activeNetwork(card, vault)).itemHistory(card, vault, token, page));
+  handleIpc("shared:history", async (_, card, vault, cursor) =>
+    (await activeNetwork(card, vault)).history(card, vault, cursor));
+  handleIpc("shared:copy", async (_, card, target) => {
+    const current = sessionCheck(card);
+    if (card !== target) {
+      const net = await activeNetwork(card, target);
+      await net.member(card, target);
+    }
+    current();
+    clipboard.writeText(address(target));
+  });
+  handleIpc("shared:review", async (_, card, vault, action) => {
+    if (sendInProgress) throw new Error("Another transaction is in progress");
+    const current = sessionCheck(card);
+    const generation = authorizationGeneration;
+    const account = await accountSummary();
+    if (account.address !== card || !account.cardConnected || !account.publicKey || !account.security.supported) {
+      throw new Error("Insert your initialized IPI Card");
+    }
+    return (await shared()).review(card, vault, action,
+      { publicKey: account.publicKey, credentialSalt: account.credentialSalt }, () => {
+        current();
+        if (generation !== authorizationGeneration) throw new Error("Card locked. Start a new review.");
+      });
+  });
+  handleIpc("shared:execute", async (_, rawId) => {
+    const id = validateReviewId(rawId, "shared wallet");
+    if (sendInProgress) throw new Error("Another transaction is in progress");
+    const session = cardTransfers;
+    const generation = authorizationGeneration;
+    sendInProgress = true;
+    try {
+      return await (await shared()).execute(id, card => {
+        requireCurrentSession(session);
+        ownerAddress(card);
+        if (generation !== authorizationGeneration) throw new Error("Wallet locked. Refresh to check transaction status.");
+      }, signReviewedTransaction);
+    } finally {
+      sendInProgress = false;
+    }
+  });
+}
+
 let nftDeployment: ReturnType<typeof readNftDeployment> | undefined;
 handleIpc("assets:nfts", async (_, rawOwner, startAfter) => {
   const session = cardTransfers;
@@ -1242,13 +1322,11 @@ handleIpc("assets:nfts", async (_, rawOwner, startAfter) => {
     ownerAddress(owner);
   };
   // Keep the collection fixed throughout this run, including across page changes.
-  nftDeployment ??= readNftDeployment(process.env.IPI_WALLET_NFT_DEPLOYMENT,
-    app.isPackaged ? null : join(currentDir, "../protocol/nft-deployment.local.json"));
+  nftDeployment ??= readNftDeployment(process.env.IPI_WALLET_NFT_DEPLOYMENT, null);
   try {
     const pinned = await nftDeployment;
     requireSession();
-    if (!pinned) return null;
-    return await nftPage(pinned, owner, startAfter, requireSession);
+    return await nftPage(pinned ?? financeDigital, owner, startAfter, requireSession);
   } catch {
     // Keep file paths and untrusted REST/JSON diagnostics out of IPC errors.
     requireSession();
@@ -1400,10 +1478,8 @@ handleIpc("mainnet:execute", async (_, rawChain, id, rawCredential, salt, rawTar
 async function checkoutPlan(request: CheckoutRequest, buyer: string, key: string) {
   paymentStore(buyer).assertReady();
   settlements.assertAvailable(request);
-  const [balance, info, status] = await Promise.all([
-    queryBalance(buyer), queryAccount(buyer), fetchJson(ENDPOINTS.comet + "/status"), verifyCheckout(request, buyer),
-  ]);
-  assertIpiChain(status as Record<string, unknown>);
+  await financeHeight();
+  const [balance, info] = await Promise.all([queryBalance(buyer), queryAccount(buyer), verifyCheckout(request, buyer)]);
   // The one-item plan matches Tokenomy's reference fee. Add 50k gas per extra item.
   const gas = CHAIN.gasLimit + BigInt(request.products.length - 1) * 50_000n;
   const fee = BigInt(CHAIN.feeBase) * gas / CHAIN.gasLimit;
@@ -1484,6 +1560,8 @@ handleIpc("send:history", (_, owner, page) => {
 handleIpc("send:inspect", async (_, owner, hash) => {
   ownerAddress(owner);
   const session = cardTransfers;
+  await verifyFinanceNode();
+  requireCurrentSession(session);
   const result = await session.inspect(hash);
   requireCurrentSession(session);
   return result;
@@ -1492,6 +1570,9 @@ handleIpc("send:inspect", async (_, owner, hash) => {
 handleIpc("send:recheck", async (_event, owner, hash: unknown) => {
   ownerAddress(owner);
   const session = cardTransfers;
+  if (typeof hash !== "string" || !session.hasHash(hash.toUpperCase())) throw new Error("Unknown transfer for this wallet session");
+  await verifyFinanceNode();
+  requireCurrentSession(session);
   const result = await session.recheck(hash);
   requireCurrentSession(session);
   return result;
@@ -1506,14 +1587,9 @@ handleIpc("send:review", async (_event, rawRecipient: unknown, rawAmount: unknow
   const recipient = validateIpiAddress(rawRecipient);
   if (recipient === account.address) throw new Error("Recipient must differ from sender");
   const amount = displayAmountToUint128(rawAmount, CHAIN.decimals);
-  const [balance, chainAccount, cometStatus] = await Promise.all([
-    queryBalance(account.address),
-    queryAccount(account.address),
-    fetchJson(`${ENDPOINTS.comet}/status`) as Promise<Record<string, any>>,
-  ]);
-  if (String(cometStatus?.result?.node_info?.network ?? "") !== CHAIN.cosmosChainId) {
-    throw new Error("IPI endpoint reported an unexpected chain identity");
-  }
+  await financeHeight();
+  requireCurrentSession(session);
+  const [balance, chainAccount] = await Promise.all([queryBalance(account.address), queryAccount(account.address)]);
   if (BigInt(amount) + BigInt(CHAIN.feeBase) > BigInt(balance)) throw new Error("Amount plus fee exceeds wallet balance");
   const signDoc = makeSignDoc(
     account.address,
@@ -1560,7 +1636,15 @@ handleIpc("send:execute", async (_event, rawReviewId: unknown) => {
     if (account.publicKey !== pending.publicKey || account.address !== pending.review.sender || account.credentialSalt !== pending.credentialSalt) {
       throw new Error("The signing card changed after transaction review");
     }
-    const balanceBefore = await queryBalance(account.address);
+    await financeHeight();
+    requireCurrentSession(session);
+    const [balanceBefore, info] = await Promise.all([queryBalance(account.address), queryAccount(account.address)]);
+    const rebuilt = makeSignDoc(account.address, pending.review.recipient, pending.review.amount,
+      Buffer.from(account.publicKey, "hex"), info.accountNumber, info.sequence);
+    if (!Buffer.from(SignDoc.encode(rebuilt).finish()).equals(SignDoc.encode(pending.signDoc).finish())) {
+      pendingReviews.delete(reviewId);
+      throw new Error("Account or network changed. Review the transfer again.");
+    }
     if (BigInt(pending.review.amount) + BigInt(CHAIN.feeBase) > BigInt(balanceBefore)) throw new Error("Amount plus fee exceeds wallet balance");
     if (!unlockSession?.matches(pending.publicKey)) throw new Error("Unlock the IPI Card in Security before signing");
     requireCurrentSession(session);
@@ -1582,12 +1666,6 @@ handleIpc("send:execute", async (_event, rawReviewId: unknown) => {
 function requireIpiAccount(account: Awaited<ReturnType<typeof accountSummary>>): asserts account is typeof account & { address: string; publicKey: string } {
   if (!account.exists || !account.address || !account.publicKey) throw new Error("Insert an initialized IPI Card");
   if (!account.security.supported) throw new Error("The IPI signing profile does not provide password security");
-}
-
-function assertIpiChain(cometStatus: Record<string, any>): void {
-  if (String(cometStatus?.result?.node_info?.network ?? "") !== CHAIN.cosmosChainId) {
-    throw new Error("IPI endpoint reported an unexpected chain identity");
-  }
 }
 
 function storeVaultReview(
@@ -1626,21 +1704,20 @@ async function vaultSigningContext(
   const vaultAddress = rawVaultAddress === undefined
     ? null
     : validateIpiAddress(rawVaultAddress, "Vault");
-  const [controllerBalance, cometStatus, chainAccount, vaultBalance, grant] = await Promise.all([
+  await financeHeight();
+  const [controllerBalance, chainAccount, vaultBalance, grant] = await Promise.all([
     queryBalance(account.address),
-    fetchJson(`${ENDPOINTS.comet}/status`) as Promise<Record<string, any>>,
     queryAccount(account.address),
     vaultAddress ? queryBalance(vaultAddress) : Promise.resolve("0"),
     vaultAddress && feePolicy !== "controller" ? queryVaultFeeGrant(vaultAddress, account.address) : null,
   ]);
-  assertIpiChain(cometStatus);
   if (feePolicy === "accept") requireInvitationGrant(grant);
   const feeGranter = vaultAddress && coversVaultFee(grant, fee, feePolicy === "accept") && BigInt(vaultBalance) >= BigInt(fee)
     ? vaultAddress
     : null;
   if (!feeGranter && BigInt(controllerBalance) < BigInt(fee)) {
     if (!vaultAddress) {
-      throw new Error("This card address needs at least 0.00225 test IPI to create the shared account");
+      throw new Error("This card address needs at least 0.00225 IPI to create the shared account");
     }
     throw new Error("The shared wallet and active card address cannot pay the network fee");
   }
@@ -2048,6 +2125,7 @@ function createWindow(): void {
     show: false,
     webPreferences: {
       preload: join(currentDir, "preload.cjs"),
+      additionalArguments: sharedPath === undefined ? [] : ["--ipi-shared-wallet"],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

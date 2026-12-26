@@ -1,10 +1,10 @@
 import type { EvmCurrency } from "../electron/evm-types";
 import { nativeCoin, parseTag, validMemo, type NativeCoin } from "../electron/native-coins";
 import type { MainnetReview, MainnetResult, PaymentTarget } from "../electron/mainnet-types";
-import type { CheckoutReview, CheckoutOutcome } from "../electron/wallet-types";
+import { IPI_NETWORK_NAME } from "../electron/ipi-network";
 import { deriveCardCredential } from "./card-kdf";
-import { escapeHtml as html, formatIpi, formatUnits } from "./format";
-import { parseIpiRequest, qrLines, QrParts, readQrImage } from "./payment-qr";
+import { escapeHtml as html, formatUnits } from "./format";
+import { parseIpiRequest, readQrImage } from "./payment-qr";
 import { attachRecipients, type OpenSend, paymentError } from "./recipients";
 
 type Profile = Pick<AccountStatus, "credentialSalt" | "profile">;
@@ -226,154 +226,52 @@ export async function bindMainnet(
   };
 }
 
-export const checkoutView = `<div id="checkout" class="send-layout">
-  <section class="form-panel" data-checkout-form>
-    <h3>Payment request</h3>
-    <p>Read an IPI Testnet payment code or a signed Checkout V2 request. Add QR images in any order, or paste one part per line.</p>
-    <form id="read-qr">
-      <label>QR images<input type="file" id="qr-files" multiple accept="image/png,image/jpeg,image/webp"></label>
-      <label>Or paste the QR contents or terminal JSON<textarea id="qr-text" spellcheck="false" rows="5" maxlength="185500" placeholder="ipi1… or IPIQR3:…"></textarea></label>
-      <div class="inline-actions"><button class="button primary">Read request</button>
-      <button type="reset" class="button secondary">Clear</button></div>
-      <p role="status"></p><div class="dialog-error" role="alert"></div>
-    </form>
-  </section>
-  <section class="transfer-history"><h2>Checkout receipts</h2>
-    <p>Verify settlement here without signing again. A transaction ID alone cannot confirm a purchase.</p>
-    <div data-recovery></div>
-    <div data-receipts></div><p role="status"></p></section>
-  </div>`;
+export const requestView = `<form id="read-qr" class="form-panel">
+  <h3>Payment request</h3>
+  <p>Use a payment code for ${IPI_NETWORK_NAME}. For a plain address, enter it in Send.</p>
+  <label>QR image<input type="file" id="qr-files" accept="image/png,image/jpeg,image/webp"></label>
+  <label>Or paste the QR contents<textarea id="qr-text" spellcheck="false" rows="3" maxlength="512" placeholder="ipi:ipi1…?chain=…"></textarea></label>
+  <div class="inline-actions"><button class="button primary">Read request</button>
+    <button type="reset" class="button secondary">Clear</button></div>
+  <p role="status"></p><div class="dialog-error" role="alert"></div>
+</form>`;
 
-function receipt(row: CheckoutOutcome, index: number): string {
-  const labels = {
-    pending: "Awaiting confirmation", rejected: "Rejected", failed: "Failed on-chain",
-    unverified: "In block · Settlement unverified", settled: "Settlement verified",
-  };
-  return `<article class="payment-result">
-    <strong>${labels[row.state]}</strong><p>${html(row.checkoutId)}
-    ${row.height ? " · Block " + html(row.height) : ""}${row.code ? " · Code " + html(row.code) : ""}</p>
-    <code>${html(row.txHash)}</code>
-    ${row.state === "pending" || row.state === "unverified"
-      ? `<button class="button secondary" data-check="${index}">Check settlement</button>` : ""}
-    </article>`;
-}
-
-function checkoutDetails({ request: r, fee, total }: CheckoutReview): string {
-  return `<h3>Review checkout</h3>
-    <p>Verified terminal · ${html(r.chain_id)}</p>
-    <div class="review">${field("Merchant", r.merchant_id)}${field("Pay to", r.merchant_address)}
-    ${field("Buyer", r.buyer)}${field("Terminal", r.terminal_id)}${field("Terminal key", r.terminal_key_id)}
-    ${field("Checkout", r.checkout_id)}</div>
-    <h4>Items · ${r.products.length}</h4>
-    ${r.products.map(item => `<div class="checkout-item"><strong>${html(item.product_id)}</strong>
-      <span>${html(formatIpi(item.line_total))}</span><small>Tag ${html(item.tag_uid)} · Owner verified</small></div>`).join("")}
-    <div class="review">${field("Subtotal", formatIpi(r.total_amount))}${field("Network fee", formatIpi(fee))}
-    ${field("Total debit", formatIpi(total))}</div><div data-authorization></div>`;
-}
-
-export function bindCheckout(account: AccountStatus, send: OpenSend, restart: () => void, afterSign: () => void): void {
-  if (!account.address) return;
-  const buyer = account.address;
-  const root = document.querySelector<HTMLElement>("#checkout")!;
-  const panel = root.querySelector<HTMLElement>("[data-checkout-form]")!;
-  const form = panel.querySelector("form")!;
+export function bindIpiRequest(root: HTMLElement, send: OpenSend): void {
+  const form = root.querySelector<HTMLFormElement>("#read-qr")!;
   const input = form.querySelector("textarea")!;
-  const images = form.querySelector("input")!;
+  const image = form.querySelector("input")!;
   const submit = form.querySelector("button")!;
   const status = form.querySelector("[role=status]")!;
   const error = form.querySelector("[role=alert]")!;
-  const receipts = root.querySelector<HTMLElement>("[data-receipts]")!;
-  const feedback = root.querySelector(".transfer-history [role=status]")!;
-  const bridge = window.ipiDesktop.payments;
-  let parts = new QrParts();
   let revision = 0;
-  let refreshId = 0;
-  async function load(): Promise<void> {
-    const id = ++refreshId;
-    try {
-      const rows = await bridge.checkoutHistory(buyer);
-      if (id !== refreshId || !root.isConnected) return;
-      receipts.innerHTML = rows.map(receipt).join("") || "No checkout payments this session.";
-      receipts.querySelectorAll<HTMLButtonElement>("[data-check]").forEach(button => {
-        button.onclick = async () => {
-          button.disabled = true;
-          feedback.textContent = "Checking the indexed transaction and settlement…";
-          try {
-            const result = await bridge.checkCheckout(buyer, rows[Number(button.dataset.check)].checkoutId);
-            feedback.textContent = result.state === "settled" ? "Settlement verified." : "Status updated.";
-          } catch {
-            feedback.textContent = "Settlement could not be verified yet. Keep the transaction ID and check again later.";
-          }
-          await load();
-        };
-      });
-    } catch { receipts.textContent = "Receipts unavailable."; }
-  }
-  void load();
-  function missingParts(): string {
-    const missing = parts.missing();
-    if (!missing.length) return "";
-    const next = missing.slice(0, 8).join(", ");
-    return `Add ${missing.length === 1 ? "part" : "parts"} ${next}${missing.length > 8 ? "…" : "."}`;
-  }
   form.onreset = () => {
     revision++;
-    parts = new QrParts();
     error.textContent = status.textContent = "";
-    images.disabled = input.disabled = submit.disabled = false;
+    image.disabled = input.disabled = submit.disabled = false;
   };
   form.onsubmit = async event => {
     event.preventDefault();
+    event.stopPropagation();
     if (submit.disabled) return;
     const current = ++revision;
-    const files = Array.from(images.files ?? []);
+    const file = image.files?.[0];
     const raw = input.value.trim();
-    submit.disabled = input.disabled = images.disabled = true;
+    submit.disabled = input.disabled = image.disabled = true;
     status.textContent = "Reading request…";
     error.textContent = "";
     try {
-      if ((!!files.length === !!raw) || files.length > 128) throw new Error("Choose QR images or enter one payment request");
-      const frames = files.length ? [] : qrLines(raw);
-      for (const file of files) {
-        const content = await readQrImage(file);
-        if (revision !== current || !form.isConnected) return;
-        frames.push(content.trim());
-      }
-      const { text, count, total } = await parts.addBatch(frames);
+      if (!!file === !!raw) throw new Error("Choose one QR image or enter one payment request");
+      const text = file ? (await readQrImage(file)).trim() : raw;
       if (!form.isConnected || revision !== current) return;
-      if (!text) {
-        status.textContent = `Read ${count} of ${total} parts. ${missingParts()}`;
-        input.value = images.value = "";
-        return;
-      }
-      if (/^ipi1|^ipi:/i.test(text)) {
-        const { address, amount } = parseIpiRequest(text);
-        return send("ipi", address, amount);
-      }
-      status.textContent = "Checking the terminal signature, ownership and replay records…";
-      const review = await bridge.reviewCheckout(text);
-      if (!form.isConnected || revision !== current) return;
-      panel.innerHTML = checkoutDetails(review);
-      const auth = panel.querySelector<HTMLElement>("[data-authorization]")!;
-      if (!account.cardConnected) {
-        auth.textContent = "Connect this card and verify the request again to sign.";
-        return;
-      }
-      confirmPayment(auth, account, review.expiresAt, "Sign and pay", async (credential, salt) => {
-        const result = await bridge.executeCheckout(review.reviewId, credential, salt);
-        if (!root.isConnected) return;
-        afterSign();
-        panel.innerHTML = `<h3>${result.state === "rejected" ? "Checkout rejected" : "Checkout submitted"}</h3><p>${html(result.checkoutId)}</p>
-          <p>See Checkout receipts for the transaction status.</p><button class="button secondary">Read another request</button>`;
-        panel.querySelector("button")!.onclick = restart;
-        await load();
-      }, restart);
+      const { address, amount } = parseIpiRequest(text);
+      send("ipi", address, amount);
     } catch (cause) {
-      if (current !== revision) return;
-      status.textContent = missingParts();
-      error.textContent = paymentError(cause);
+      if (current === revision) error.textContent = paymentError(cause);
     } finally {
-      if (current === revision) submit.disabled = input.disabled = images.disabled = false;
+      if (current === revision) {
+        status.textContent = "";
+        submit.disabled = input.disabled = image.disabled = false;
+      }
     }
   };
 }

@@ -1,4 +1,5 @@
-import { NETWORK_ORIGINS } from "./config.js";
+import { IPI_REST_TUNNEL } from "./ipi-network.js";
+import { ENDPOINTS, NETWORK_ORIGINS } from "./config.js";
 import { EVM_NETWORKS } from "./evm-networks.js";
 import { WATCH_ORIGINS } from "./watch-networks.js";
 
@@ -10,16 +11,20 @@ const MAX_RESPONSE_BYTES = 1_048_576;
 
 export async function fetchText(url: string, init?: RequestInit): Promise<string> {
   const requested = new URL(url);
-  if (requested.protocol !== "https:" || !approvedOrigins.has(requested.origin)) {
+  const tunnel = requested.origin === IPI_REST_TUNNEL && ENDPOINTS.rest === IPI_REST_TUNNEL;
+  if (requested.username || requested.password || (!tunnel && requested.protocol !== "https:") || !approvedOrigins.has(requested.origin)) {
     throw new Error("Network request target is not approved");
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7_000);
+  // The SDK can include two representations of the block and its transactions.
+  const limit = requested.href === ENDPOINTS.rest + "/cosmos/base/tendermint/v1beta1/blocks/latest"
+    ? 4 * MAX_RESPONSE_BYTES : MAX_RESPONSE_BYTES;
   try {
-    const response = await fetch(requested, { ...init, redirect: "error", signal: controller.signal });
+    const response = await fetch(requested, { ...init, redirect: "error", credentials: "omit", cache: "no-store", signal: controller.signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const contentLength = Number(response.headers.get("content-length") ?? 0);
-    if (contentLength > MAX_RESPONSE_BYTES) throw new Error("Network response exceeded the safety limit");
+    if (contentLength > limit) throw new Error("Network response exceeded the safety limit");
     if (!response.body) throw new Error("Network response had no body");
 
     const reader = response.body.getReader();
@@ -29,7 +34,7 @@ export async function fetchText(url: string, init?: RequestInit): Promise<string
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
+      if (total > limit) {
         await reader.cancel();
         throw new Error("Network response exceeded the safety limit");
       }

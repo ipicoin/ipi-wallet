@@ -4,14 +4,25 @@
 
 <h1 align="center">IPI Wallet</h1>
 
-IPI Wallet is a Linux desktop prototype for sending and receiving IPI on
-`ipi-testnet-1`. It also supports shared vaults, terminal checkout and
-[other networks and tokens](#customize-card-accounts). The applets on a physical
-IPI Card generate and retain the private keys.
+IPI Wallet is a Linux desktop prototype. The default card account sends and
+receives native IPI on R1 Finance (`ipi-r1-finance-37905100-1`) and shows
+its IPI Digital NFTs. The applets on a physical IPI Card generate and retain
+the private keys. See [other networks and tokens](#customize-card-accounts)
+for the separate Ethereum and Bitcoin profiles.
 
-> **Unaudited laboratory software.** Use test funds only. Mainnet signing
-> is off by default. Read [SECURITY.md](SECURITY.md) before connecting a
+> **Unaudited laboratory software.** Use test funds only. Approved IPI transfers
+> can reach R1. Other mainnets require explicit signing flags.
+> Read [SECURITY.md](SECURITY.md) before connecting a
 > card. Never enter private keys or recovery words into the wallet.
+
+### Finance deployment
+
+The [read-only Finance check](docs/PILOT-PREFLIGHT.md) verifies
+the public deployment prerequisites without submitting transactions.
+
+### One wallet for several cards
+
+The opt-in [Card Vault V2 profile](docs/SHARED-WALLET.md) uses a single owner address from the first card. It supports shared IPI, digital NFT purchases and sales, personal imports and physical NFT transfers with a fresh chip proof. A [local rehearsal](../ipi-ecosystem-integration/tests/nft-wallet/README.md#shared-card-vault-v2) exercises the contracts offline. Shared mode requires a verified V2 deployment.
 
 ## Run from source
 
@@ -51,6 +62,19 @@ that slot for all card operations and events. An empty, invalid, missing or
 duplicate selection blocks access. Unset the variable to restore automatic
 selection. Packaged Wallet ignores this setting.
 
+## Connect to R1 Finance
+
+Wallet expects a trusted REST gateway through a private tunnel at
+`http://127.0.0.1:11317`. For another trusted gateway, set `IPI_REST_ENDPOINT`
+to its HTTPS origin before launch. Run `npm run check:r1` for a read-only
+check. Wallet checks the node identity, synchronization and latest block
+through REST. Native IPI payments do not require a separate Comet endpoint
+or EVM RPC.
+
+The same card address can exist on multiple chains. Confirm the recipient on
+Finance before paying. Funds, NFT ownership and pending payment records from
+the retired testnet do not move to Finance when you change the endpoint.
+
 ## Set up a card
 
 Drag the title bar to move the window. The sun or moon switches between
@@ -60,7 +84,7 @@ available networks even before connecting a card.
 
 Insert or tap an initialized card to open its session. In **Overview**, select
 IPI, ETH or BTC to see the full address, copy it or open **Receive** for a QR
-code. Check the network label first. IPI uses Testnet, while ETH and BTC
+code. Check the network label first. IPI uses R1 Finance. ETH and BTC
 use Mainnet. A dash in place of a balance means no amount is available yet.
 
 1. For a newly provisioned card, open **IPI Card** and choose **Initialize
@@ -88,20 +112,21 @@ QR codes while checking the card. **Log out** clears the session and closes
 the app. Wallet clears IPI access and cancels a pending unlock when you lock
 the wallet, minimize it, switch focus to another window or suspend the system.
 
-## Pay and receive on IPI Testnet
+## Pay and receive on R1 Finance
 
 **Overview**, **Send from card** and **Receive on card** use the personal card
 address. Shared funds have a [separate vault address](#shared-card-vault).
 
 | Task | Steps |
 | --- | --- |
-| Request IPI | In **Receive on card**, select IPI, enter an optional amount and choose **Update QR**. Clear the amount for an address-only QR code. |
+| Request IPI | In **Receive on card**, select IPI, enter an optional amount and choose **Update QR**. Clear the amount to request only the address. Both IPI QR formats carry the Finance chain ID. |
 | Pay from the card | Select IPI in **Send from card**. Verify the full recipient, amount, fee and total. Editing the address or amount requires a new review. Unlock in **Security** or enter the Card Password during review. |
 | Find incoming payments | Open **Incoming payments** on the IPI overview or send page. Wallet queries indexed bank transfers on demand, ten transactions per page. |
 | Save a recipient | In [Contacts](#contacts), choose **On card** or **Local**. Use **Send** beside a name to prefill the transfer form and verify the full address again. |
 
-One IPI equals 10¹⁸ `aipi`. A personal IPI transfer costs **0.0003 IPI**
-in fees. The IPI unlock lasts up to two minutes and permits one signing
+One IPI equals 10¹⁸ `aipi`. Personal transfers use a gas limit of 200,000
+and a fixed **0.0003 IPI** fee. Balances are displayed in IPI without an
+assumed exchange rate. The IPI unlock lasts up to two minutes and permits one signing
 attempt. Wallet verifies the signature locally and normalizes it to low-S
 before broadcast.
 
@@ -110,6 +135,9 @@ account with an identified sender. It excludes self-transfers. A missing or
 incomplete index can leave payments out.
 
 ### Contacts
+
+IPI contacts store an address without a chain ID. Reconfirm any saved
+recipient, especially an old testnet address, before sending on Finance.
 
 **On card** holds up to **200 encrypted contacts** in the optional IPI Contacts
 applet. It needs an initialized IPI v3 profile, the separate applet and a trusted
@@ -121,7 +149,7 @@ Do not reset or reissue a card to enable contacts.
    the existing Card Password once and enter a separate strong Contacts Password
    twice. Keep these passwords and the Recovery Password distinct.
 2. Open the book with the Contacts Password. Each name and destination uses one
-   slot. Supported addresses are IPI Testnet accounts or contracts, Ethereum
+   slot. Supported addresses are IPI accounts or contracts, Ethereum
    Mainnet accounts and Bitcoin Mainnet native SegWit P2WPKH addresses.
 3. Search by name, address or network. A full book still permits edits.
    Confirm removal to free a slot. If a change is interrupted, unlock the
@@ -141,17 +169,13 @@ other. The saved-recipient dropdown in the send form reads the local file.
 See [privacy](docs/PRIVACY.md#providers-and-contacts) and the
 [card contact design and simulator](docs/ARCHITECTURE.md#card-contacts).
 
-### Pay a QR request or Checkout purchase
+### Pay an IPI QR request
 
-In **QR & Checkout**, paste scanner text or select PNG, JPEG or WebP images
-up to 8 MB each. An unsigned IPI request only fills the transfer form.
-
-Checkout V2 requires an authorized terminal, products owned by the merchant,
-a matching buyer and a compatible IPI Testnet REST service. Review the
-merchant, terminal, items, fee and total before approving with the Card
-Password. Keep the transaction ID. **Check settlement** compares indexed
-events and the module record without resubmitting. See
-[payment formats and checks](docs/PAYMENTS.md).
+Paste scanner text or select a PNG, JPEG or WebP image up to 8 MB.
+An unsigned [Finance QR request](docs/PAYMENTS.md#ipi-finance-qr)
+prefills the transfer form. Verify the destination and amount before signing.
+Terminal Checkout V2 is unavailable on Finance. Wallet blocks it in the
+interface and the main process.
 
 ### Check a transfer before paying again
 
@@ -169,23 +193,23 @@ warnings. This list excludes vault payments and incoming transfers.
 **Look up a transaction by hash** accepts a 64-digit hexadecimal IPI hash.
 It shows the network result and checks any matching local transfer against
 the indexed sender, recipient, amount and fee. A public lookup cannot prove
-who submitted the transaction or verify a Checkout purchase.
+who submitted the transaction.
 
 ### Recover pending payments after restart
 
 **Payment recovery** starts off for each IPI account. With the card connected,
-open **Recent transfers** or **QR & Checkout** and select **Enable encrypted
+open **Recent transfers** and select **Enable encrypted
 recovery**. This includes unresolved attempts already in memory.
 
-- Wallet encrypts pending personal IPI and Checkout records with AES-256-GCM
+- Wallet encrypts pending personal IPI transfers with AES-256-GCM
   and protects the key with the Linux desktop keyring. Passwords, signed
   transactions, Vault and mainnet payments stay out of the file.
 - A final result removes the saved entry. Unresolved entries expire **30 days
   from the original attempt** by the host clock. Status checks never extend
   the deadline. Wallet cleans up at startup, on resume and while running.
   When closed, cleanup waits until the next launch.
-- Reconnect the same initialized card after restart. **Check status** and
-  **Check settlement** work while locked. Wallet never resends a saved attempt.
+- Reconnect the same initialized card after restart. **Check status**
+  works while locked. Wallet never resends a saved attempt.
 - **Turn off and delete…** removes this account's saved copies after
   confirmation. Current receipts remain in memory until a card switch or exit.
   If recovery is unreadable, check the desktop keyring and restart before
@@ -193,26 +217,14 @@ recovery**. This includes unresolved attempts already in memory.
 
 ## Shared Card Vault
 
-Unlock IPI to use **Vault**, **Cards**, **Receive on vault** and
-**Send from vault**. Each active card has **full spending authority**. In
-**Cards**, choose **Add another equal card** to invite a new controller. The
-invited card must sign its own acceptance. Any member can cancel a pending
-invitation or remove a member. The last member must remain.
+Use the [Card Vault V2 profile](docs/SHARED-WALLET.md) only after verifying
+its deployment. Each active card has full control of shared funds, NFTs and
+membership. Each card needs its own Finance balance for network fees.
 
-The separate `ipi-wallet-multicards` repository contains the contracts,
-optimized Wasm and deployment records. Wallet accepts admin-free vaults
-matching the configured code ID. The verified default on `ipi-testnet-1`
-is `IPI_CARD_VAULT_CODE_ID=2`. The creating card pays for instantiation.
-A funded vault can sponsor contract execution fees for its members.
-
-**Send from vault is disabled by default.** Leave `IPI_PAYMENT_RELAY_CODE_ID`
-unset until the operator independently verifies the relay deployment on the
-target chain. A controller pays once to create five immutable relay
-instances for the vault. Each payment uses all five in random order in a
-single atomic transaction. The recipient sees
-the final relay as the immediate bank sender. The entire route, vault,
-controller, amount and recipient remain public and traceable through the
-**Deanonimizer** view in `ipi-pokedex`.
+The V1 Card Vault and Payment Relay are unavailable. Wallet ignores the old
+`IPI_CARD_VAULT_CODE_ID` and `IPI_PAYMENT_RELAY_CODE_ID` settings. Code ID
+`2` referred to V1 on the retired `ipi-testnet-1` chain. On Finance it
+identifies IPI Digital. Never send payments directly to an NFT collection.
 
 ## Customize Card accounts
 
@@ -291,28 +303,25 @@ signatures without submitting transactions. See [transfer limits](docs/PAYMENTS.
 
 ## My NFTs
 
+This section describes the default card reader. For purchases and shared ownership use the [V2 guide](docs/SHARED-WALLET.md).
+
 Open **My NFTs** to view IPI Digital (IPID) token IDs owned by the current
 card's IPI address on R1 Finance. After a purchase or transfer to that address,
 choose **Refresh** to reload from the first page. This view cannot sign or
 transfer assets. It leaves the wallet's payment network unchanged.
 
-The view is disabled without a deployment. Set `IPI_WALLET_NFT_DEPLOYMENT` to
-the absolute path of a trusted local JSON file. When the variable is unset,
-`npm run dev` and `npm start` look for `protocol/nft-deployment.local.json` in
-the source checkout. Packaged builds require the explicit path. Restart Wallet
-after changing the file.
-
-Use the collection address, decimal code ID string and lowercase SHA-256 of
-the released Wasm from an independently checked IPI Digital deployment.
-Replace the placeholders before starting Wallet.
+Source and packaged builds use the recorded [Finance IPID deployment](../ipi-nft/deployments/ipi-r1-finance-37905100-1.digital.json)
+on the same REST gateway as personal payments. Set `IPI_WALLET_NFT_DEPLOYMENT`
+to the absolute path of a trusted local JSON file to override the reader.
+Restart after changing the file. The default deployment fields are shown below.
 
 ```json
 {
   "chainId": "ipi-r1-finance-37905100-1",
   "rest": "http://127.0.0.1:11317",
-  "collection": "<32-byte ipi contract address>",
-  "codeId": "<decimal code ID>",
-  "wasmSha256": "<64 lowercase hex characters>"
+  "collection": "ipi1nc5tatafv6eyq7llkr2gv50ff9e22mnf70qgjlv737ktmt4eswrq5df8fy",
+  "codeId": "2",
+  "wasmSha256": "d315bbd60df038f07eba2d748a683ca7b947d6379f9384edc8870e9678e30031"
 }
 ```
 
@@ -326,8 +335,8 @@ load token URLs or download artwork.
 ## Configuration and privacy
 
 Set overrides in the launch environment. See [.env.example](.env.example)
-for `IPI_COMET_ENDPOINT`, `IPI_REST_ENDPOINT`, `IPI_EVM_ENDPOINT`,
-`IPI_ETHEREUM_MAINNET_RPC` and `IPI_BITCOIN_MAINNET_API`. Use HTTPS URLs
+for `IPI_REST_ENDPOINT`, `IPI_ETHEREUM_MAINNET_RPC` and
+`IPI_BITCOIN_MAINNET_API`. Use trusted HTTPS origins
 without credentials, queries or fragments. Providers can link addresses,
 contracts, request times and IP addresses. Review the [threat model](docs/THREAT-MODEL.md)
 and [architecture](docs/ARCHITECTURE.md) for the sandboxed renderer, isolated

@@ -1,4 +1,5 @@
 import { testKeyring } from "./fixtures/keyring.js";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,21 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   rmSync(home, { recursive: true, force: true });
+});
+
+it("keeps historical recovery records separate when the same card opens on Finance", () => {
+  const keyring = testKeyring();
+  const scope = (chain: string) => createHash("sha256")
+    .update(JSON.stringify(["ipi-wallet-pending-v1", chain, owner])).digest("hex") + ".json";
+  const wallet = new PaymentRecovery(home, owner, keyring);
+  wallet.enable(snapshot);
+  expect(readdirSync(folder)).toEqual([scope("ipi-r1-finance-37905100-1")]);
+  const archive = join(folder, scope("ipi-testnet-1"));
+  writeFileSync(archive, "archived data", { mode: 0o600 });
+  expect(new PaymentRecovery(home, owner, keyring).open()).toEqual(snapshot);
+  wallet.disable();
+  expect(new PaymentRecovery(home, owner, keyring).open().transfers).toEqual([]);
+  expect(readFileSync(archive, "utf8")).toBe("archived data");
 });
 
 it("starts off, persists only allowlisted fields and deletes the file on opt-out", () => {

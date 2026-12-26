@@ -36,27 +36,21 @@ describe("environment contract pins", () => {
     vi.resetModules();
   });
 
-  it("keeps the relay disabled by default and supports the full uint64 range", async () => {
-    vi.stubEnv("IPI_CARD_VAULT_CODE_ID", "").stubEnv("IPI_PAYMENT_RELAY_CODE_ID", "");
+  it.each([undefined, "2", "7", "18446744073709551616"])("never adopts retired contract IDs from the environment (%s)", async id => {
+    vi.stubEnv("IPI_CARD_VAULT_CODE_ID", id).stubEnv("IPI_PAYMENT_RELAY_CODE_ID", id);
     vi.resetModules();
-    const defaults = await import("./config.js");
-    expect(defaults.CARD_VAULT.codeId).toBe("2");
-    expect(defaults.PAYMENT_RELAY.codeId).toBeNull();
-    vi.stubEnv("IPI_PAYMENT_RELAY_CODE_ID", "18446744073709551615");
-    vi.resetModules();
-    expect((await import("./config.js")).PAYMENT_RELAY.codeId).toBe("18446744073709551615");
+    const { CHAIN, CARD_VAULT, PAYMENT_RELAY, CHECKOUT_AVAILABLE } = await import("./config.js");
+    expect(CHAIN.cosmosChainId).toBe("ipi-r1-finance-37905100-1");
+    expect(CARD_VAULT.codeId).toBeNull();
+    expect(PAYMENT_RELAY.codeId).toBeNull();
+    expect(CHECKOUT_AVAILABLE).toBe(false);
   });
 
-  it.each(["0", "01", "2", "18446744073709551616"])("rejects unsafe relay config %s", async (codeId) => {
-    vi.stubEnv("IPI_CARD_VAULT_CODE_ID", "2").stubEnv("IPI_PAYMENT_RELAY_CODE_ID", codeId);
+  it.each(["https://rest-testnet.ipi.io", "http://127.0.0.1:1317", "http://localhost:11317",
+    "https://user@finance.example", "https://node.invalid/any"])("rejects an invalid IPI REST origin %s", async endpoint => {
+    vi.stubEnv("IPI_REST_ENDPOINT", endpoint);
     vi.resetModules();
-    await expect(import("./config.js")).rejects.toThrow(/IPI_PAYMENT_RELAY_CODE_ID/);
-  });
-
-  it("applies the uint64 limit to Vault too", async () => {
-    vi.stubEnv("IPI_CARD_VAULT_CODE_ID", "18446744073709551616");
-    vi.resetModules();
-    await expect(import("./config.js")).rejects.toThrow(/IPI_CARD_VAULT_CODE_ID/);
+    await expect(import("./config.js")).rejects.toThrow(/IPI_REST_ENDPOINT/);
   });
 
   it.each(["?", "#"])("rejects an empty REST suffix %s", async (suffix) => {

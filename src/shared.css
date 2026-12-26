@@ -1,0 +1,99 @@
+.shared-wallet {
+  line-height: 1.5;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.shared-wallet .shared-body {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.shared-wallet [role=alert]:not(:empty) { color: var(--bad); margin-block: 0 16px; }
+.shared-wallet [aria-busy=true], .shared-wallet[aria-busy=true] { cursor: progress; }
+.shared-wallet [inert] { opacity: .7; }
+.shared-wallet .form-panel { width: 100%; }
+.shared-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(345px, 100%), 1fr)); gap: 18px; }
+.shared-wallet [data-fund] { display: block; margin: -8px 0 18px; text-align: left; }
+.shared-wallet [data-discovery] { color: var(--muted); font-size: 13px; }
+.shared-wallet [data-discovery] :is(strong, h2, code) { color: var(--ink); }
+.shared-wallet [data-discovery] h2 { margin-top: 16px; }
+.shared-wallet [data-wallet-link] { margin-bottom: 22px; }
+.shared-wallet [data-wallet-link] code {
+  display: block; max-width: 60ch; margin: 0 auto; padding: 10px 12px;
+  background: var(--field-bg); border-radius: 8px; word-break: break-all;
+}
+.shared-wallet [data-action=attach] .shared-actions { gap: 16px; }
+.shared-wallet [data-action=attach] input[hidden] { display: none; }
+.shared-wallet h2 { font-size: 20px; letter-spacing: -.02em; margin: 0 0 14px; }
+.shared-wallet h3 { font-size: 16px; margin: 20px 0 8px; }
+.shared-wallet hr { border: none; border-top: 1px solid var(--line); margin-block: 24px; }
+.shared-wallet p { color: var(--muted); line-height: 1.5; }
+.shared-wallet p strong { color: var(--ink); }
+.shared-wallet :is(input, textarea, label) { min-width: 0; }
+.shared-wallet form:not(.form-panel) { margin-top: 16px; max-width: 690px; }
+.shared-wallet details { margin-top: 16px; color: var(--muted); }
+.shared-wallet summary { color: var(--accent); cursor: pointer; width: fit-content; }
+.shared-wallet .transfer-row summary { width: auto; }
+.shared-wallet summary:hover { text-decoration: underline; }
+.shared-wallet code { font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.shared-wallet .empty-state button { margin-top: 14px; }
+.shared-wallet .receive-card { padding: 32px 24px; }
+.shared-wallet .receive-card .shared-address { justify-content: center; }
+.shared-wallet .receive-card code { display: block; padding: 8px; border: 0; background: none; }
+.shared-wallet .portfolio-account { position: relative; }
+.shared-wallet .portfolio-value { font-size: 44px; }
+.shared-wallet .portfolio-value.precise { font-size: 28px; }
+.shared-wallet .portfolio-top { width: 73%; }
+.shared-wallet .portfolio-top .shared-members { padding: 4px 0; }
+.shared-wallet .text-button, .shared-address, .shared-actions, .shared-tabs, .shared-rows li,
+.shared-token, .shared-wallet .shared-pick {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.shared-wallet .text-button { flex: none; gap: 6px; }
+.shared-wallet .text-button .glyph { width: 16px; height: 16px; }
+.shared-wallet .text-button:disabled { opacity: .5; }
+.shared-address, .shared-actions, .shared-tabs { flex-wrap: wrap; }
+.shared-address { color: var(--muted); font-size: 13px; }
+.shared-address code { color: var(--ink); min-width: 0; }
+.shared-rows { margin: 8px 0 12px; padding: 0; }
+.shared-rows li { flex-wrap: wrap; padding: 16px 0; justify-content: space-between; border-top: 1px solid var(--line); }
+.shared-rows li > div { min-width: 0; }
+.shared-rows details { margin-top: 4px; font-size: 13px; }
+.shared-rows details > div { margin-block: 6px; }
+.shared-token { gap: 14px; }
+.shared-token > .glyph { flex: none; width: 26px; height: 26px; color: var(--accent); }
+.shared-token p { margin: 6px 0 0; font-size: 13px; }
+.shared-token code { font-size: 15px; font-weight: 650; }
+.shared-token p code { font-size: 13px; font-weight: 400; }
+.shared-token .tag { margin-left: 10px; padding: 3px 7px; vertical-align: middle; }
+.shared-wallet .inventory-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 0; }
+.shared-wallet .inventory-filter[hidden] { display: none; }
+.inventory-filter button {
+  border: 0; background: transparent; padding: 7px 10px; border-radius: 7px;
+  color: var(--muted); font-size: 13px; font-weight: 600;
+}
+.inventory-filter button:hover { color: var(--ink); background: var(--panel-hover); }
+.inventory-filter button[aria-pressed=true] { color: var(--accent); background: var(--accent-bg); }
+.shared-wallet .shared-identity { font-size: 13px; margin: 0 0 12px; }
+.shared-identity p { margin: 6px 0; }
+.shared-items li form { width: 100%; }
+.shared-tabs { margin-bottom: 14px; }
+.shared-tabs [aria-pressed=true] { color: var(--accent); background: var(--accent-bg); border-color: var(--accent-line); }
+.shared-wallet .shared-pick { cursor: pointer; margin: 0; font-weight: 400; color: var(--ink); }
+.shared-wallet .shared-pick input { flex: none; width: 18px; height: 18px; accent-color: var(--action); }
+.shared-wallet .shared-warning { color: var(--amber); }
+.shared-wallet [data-action=acknowledge] label { display: block; margin-bottom: 14px; cursor: pointer; }
+.shared-wallet [data-action=acknowledge] input { accent-color: var(--action); }
+.shared-confirmed { color: var(--green); }
+.shared-wallet [data-imports]:empty { display: none; }
+@media (max-width: 1100px) {
+  .shared-wallet .portfolio-top { width: 100%; }
+  .shared-wallet .card-traces { opacity: .3; height: 180px; }
+}
+.shared-items .item-history { width: 100%; margin-top: 0; }
+.item-history > div > div { padding: 10px 0; }
+.item-history p { margin: 4px 0 0; }
+.item-history strong { color: var(--ink); }

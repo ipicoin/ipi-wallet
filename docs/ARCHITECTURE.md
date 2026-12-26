@@ -11,7 +11,7 @@ IPI Wallet is an Electron desktop application with three trust boundaries:
 The application never generates or exports a private key. The three
 applets hold separate keys for IPI, Ethereum and Bitcoin. All supported
 EVM networks use the Ethereum profile and its public address. The IPI
-Testnet adapter can build and broadcast `SIGN_MODE_DIRECT` transfers.
+R1 Finance adapter builds and broadcasts `SIGN_MODE_DIRECT` transfers.
 Each transaction format has a main-process builder. The ETH/BTC launch
 switch alone cannot enable additional networks or token transfers.
 See [payment formats and checks](PAYMENTS.md) for the execution boundaries.
@@ -19,6 +19,13 @@ Protocol v3 password recovery changes only the signing credential. The keys
 and addresses remain unchanged inside their applets.
 
 ## Chain support
+
+The personal IPI profile uses the native REST gateway for
+`ipi-r1-finance-37905100-1`. Its status checks use `node_info`, `syncing`
+and `blocks/latest` under `/cosmos/base/tendermint/v1beta1`. IPI has no
+dependency on a separate Comet endpoint or EVM RPC. The IPID reader defaults
+to the recorded Finance collection on that same gateway. The shared V2
+profile requires its own verified deployment file.
 
 The main process owns the [network records](EVM-NETWORKS.md), [token
 contracts](TOKENS.md) and [external address readers](WATCH-NETWORKS.md).
@@ -154,8 +161,8 @@ A lost reply, mismatched hash, malformed result or timeout leaves an unresolved
 payment. The renderer can request a GET for an unresolved session hash through
 `send:recheck`. The process checks the returned hash, block height and result
 code. The configured REST node supplies the receipt. Wallet does not verify a
-consensus proof. Balance refresh happens independently. Vault actions share
-receipt validation and have their own event checks outside this list.
+consensus proof. Balance refresh happens independently. The [shared V2
+profile](SHARED-WALLET.md) has its own receipt reconciliation.
 
 The independent `send:inspect` handler accepts a hash supplied by the
 user. It returns only the hash, block, result code and local comparison.
@@ -163,7 +170,7 @@ A missing index result is inconclusive. An unknown hash never creates
 a local review. A matching locally calculated hash links a receipt to the
 signed bytes. If REST also returns the transaction, Wallet checks the
 single bank message and exact fee. Conflicting details leave the local
-attempt unresolved. Checkout requires its own event and record checks.
+attempt unresolved. Terminal Checkout is disabled on Finance.
 
 ## Encrypted pending operations
 
@@ -173,8 +180,8 @@ previous session cannot write a new snapshot. Recovered entries grant
 read-only status checks and duplicate warnings. They cannot populate
 signing reviews, unlock a card or call POST.
 
-With recovery enabled, both ledgers write a shared snapshot before their
-one POST. A fresh AES-256-GCM key per snapshot is wrapped with Electron
+With recovery enabled, the personal payment ledger saves a snapshot before
+its single POST. A fresh AES-256-GCM key per snapshot is wrapped with Electron
 safeStorage on Linux. Only keyring providers with v11 ciphertext and a
 successful round trip are accepted. Each row has an independent random IV.
 The authenticated data binds version, network, account and expiry. A file
@@ -207,6 +214,18 @@ already initialized profiles. Blocked cards require explicit recovery in
 **Security** before resuming.
 
 ## IPI Card Vault
+
+[Card Vault V2](SHARED-WALLET.md) uses one owner address from the first
+card onward. The main process rechecks the approved code, collection
+addresses and controller before signing. For personal imports it includes
+a membership assertion in the same transaction. Each controller pays gas.
+
+### Historical V1 and Payment Relay
+
+The following design describes the retired `ipi-testnet-1` profile.
+In Finance both legacy code IDs are null. The previous environment
+overrides cannot enable these operations. Code ID 2 on Finance belongs
+to IPI Digital.
 
 The separate `ipi-wallet-multicards` repository contains the immutable CosmWasm
 one-of-N account and its server deployment material. The contract address is
@@ -276,4 +295,4 @@ local protocol handler. IPC requires the exact entry URL and top frame.
 The application keeps the file-protocol privilege fuse disabled. Vite and
 unpacked development builds retain their own storage origins. A previous
 file-origin build's theme and remembered Vault addresses do not migrate
-automatically. Reconnect an existing Vault by its verified address.
+automatically. Only link verified V2 addresses on Finance.

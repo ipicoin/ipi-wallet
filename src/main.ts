@@ -3,11 +3,13 @@ import { assetIcon, cardTraces, icon, type AssetSelector } from "./icons";
 import { bindWindowBar, windowBar } from "./window-bar";
 import { accountListHeader, bindPortfolio } from "./portfolio";
 import { bindNfts } from "./nfts";
+import { bindShared, sharedCopy } from "./shared";
 import { bindRecovery } from "./payment-recovery";
 import { historySection, showTransfers } from "./card-transfers";
 import { escapeHtml, formatIpi, formatNative } from "./format";
 import { bindContacts, attachRecipients, bindIncoming, contactsView, type OpenSend } from "./recipients";
-import { bindCheckout, checkoutView, mainnetPanel, bindMainnet } from "./payments";
+import { bindIpiRequest, requestView, mainnetPanel, bindMainnet } from "./payments";
+import { IPI_NETWORK_NAME, IPI_CHAIN_ID } from "../electron/ipi-network";
 import { ipiRequest } from "./payment-qr";
 import { deriveCardCredential } from "./card-kdf";
 import { initializeProfiles, type WalletStatus } from "./card-initialization";
@@ -37,7 +39,7 @@ if (!window.ipiDesktop) {
       mainnetEnabled: async () => false, reviewMainnet: desktopOnly, executeMainnet: desktopOnly, mainnetHistory: async () => [],
       reviewCheckout: desktopOnly, executeCheckout: desktopOnly, checkCheckout: desktopOnly, checkoutHistory: async () => [],
     },
-    getNetworkStatus: async () => ({ checkedAt: new Date().toISOString(), cosmos: { online: true, height: 388873, error: null }, evm: { online: true, height: 388873, error: null } }),
+    getNetworkStatus: async () => ({ checkedAt: new Date().toISOString(), cosmos: { online: false, height: null, error: "Desktop only" } }),
     openExternal: async (url) => { window.open(url, "_blank", "noopener,noreferrer"); },
     copyAddress: async (address) => navigator.clipboard.writeText(address),
     logout: async () => ({ closed: true }),
@@ -69,21 +71,21 @@ if (!window.ipiDesktop) {
     inspectTransfer: desktopOnly,
     recheckCardTransfer: async () => { throw new Error("Transfer history is available in the Linux application"); },
     copyTransactionHash: async () => { throw new Error("Transfer history is available in the Linux application"); },
-    getVaultConfiguration: async () => ({ available: false, codeId: null, chainId: "ipi-testnet-1", relayAvailable: false, relayCodeId: null, relayCount: 5 }),
-    getVaultStatus: async () => { throw new Error("Card Vault is available in the Linux application"); },
-    getVaultRelayPoolStatus: async () => { throw new Error("Payment relays are available in the Linux application"); },
-    reviewVaultCreate: async () => { throw new Error("Card Vault is available in the Linux application"); },
-    reviewVaultInvite: async () => { throw new Error("Card Vault is available in the Linux application"); },
-    reviewVaultAccept: async () => { throw new Error("Card Vault is available in the Linux application"); },
-    reviewVaultCancel: async () => { throw new Error("Card Vault is available in the Linux application"); },
-    reviewVaultRemove: async () => { throw new Error("Card Vault is available in the Linux application"); },
-    reviewVaultRelaySetup: async () => { throw new Error("Payment relays are available in the Linux application"); },
-    reviewVaultRelayTransfer: async () => { throw new Error("Payment relays are available in the Linux application"); },
-    executeVaultAction: async () => { throw new Error("Card Vault is available in the Linux application"); },
+    getVaultConfiguration: async () => ({ available: false, codeId: null, chainId: IPI_CHAIN_ID, relayAvailable: false, relayCodeId: null, relayCount: 5 }),
+    getVaultStatus: async () => { throw new Error("This service is unavailable"); },
+    getVaultRelayPoolStatus: async () => { throw new Error("This service is unavailable"); },
+    reviewVaultCreate: async () => { throw new Error("This service is unavailable"); },
+    reviewVaultInvite: async () => { throw new Error("This service is unavailable"); },
+    reviewVaultAccept: async () => { throw new Error("This service is unavailable"); },
+    reviewVaultCancel: async () => { throw new Error("This service is unavailable"); },
+    reviewVaultRemove: async () => { throw new Error("This service is unavailable"); },
+    reviewVaultRelaySetup: async () => { throw new Error("This service is unavailable"); },
+    reviewVaultRelayTransfer: async () => { throw new Error("This service is unavailable"); },
+    executeVaultAction: async () => { throw new Error("This service is unavailable"); },
   };
 }
 
-type ViewName = "overview" | "nfts" | "contacts" | "send-card" | "receive-card" | "vault" | "send-vault" | "receive-vault" | "cards" | "checkout" | "hardware" | "security" | "settings";
+type ViewName = "overview" | "nfts" | "contacts" | "send-card" | "receive-card" | "cards" | "checkout" | "hardware" | "security" | "settings";
 let account: AccountStatus = { exists: false, installed: false, cardConnected: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, security: { supported: false, state: "disconnected", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false };
 const unavailableChain = (chain: "ethereum" | "bitcoin"): ChainAccountStatus => ({ chain, installed: false, initialized: false, address: null, publicKey: null, reader: "", profile: "none", credentialSalt: null, authCounter: null, security: { supported: false, state: "unavailable", triesRemaining: null, retryLimit: null, recoverySupported: false, recoveryTriesRemaining: null, recoveryRetryLimit: null }, unlocked: false });
 let chainAccounts: Record<"ethereum" | "bitcoin", ChainAccountStatus> = { ethereum: unavailableChain("ethereum"), bitcoin: unavailableChain("bitcoin") };
@@ -93,15 +95,6 @@ let checkingCard = false;
 let selectedAsset: AssetSelector = "ipi";
 let balanceAmount: string | null = null;
 let lastNetwork: NetworkStatus | null = null;
-let pendingVaultAction: { fingerprint: string; review: VaultReview } | null = null;
-let vaultConfiguration: VaultConfiguration = { available: false, codeId: null, chainId: "ipi-testnet-1", relayAvailable: false, relayCodeId: null, relayCount: 5 };
-let vaultAddress = localStorage.getItem("ipi-card-vault-address");
-let vaultRelayAddresses: string[] = [];
-let vaultStatus: VaultStatus | null = null;
-let vaultError = "";
-let vaultRequest: symbol | null = null;
-let lastVaultRefresh = 0;
-let lastVaultCardAddress: string | null = null;
 let balanceRequest: symbol | null = null;
 let balanceStale = false;
 let chainBalanceRequest: symbol | null = null;
@@ -112,56 +105,36 @@ const BALANCE_REFRESH_INTERVAL_MS = 5_000;
 const CARD_RECOVERY_INTERVAL_MS = 3_000;
 const REVIEW_EXECUTION_MARGIN_MS = 5_000;
 
-function relayStorageKey(address: string): string {
-  return `ipi-payment-relays:${address}`;
-}
-
-function loadRelayAddresses(address: string | null): string[] {
-  if (!address) return [];
-  try {
-    const parsed = JSON.parse(localStorage.getItem(relayStorageKey(address)) ?? "[]");
-    return Array.isArray(parsed) && parsed.every((value) => typeof value === "string") ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-vaultRelayAddresses = loadRelayAddresses(vaultAddress);
-
-const links = Object.freeze({
-  explorer: "https://scan.ipi.io/",
-  faucet: "https://faucet-testnet.ipi.io/",
-  status: "https://status-testnet.ipi.io/",
-  webWallet: "https://wallet.ipi.io/",
-});
-
 const viewCopy: Record<ViewName, { title: string; description: string }> = {
   overview: { title: "Your wallet", description: "Assets authorized by your IPI Card." },
-  nfts: { title: "My NFTs", description: "Digital collectibles owned by your IPI address on IPI R1 Finance." },
+  nfts: { title: "My NFTs", description: `Digital collectibles owned by your IPI address on ${IPI_NETWORK_NAME}.` },
   "send-card": { title: "Send from card", description: "Choose an asset, then review the recipient and network fee before signing." },
   "receive-card": { title: "Receive on card", description: "The public addresses derived from the active physical card." },
-  vault: { title: "Vault", description: "The shared account is shown only while the IPI Card is unlocked." },
-  "send-vault": { title: "Send from vault", description: "Pay on IPI Testnet through the vault's five transparent payment relays." },
-  "receive-vault": { title: "Receive on vault", description: "Fund the shared CosmWasm account directly on IPI Testnet." },
-  cards: { title: "Cards", description: "Active equal cards and invitations for this vault." },
+  cards: { title: "Cards", description: "Active cards and invitations for this wallet." },
   contacts: { title: "Contacts", description: "Save recipients for this card. Check the full destination before each signature." },
-  checkout: { title: "Pay by QR", description: "Review an IPI Testnet transfer or verify a Checkout V2 request before you sign." },
+  checkout: { title: "Pay by QR", description: `Read a transfer request for ${IPI_NETWORK_NAME} and check its details before signing.` },
   hardware: { title: "IPI Card", description: "Three card profiles protect your accounts across networks." },
   security: { title: "Security", description: "Unlock the card or change its password-protected credential." },
   settings: { title: "Settings", description: "Network, privacy and developer options." },
 };
 
-const navItems: Array<{ id: ViewName; label: string }> = [
+const shared = window.ipiDesktop.shared;
+if (shared) Object.assign(viewCopy, sharedCopy);
+const navItems: Array<{ id: ViewName; label: string }> = shared ? [
+  { id: "overview", label: "Overview" },
+  { id: "send-card", label: "Send" },
+  { id: "receive-card", label: "Receive" },
+  { id: "nfts", label: "My NFTs" },
+  { id: "cards", label: "Cards" },
+  { id: "hardware", label: "IPI Card" },
+  { id: "security", label: "Security" },
+] : [
   { id: "overview", label: "Overview" },
   { id: "nfts", label: "My NFTs" },
   { id: "send-card", label: "Send from card" },
   { id: "receive-card", label: "Receive on card" },
-  { id: "vault", label: "Vault" },
-  { id: "send-vault", label: "Send from vault" },
-  { id: "receive-vault", label: "Receive on vault" },
-  { id: "cards", label: "Cards" },
   { id: "contacts", label: "Contacts" },
-  { id: "checkout", label: "QR & Checkout" },
+  { id: "checkout", label: "Pay by QR" },
   { id: "hardware", label: "IPI Card" },
   { id: "security", label: "Security" },
   { id: "settings", label: "Settings" },
@@ -176,18 +149,17 @@ app.innerHTML = `
     <aside class="sidebar">
       <nav aria-label="Wallet">
         ${navItems.map(({id, label}) => `
-          ${["vault", "contacts", "hardware"].includes(id) ? '<hr>' : ""}
+          ${["contacts", "hardware"].includes(id) ? '<hr>' : ""}
           <button class="nav-item${id === "overview" ? " active" : ""}" data-view="${id}">${icon(id)}${label}</button>`).join("")}
       </nav>
       <footer>
-        <div class="network-card">
+        ${shared ? `<div class="network-card">
+          <div>${icon("vault")} ${IPI_NETWORK_NAME}</div>
+          <small>Shared wallet · V2</small>
+        </div>` : `<div class="network-card">
           <div><i class="live-dot" id="network-dot"></i><span id="network-label">Checking network</span></div>
-          <small>IPI Testnet · EVM 42424</small>
-        </div>
-        <div class="sidebar-links">
-          <button data-external="status">Status ${icon("external")}</button>
-          <button data-external="webWallet">Web Wallet ${icon("external")}</button>
-        </div>
+          <small>${IPI_NETWORK_NAME}</small>
+        </div>`}
         <button id="logout" type="button" hidden>${icon("send-vault")} Log out</button>
       </footer>
     </aside>
@@ -207,22 +179,10 @@ app.innerHTML = `
 bindWindowBar();
 const viewRoot = document.querySelector<HTMLDivElement>("#view-root")!;
 const formatHeight = (height: number | null) => height === null ? "Unavailable" : height.toLocaleString("en-US");
-const formatUsd = (amount: string): string => {
-  const baseUnits = BigInt(amount);
-  const basePerIpi = 10n ** 18n;
-  const cents = (baseUnits * 200n + basePerIpi / 2n) / basePerIpi;
-  const dollars = cents / 100n;
-  return `$${dollars.toLocaleString("en-US")}.${(cents % 100n).toString().padStart(2, "0")} USD`;
-};
-
-function activeMemberVault(): VaultStatus | null {
-  return vaultStatus?.currentMember ? vaultStatus : null;
-}
-
 function assetDetails(asset: AssetSelector = selectedAsset) {
   if (asset === "ipi") {
     return {
-    asset, symbol: "IPI", name: "IPI", network: "IPI Public Testnet · Personal card", chain: "ipi-testnet-1",
+    asset, symbol: "IPI", name: "IPI", network: `${IPI_NETWORK_NAME} · Personal card`, chain: IPI_CHAIN_ID,
     initialized: account.exists, installed: account.installed, address: account.address,
     balance: balanceAmount, formattedBalance: account.exists && balanceAmount !== null ? formatIpi(balanceAmount) : "— IPI",
     profile: account.profile, credentialSalt: account.credentialSalt, security: account.security, unlocked: account.unlocked,
@@ -290,75 +250,10 @@ function assetRow(asset: AssetSelector): string {
   const selected = selectedAsset === asset;
   return `<button class="asset-row${selected ? " selected" : ""}" data-asset="${asset}" aria-pressed="${selected}">
     ${assetIcon(asset)}
-    <div><strong>${details.name}</strong><small>${asset === "ipi" ? "IPI Public Testnet" : details.network}</small></div>
+    <div><strong>${details.name}</strong><small>${asset === "ipi" ? IPI_NETWORK_NAME : details.network}</small></div>
     <div><strong id="asset-balance-${asset}">${escapeHtml(details.formattedBalance)}</strong>
     <small>${details.initialized ? escapeHtml(shortAddress(details.address)) : details.installed ? "Ready to initialize" : account.cardConnected ? "Applet unavailable" : "Card disconnected"}</small></div>
   </button>`;
-}
-
-function vaultMemberRows(status: VaultStatus): string {
-  const rows = status.members.map((member) => {
-    const active = member.address === account.address;
-    const action = status.currentMember && status.memberCount > 1
-      ? `<button class="text-button danger" type="button" data-vault-remove="${escapeHtml(member.address)}" ${account.cardConnected ? "" : "disabled"}>${active ? "Remove this card" : "Remove"}</button>`
-      : '<span class="tag green">ACTIVE</span>';
-    return `<div class="setting-row"><div><strong>${escapeHtml(shortAddress(member.address))}${active ? " · this card" : ""}</strong><span>Signing controller only · equal 1-of-${escapeHtml(status.memberCount)} authority<br>Use the shared address to receive IPI</span></div>${action}</div>`;
-  }).join("");
-  return rows || notice("No cards returned", "Refresh the vault state before continuing.");
-}
-
-function vaultInvitationRows(status: VaultStatus): string {
-  if (status.invitations.length === 0) return "";
-  const rows = status.invitations.map((invitation) => {
-    const action = status.currentMember
-      ? `<button class="text-button danger" type="button" data-vault-cancel="${escapeHtml(invitation.address)}" ${account.cardConnected ? "" : "disabled"}>Cancel</button>`
-      : '<span class="tag">PENDING</span>';
-    return `<div class="setting-row"><div><strong>${escapeHtml(shortAddress(invitation.address))}</strong><span>${escapeHtml(invitation.address)}<br>Waiting for this card to accept</span></div>${action}</div>`;
-  }).join("");
-  return `<h3>Pending invitations</h3>${rows}`;
-}
-
-function vaultUnlockNotice(): string {
-  return `<div class="form-panel settings">${notice("Vault locked", "Open Security and enter the IPI Card Password. The vault address and balance remain hidden until this session is unlocked.")}<button class="button primary" type="button" data-go-security>Open Security</button></div>`;
-}
-
-function renderVaultView(): string {
-  if (!account.exists || !account.address) {
-    return notice("Insert an initialized IPI Card", "A card-derived IPI address is required to create or open a shared account.");
-  }
-  if (!account.unlocked) return vaultUnlockNotice();
-  if (!vaultConfiguration.available) {
-    return `${notice("Card Vault code is not deployed yet", "Build and store the audited CosmWasm contract, then configure its immutable on-chain code ID.")}<div class="form-panel settings"><h3>Contract verification</h3><p>The wallet accepts only immutable vault contracts matching the configured code ID.</p></div>`;
-  }
-  if (!vaultAddress) {
-    return `<div class="section-grid"><form class="form-panel" id="vault-create-form"><h3>Create a shared IPI account</h3><p>This card becomes the first equal member. Adding another card later never creates card numbers or privileged roles.</p><div class="review" id="vault-review"><span>Contract code</span><strong>${escapeHtml(vaultConfiguration.codeId)}</strong><span>Upgrade administrator</span><strong>None · immutable</strong></div><div class="dialog-error" id="vault-error"></div><button class="button primary wide" id="vault-create-submit" ${account.cardConnected ? "" : "disabled"}>${account.cardConnected ? "Review vault creation" : "Insert or tap card to continue"}</button></form><form class="form-panel" id="vault-connect-form"><h3>Open an existing vault</h3><p>Use this on an invited card. The wallet verifies the contract code and its on-chain invitation.</p><label>Vault address<input id="vault-connect-address" autocomplete="off" spellcheck="false" placeholder="ipi1…" required></label><div class="dialog-error" id="vault-connect-error"></div><button class="button secondary wide">Verify and open</button></form></div>`;
-  }
-  if (!vaultStatus) {
-    return `<div class="form-panel settings">${notice("Unable to open this vault", vaultError || "Vault state is loading.")}<button class="button secondary" id="vault-disconnect">Forget this vault address</button></div>`;
-  }
-  const role = vaultStatus.currentMember ? "ACTIVE CARD" : vaultStatus.currentInvitation ? "INVITED CARD" : "NOT AUTHORIZED";
-  return `<div class="portfolio-card"><div class="portfolio-top"><div><span class="kicker">SHARED IPI BALANCE</span><div class="portfolio-value" id="vault-balance">${escapeHtml(formatIpi(vaultStatus.balance))}</div><small>${escapeHtml(vaultStatus.memberCount)} equal active ${vaultStatus.memberCount === 1 ? "card" : "cards"} · any one can authorize</small></div><span class="tag green">${role}</span></div><div class="portfolio-account"><div><span>Vault account address</span><code>${escapeHtml(vaultStatus.contractAddress)}</code></div><button class="text-button" id="vault-copy-address">Copy</button></div></div>`;
-}
-
-function renderCardsView(): string {
-  if (!account.exists || !account.address) {
-    return notice("Insert an initialized IPI Card", "An initialized card is required to manage vault membership.");
-  }
-  if (!account.unlocked) return vaultUnlockNotice();
-  if (!vaultAddress) {
-    return `<div class="form-panel settings">${notice("No vault is open", "Create or open the shared account in the Vault tab first.")}<button class="button primary" type="button" data-go-vault>Open Vault</button></div>`;
-  }
-  if (!vaultStatus) {
-    return `<div class="form-panel settings">${notice("Unable to load vault membership", vaultError || "Vault state is loading.")}<button class="button secondary" id="vault-disconnect">Forget locally</button></div>`;
-  }
-  const status = vaultStatus;
-  const invitationPanel = status.currentInvitation && !status.currentMember
-    ? `<div class="form-panel"><h3>Accept invitation</h3><p>This physical card was invited to the vault. After acceptance it behaves exactly like every existing card.</p><div class="review" id="vault-review"><span>Authority after acceptance</span><strong>Full 1-of-${escapeHtml(status.memberCount + 1)}</strong></div><div class="dialog-error" id="vault-error"></div><button class="button primary wide" id="vault-accept" ${account.cardConnected ? "" : "disabled"}>${account.cardConnected ? "Review acceptance" : "Insert or tap card to continue"}</button></div>`
-    : "";
-  const managementPanel = status.currentMember
-    ? `<form class="form-panel" id="vault-invite-form"><h3>Add another equal card</h3><p>The new card becomes active only after signing its own acceptance. It receives no number or special role.</p><label>New card IPI controller address<input id="vault-invite-address" autocomplete="off" spellcheck="false" placeholder="ipi1…" required></label><div class="review" id="vault-review"><span>Result</span><strong>New full 1-of-N member after acceptance</strong></div><div class="dialog-error" id="vault-error"></div><button class="button primary wide" id="vault-invite-submit" ${account.cardConnected ? "" : "disabled"}>${account.cardConnected ? "Review invitation" : "Insert or tap card to continue"}</button></form>`
-    : `${notice("This card is not authorized", "It has neither active membership nor a valid invitation for this shared account.")}`;
-  return `<div class="section-grid"><div class="form-panel settings"><h3>Active cards</h3>${vaultMemberRows(status)}${vaultInvitationRows(status)}${status.memberCount > status.members.length ? `<p>Showing the first ${escapeHtml(status.members.length)} cards. Membership itself has no fixed contract limit.</p>` : ""}</div><div>${invitationPanel || managementPanel}</div></div>`;
 }
 
 const openSend: OpenSend = (asset, recipient, amount) => {
@@ -373,7 +268,7 @@ const openSend: OpenSend = (asset, recipient, amount) => {
   input.focus();
 };
 
-function renderView(view: ViewName, latest?: CardTransfer): void {
+function renderView(view: ViewName, latest?: CardTransfer, imports?: "personal" | "personalPhysical"): void {
   if (document.querySelector('#contacts-view[data-storage="card"]')) void window.ipiDesktop.cardContacts?.lock();
   const copy = viewCopy[view];
   const content = document.querySelector<HTMLElement>(".content")!;
@@ -391,6 +286,12 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
   // A new PC/SC event invalidates every address, including QR and copy actions.
   if (checkingCard) return;
 
+  if (shared && view !== "hardware" && view !== "security") {
+    bindShared(viewRoot, shared, view, account, (target, source) => renderView(target, undefined, source),
+      () => { account = { ...account, unlocked: false }; }, imports);
+    return;
+  }
+
   if (view === "overview") {
     const active = assetDetails();
     const ready = active.initialized && active.address;
@@ -405,7 +306,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
         <div class="portfolio-top">
           <label class="asset-picker"><span class="sr-only">Select asset</span>
             <select id="asset-select">
-              <option value="ipi" ${selectedAsset === "ipi" ? "selected" : ""}>IPI · Testnet</option>
+              <option value="ipi" ${selectedAsset === "ipi" ? "selected" : ""}>${IPI_NETWORK_NAME}</option>
               <option value="ethereum" ${selectedAsset === "ethereum" ? "selected" : ""}>ETH · Mainnet</option>
               <option value="bitcoin" ${selectedAsset === "bitcoin" ? "selected" : ""}>BTC · Mainnet</option>
             </select>
@@ -413,7 +314,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
           ${ready ? `
             <div class="portfolio-value" id="wallet-balance">${escapeHtml(active.formattedBalance)}</div>
             ${selectedAsset === "ipi"
-              ? `<div class="valuation"><strong id="wallet-balance-usd">${escapeHtml(balanceCaption())}</strong><small>Testnet rate · 1 IPI = $2.00 USD</small></div>`
+              ? `<div class="valuation"><strong id="wallet-balance-caption">${escapeHtml(balanceCaption())}</strong></div>`
               : "<small>No fiat valuation for this asset</small>"}
           ` : `<h2>${!account.cardConnected ? "Connect your IPI Card" : canInitialize ? "Set up your card" : "Check your card"}</h2>
             <p>${!account.cardConnected ? "Insert or tap your card to see your balance and wallet address."
@@ -452,9 +353,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
           <div><span>Chain</span><strong>${escapeHtml(active.chain)}</strong></div>
           <div><span>Custody</span><strong>Dedicated card applet</strong></div>
           ${selectedAsset === "ipi" ? `
-            <div><span>Latest block</span><strong id="cosmos-height">${formatHeight(lastNetwork?.cosmos.height ?? null)}</strong></div>
-            <div><span>EVM head</span><strong id="evm-height">${formatHeight(lastNetwork?.evm.height ?? null)}</strong></div>
-            <button class="text-button" data-external="explorer">Open explorer ${icon("external")}</button>` : ""}
+            <div><span>Latest block</span><strong id="cosmos-height">${formatHeight(lastNetwork?.cosmos.height ?? null)}</strong></div>` : ""}
         </section>
         <section id="account-editor" hidden></section>
       </div>
@@ -482,36 +381,19 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
   } else if (view === "receive-card") {
     const active = assetDetails();
     const mainnetWarning = selectedAsset === "ipi" ? "" : notice("Real network — real funds", "Use only the selected network. Check the complete address before transferring funds.");
-    viewRoot.innerHTML = `${assetSwitcher(selectedAsset)}${mainnetWarning}${active.initialized && active.address ? `<div class="receive-card"><span class="tag">${active.symbol} · ${active.network.toUpperCase()}</span><div class="qr-frame"><canvas id="receive-qr" role="img" aria-label="QR code containing this ${active.symbol} address"></canvas></div><code id="receive-address"></code><p id="qr-caption">Scan to receive ${active.symbol}. The QR contains only this card's address.</p>
+    viewRoot.innerHTML = `${assetSwitcher(selectedAsset)}${mainnetWarning}${active.initialized && active.address ? `<div class="receive-card"><span class="tag">${active.symbol} · ${active.network.toUpperCase()}</span><div class="qr-frame"><canvas id="receive-qr" role="img" aria-label="QR code containing this ${active.symbol} address"></canvas></div><code id="receive-address"></code><p id="qr-caption">Scan to receive ${active.symbol}${selectedAsset === "ipi" ? ` on ${IPI_NETWORK_NAME}` : ""}.</p>
       ${selectedAsset === "ipi" ? '<form id="request-amount"><label>Request an amount in IPI<input name="amount" inputmode="decimal" autocomplete="off" placeholder="Optional" maxlength="40"></label><button class="button secondary">Update QR</button><div role="alert"></div></form>' : ""}<p>${escapeHtml(`Its private key was generated and remains inside the dedicated ${active.symbol} applet.`)}</p><button class="button secondary" id="copy-address">Copy address</button></div>` : `${notice(`${active.symbol} address is not ready`, allWalletAppletsInstalled() ? "Initialize the complete card with one shared password for IPI, ETH and BTC." : "Insert a fully provisioned IPI Card.")}<div class="empty-state"><div class="qr-placeholder">▦</div><h3>No ${active.symbol} address yet</h3><p>Initialization is one-way and private keys cannot be exported.</p><button class="button primary" id="receive-create" ${allWalletAppletsInstalled() ? "" : "disabled"}>Initialize entire card</button></div>`}`;
-  } else if (view === "vault") {
-    viewRoot.innerHTML = `${signingCardNotice()}${renderVaultView()}`;
-  } else if (view === "send-vault") {
-    if (!account.exists) viewRoot.innerHTML = notice("Insert an initialized IPI Card", "The vault requires an active card session.");
-    else if (!account.unlocked) viewRoot.innerHTML = vaultUnlockNotice();
-    else if (!vaultStatus?.currentMember) viewRoot.innerHTML = `<div class="form-panel settings">${notice("No active vault membership", "Open a vault or accept its invitation before sending shared funds.")}<button class="button primary" type="button" data-go-cards>Open Cards</button></div>`;
-    else if (!vaultConfiguration.relayAvailable) viewRoot.innerHTML = notice("Payment Relay code is not deployed", "The server must store the audited payment-relay Wasm and configure IPI_PAYMENT_RELAY_CODE_ID before this feature can be used.");
-    else if (vaultRelayAddresses.length !== vaultConfiguration.relayCount) viewRoot.innerHTML = `${notice("Create the vault payment route once", "Five immutable contracts will be bound to this vault. The active card pays the one-time instantiate fee.")}<div class="section-grid"><form class="form-panel" id="relay-setup-form"><h3>Create five payment relays</h3><p>Every payment uses all five relays in a fresh random order. Their route remains public and auditable on-chain.</p><div class="review" id="vault-review"><span>Relay code</span><strong>${escapeHtml(vaultConfiguration.relayCodeId)}</strong><span>Administrator</span><strong>None · immutable</strong><span>Maximum setup fee</span><strong>0.0075 IPI · active card</strong></div><div class="dialog-error" id="vault-error"></div><button class="button primary wide" id="relay-setup-submit" ${account.cardConnected ? "" : "disabled"}>Review relay setup</button></form><form class="form-panel" id="relay-connect-form"><h3>Connect an existing relay set</h3><p>Paste the five addresses if this vault was configured on another computer. Every contract and slot is verified on-chain.</p><label>Five relay addresses<textarea id="relay-connect-addresses" rows="7" spellcheck="false" placeholder="ipi1…&#10;ipi1…&#10;ipi1…&#10;ipi1…&#10;ipi1…" required></textarea></label><div class="dialog-error" id="relay-connect-error"></div><button class="button secondary wide">Verify relay set</button></form></div>`;
-    else viewRoot.innerHTML = `${signingCardNotice()}${notice("Transparent receiver-balance privacy", "The recipient sees the final relay as the immediate bank sender. The vault, card controller and all five randomized hops remain publicly traceable in the same atomic transaction.")}<form class="form-panel" id="send-form" data-send-source="vault"><label>Recipient address<input id="send-recipient" autocomplete="off" spellcheck="false" placeholder="ipi1…" required></label><label>Amount<div class="amount-input"><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required><span>IPI</span></div></label><div class="review" id="send-review"><span>Source</span><strong>Unlocked vault · ${escapeHtml(formatIpi(vaultStatus.balance))}</strong><span>Route</span><strong>5 / 5 relays · new random order</strong><span>Maximum fixed fee</span><strong>0.0075 IPI</strong></div><div class="dialog-error" id="send-error"></div><button class="button primary wide" id="send-submit" ${account.cardConnected ? "" : "disabled"}>${account.cardConnected ? "Review vault payment" : "Insert or tap card to continue"}</button></form>`;
-  } else if (view === "receive-vault") {
-    if (!account.exists) viewRoot.innerHTML = notice("Insert an initialized IPI Card", "The vault requires an active card session.");
-    else if (!account.unlocked) viewRoot.innerHTML = vaultUnlockNotice();
-    else if (!vaultStatus?.currentMember) viewRoot.innerHTML = notice("No active vault membership", "Open a vault or accept its invitation first.");
-    else viewRoot.innerHTML = `<div class="receive-card"><span class="tag">IPI · SHARED VAULT</span><div class="qr-frame"><canvas id="receive-qr" role="img" aria-label="QR code containing the shared vault address"></canvas></div><code id="receive-address"></code><p>Send IPI directly to the shared vault account shown above.</p><p>Every active equal card can authorize spending from this account.</p><button class="button secondary" id="copy-address">Copy vault address</button></div>`;
-  } else if (view === "cards") {
-    viewRoot.innerHTML = `${signingCardNotice()}${renderCardsView()}`;
   } else if (view === "contacts") {
     viewRoot.innerHTML = account.address ? contactsView : notice("Connect an IPI Card", "Contacts are stored separately for each IPI address.");
     if (account.address) void bindContacts(account, openSend);
   } else if (view === "checkout") {
-    viewRoot.innerHTML = account.address ? checkoutView : notice("Connect an IPI Card", "Checkout requests are verified against your IPI address.");
-    if (account.address) bindCheckout(account, openSend, () => renderView("checkout"), () => {
-      account = { ...account, unlocked: false };
-      void refreshBalance(true);
-    });
+    const ready = account.cardConnected && account.address;
+    viewRoot.innerHTML = ready ? requestView : notice("Connect an IPI Card", "Insert an initialized IPI Card to read a transfer request.");
+    if (ready) bindIpiRequest(viewRoot, openSend);
   } else if (view === "hardware") {
     const readyKeys = [account.exists, chainAccounts.ethereum.initialized, chainAccounts.bitcoin.initialized].filter(Boolean).length;
-    const ipiAppletState = account.exists && !account.cardConnected ? "Session active · card removed" : account.exists ? "Initialized · Testnet" : account.installed ? "Factory state · Testnet" : account.cardConnected ? "Not installed" : "Unavailable";
+    const network = IPI_NETWORK_NAME;
+    const ipiAppletState = account.exists && !account.cardConnected ? "Session active · card removed" : account.exists ? `Initialized · ${network}` : account.installed ? `Factory state · ${network}` : account.cardConnected ? "Not installed" : "Unavailable";
     const allInstalled = account.installed && chainAccounts.ethereum.installed && chainAccounts.bitcoin.installed;
     viewRoot.innerHTML = `${signingCardNotice()}<div class="hardware-card"><div class="physical-card">${cardTraces("ipi")}<span class="contact-chip" aria-hidden="true"></span><strong>I PROVE IT</strong><small>CARD-ONLY WALLET</small></div><div><span class="tag">${account.exists && !account.cardConnected ? "VIEW-ONLY SESSION" : "SEPARATE CARD PROFILES"}</span><h2>One card.<br>Three isolated keys.</h2><p>The IPI profile has its own key. The Ethereum key controls EVM, Cosmos SDK, XRP, TRX, LTC and DASH accounts. The Bitcoin key also controls DOGE. Each key stays in a separate applet on the card.</p><dl><div><dt>Reader</dt><dd>${escapeHtml(account.cardConnected ? account.reader : "Card removed")}</dd></div><div><dt>IPI applet</dt><dd>${ipiAppletState}</dd></div><div><dt>Ethereum applet</dt><dd>${chainAccounts.ethereum.initialized ? "Initialized · Mainnet" : chainAccounts.ethereum.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Bitcoin applet</dt><dd>${chainAccounts.bitcoin.initialized ? "Initialized · Mainnet" : chainAccounts.bitcoin.installed ? "Factory state · Mainnet" : "Unavailable"}</dd></div><div><dt>Keys ready</dt><dd>${readyKeys} / 3</dd></div><div><dt>Signing</dt><dd>${account.cardConnected ? "Physical card available" : "Blocked until card returns"}</dd></div><div><dt>Private keys</dt><dd>Card only · no backup</dd></div></dl>${allInstalled && readyKeys < 3 && account.cardConnected ? `<button class="button primary wide" id="initialize-all">Initialize card · create ${3 - readyKeys} remaining ${3 - readyKeys === 1 ? "key" : "keys"}</button>` : ""}</div></div>`;
   } else if (view === "security") {
@@ -525,25 +407,23 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
     else if (blockedProfiles.length > 0) viewRoot.innerHTML = `${notice("CARD BLOCKED", "Normal unlock is disabled. Enter the Recovery Password to set one new Card Password for every initialized profile; all addresses and private keys remain unchanged.")}<div class="form-panel settings">${statusRows}<h3>Recover card access</h3><form id="recovery-form"><label>Recovery Password<input id="recovery-password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required autofocus></label><label>New Card Password<input id="recovery-new-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat new Card Password<input id="recovery-new-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="dialog-error" id="security-error"></div><button class="button primary wide">Recover all card profiles</button></form></div>`;
     else viewRoot.innerHTML = `${securityToast ? `<div class="security-toast" role="status"><span>${icon("check")}</span>${escapeHtml(securityToast)}</div>` : ""}<div class="form-panel settings"><h3>Card access</h3>${statusRows}<div id="security-access"></div><h3>Change the Card Password</h3><p>One password protects every initialized IPI, ETH and BTC profile.</p><form id="change-password-form"><label>Current Card Password<input id="current-password" type="password" minlength="10" maxlength="128" autocomplete="current-password" required></label><label>New Card Password<input id="new-password" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><label>Repeat new Card Password<input id="new-password-repeat" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label><div class="dialog-error" id="security-error"></div><button class="button primary wide">Change password on all profiles</button></form></div>`;
   } else {
-    viewRoot.innerHTML = `<div class="form-panel settings"><h3>Networks</h3><div class="setting-row"><div><strong>IPI Public Testnet</strong><span>Cosmos ipi-testnet-1 · EVM 42424</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Ethereum Mainnet</strong><span>Chain ID 1 · Native ETH</span></div><span class="tag green">ACTIVE</span></div><div class="setting-row"><div><strong>Bitcoin Mainnet</strong><span>Native SegWit · P2WPKH</span></div><span class="tag green">ACTIVE</span></div><h3>Security mode</h3><div class="setting-row"><div><strong>Fail closed</strong><span>Unavailable or unverified operations cannot be signed.</span></div><span class="tag green">ACTIVE</span></div><h3>Developer</h3><div class="setting-row"><div><strong>Endpoint details</strong><span>Ethereum and Bitcoin endpoints can be configured at launch.</span></div><button class="text-button" data-external="webWallet">View public config ${icon("external")}</button></div></div>`;
+    viewRoot.innerHTML = `<div class="form-panel settings"><h3>Networks</h3><div class="setting-row"><div><strong>${IPI_NETWORK_NAME}</strong><span>Cosmos · ${IPI_CHAIN_ID}</span></div><span class="tag">CONFIGURED</span></div><div class="setting-row"><div><strong>Ethereum Mainnet</strong><span>Chain ID 1 · Native ETH</span></div><span class="tag">CONFIGURED</span></div><div class="setting-row"><div><strong>Bitcoin Mainnet</strong><span>Native SegWit · P2WPKH</span></div><span class="tag">CONFIGURED</span></div><h3>Security mode</h3><div class="setting-row"><div><strong>Fail closed</strong><span>Unavailable or unverified operations cannot be signed.</span></div><span class="tag green">ACTIVE</span></div><h3>Developer</h3><div class="setting-row"><div><strong>Endpoint details</strong><span>Ethereum and Bitcoin endpoints can be configured at launch.</span></div></div></div>`;
   }
   bindDynamicActions();
   const value = document.querySelector(".portfolio-value");
   if (value) adjustBalanceSize(value);
   const active = assetDetails();
-  const activeReceiveAddress = view === "receive-vault" && account.unlocked && vaultStatus?.currentMember
-    ? vaultStatus.contractAddress
-    : active.address;
+  const activeReceiveAddress = active.address;
   const receiveAddress = document.querySelector("#receive-address");
   if (receiveAddress) receiveAddress.textContent = activeReceiveAddress;
-  if (activeReceiveAddress) renderReceiveQr(activeReceiveAddress);
+  if (receiveAddress && activeReceiveAddress) renderReceiveQr(selectedAsset === "ipi" ? ipiRequest(activeReceiveAddress) : activeReceiveAddress);
   const request = document.querySelector<HTMLFormElement>("#request-amount");
   if (request && activeReceiveAddress) {
     const input = request.querySelector("input")!;
     const clear = () => {
       request.querySelector("[role=alert]")!.textContent = "";
-      document.querySelector("#qr-caption")!.textContent = "Scan to receive IPI. This code contains only the address.";
-      renderReceiveQr(activeReceiveAddress);
+      document.querySelector("#qr-caption")!.textContent = `Scan to receive IPI on ${IPI_NETWORK_NAME}.`;
+      renderReceiveQr(ipiRequest(activeReceiveAddress));
     };
     input.oninput = clear;
     request.onsubmit = event => {
@@ -553,7 +433,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
       if (!amount) return;
       try {
         renderReceiveQr(ipiRequest(activeReceiveAddress, amount));
-        document.querySelector("#qr-caption")!.textContent = "Requesting " + amount + " IPI on ipi-testnet-1";
+        document.querySelector("#qr-caption")!.textContent = `Requesting ${amount} IPI on ${IPI_NETWORK_NAME}`;
       } catch (error) {
         request.querySelector("[role=alert]")!.textContent = friendlyError(error, "Check the amount.");
       }
@@ -587,26 +467,7 @@ function renderView(view: ViewName, latest?: CardTransfer): void {
   if (account.address) bindIncoming(account.address);
   if (account.address) void bindRecovery(account.address, account.cardConnected);
   if (account.address) void showTransfers(account.address, () => void refreshBalance(true), latest);
-  document.querySelector<HTMLFormElement>("#vault-create-form")?.addEventListener("submit", (event) => void handleVaultCreate(event));
-  document.querySelector<HTMLFormElement>("#vault-connect-form")?.addEventListener("submit", (event) => void handleVaultConnect(event));
-  document.querySelector<HTMLFormElement>("#vault-invite-form")?.addEventListener("submit", (event) => void handleVaultInvite(event));
-  document.querySelector("#vault-accept")?.addEventListener("click", () => void handleVaultAccept());
-  document.querySelectorAll<HTMLButtonElement>("[data-vault-cancel]").forEach((button) => button.addEventListener("click", () => {
-    const target = button.dataset.vaultCancel;
-    if (target) void handleVaultMembershipAction("cancel", target, button);
-  }));
-  document.querySelectorAll<HTMLButtonElement>("[data-vault-remove]").forEach((button) => button.addEventListener("click", () => {
-    const target = button.dataset.vaultRemove;
-    if (target) void handleVaultMembershipAction("remove", target, button);
-  }));
-  document.querySelectorAll("#vault-disconnect").forEach((button) => button.addEventListener("click", forgetVault));
-  const copyVaultButton = document.querySelector<HTMLButtonElement>("#vault-copy-address");
-  copyVaultButton?.addEventListener("click", () => vaultStatus && void copyAddressWithFeedback(vaultStatus.contractAddress, copyVaultButton));
-  document.querySelector<HTMLFormElement>("#relay-setup-form")?.addEventListener("submit", (event) => void handleRelaySetup(event));
-  document.querySelector<HTMLFormElement>("#relay-connect-form")?.addEventListener("submit", (event) => void handleRelayConnect(event));
   document.querySelectorAll("[data-go-security]").forEach((button) => button.addEventListener("click", () => renderView("security")));
-  document.querySelectorAll("[data-go-vault]").forEach((button) => button.addEventListener("click", () => renderView("vault")));
-  document.querySelectorAll("[data-go-cards]").forEach((button) => button.addEventListener("click", () => renderView("cards")));
   renderSecurityAccess();
   document.querySelector<HTMLFormElement>("#change-password-form")?.addEventListener("submit", (event) => void handlePasswordChange(event));
   document.querySelector<HTMLFormElement>("#recovery-form")?.addEventListener("submit", (event) => void handleRecovery(event));
@@ -718,7 +579,7 @@ function cardSendPanel(): string {
     <label>Recipient address<input id="send-recipient" autocomplete="off" spellcheck="false" placeholder="ipi1…" required></label>
     <label>Amount<div class="amount-input"><input id="send-amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required><span>IPI</span></div></label>
     <div class="review" id="send-review" aria-live="polite">
-      <span>Network</span><strong>ipi-testnet-1</strong>
+      <span>Network</span><strong>${IPI_NETWORK_NAME} · ${IPI_CHAIN_ID}</strong>
       <span>Network fee</span><strong>0.0003 IPI</strong>
       <span>Source</span><strong>${escapeHtml(account.address)}</strong>
     </div>
@@ -735,7 +596,6 @@ function cardSendPanel(): string {
 
 // Keep signing authority tied to the exact form and values shown for review.
 function bindSendForm(form: HTMLFormElement): void {
-  const vault = form.dataset.sendSource === "vault";
   const recipientInput = form.querySelector<HTMLInputElement>("#send-recipient")!;
   const amountInput = form.querySelector<HTMLInputElement>("#send-amount")!;
   const submit = form.querySelector<HTMLButtonElement>("#send-submit")!;
@@ -766,48 +626,40 @@ function bindSendForm(form: HTMLFormElement): void {
     if (submit.disabled || !form.isConnected) return;
     const recipient = recipientInput.value.trim();
     const amount = amountInput.value.trim();
-    const fingerprint = JSON.stringify([recipient, amount, ...(vault ? [vaultAddress, ...vaultRelayAddresses] : [])]);
+    const fingerprint = JSON.stringify([IPI_CHAIN_ID, recipient, amount]);
     const currentRevision = revision;
     submit.disabled = true;
     recipientInput.readOnly = amountInput.readOnly = true;
     error.textContent = "";
     try {
-      if (vault && (!vaultAddress || !vaultStatus?.currentMember)) throw new Error("This card is not active in a shared vault");
-      if (vault && vaultRelayAddresses.length !== vaultConfiguration.relayCount) throw new Error("This vault does not have a verified payment relay set");
       if (!pending || pending.fingerprint !== fingerprint || !reviewIsCurrent(pending.expiresAt)) {
         pending = null;
         submit.textContent = "Preparing review…";
-        if (vault) {
-          const review = await window.ipiDesktop.reviewVaultRelayTransfer(vaultAddress!, vaultRelayAddresses, recipient, amount);
-          if (!form.isConnected || revision !== currentRevision) return;
-          pending = { fingerprint, reviewId: review.reviewId, expiresAt: review.expiresAt };
-          reviewBox.innerHTML = `<span>Vault</span><strong>${escapeHtml(review.contractAddress)}</strong><span>Recipient</span><strong>${escapeHtml(review.target)}</strong><span>Amount</span><strong>${escapeHtml(formatIpi(review.amount!))}</strong><span>Network fee</span><strong>${escapeHtml(formatIpi(review.fee))} · ${review.feeGranter ? "vault" : "card controller"}</strong><span>Payment ID</span><strong>${escapeHtml(review.paymentId)}</strong><span>Exact route</span><strong>${(review.route ?? []).map((relay, index) => `${index + 1}. ${escapeHtml(relay)}`).join("<br>")}</strong>`;
-          submit.textContent = "Sign this exact vault payment";
-        } else {
-          const review = await window.ipiDesktop.reviewSend(recipient, amount);
-          if (!form.isConnected || revision !== currentRevision) return;
-          pending = { fingerprint, reviewId: review.reviewId, expiresAt: review.expiresAt };
-          reviewBox.innerHTML = `<span>From</span><strong>${escapeHtml(review.sender)}</strong>
-            <span>Recipient</span><strong>${escapeHtml(review.recipient)}</strong>
-            <span>Amount</span><strong>${escapeHtml(formatIpi(review.amount))}</strong>
-            <span>Network fee</span><strong>${escapeHtml(formatIpi(review.fee))}</strong>
-            <span>Total debit</span><strong>${formatIpi(String(BigInt(review.amount) + BigInt(review.fee)))}</strong>
-            <span>Balance before</span><strong>${escapeHtml(formatIpi(review.balance))}</strong>`;
-          if (review.hasPendingMatch) {
-            error.textContent = "An unconfirmed transfer has the same amount and recipient. Check its status before sending another.";
-          }
-          if (!account.unlocked && inlinePassword) {
-            inlinePassword.parentElement!.hidden = inlinePassword.disabled = false;
-            inlinePassword.required = true;
-          }
-          submit.textContent = !account.unlocked ? "Unlock and sign this transfer"
-            : review.hasPendingMatch ? "Sign another transfer" : "Sign with card and broadcast";
+        const review = await window.ipiDesktop.reviewSend(recipient, amount);
+        if (!form.isConnected || revision !== currentRevision) return;
+        if (review.chainId !== IPI_CHAIN_ID) throw new Error(`The transfer must use ${IPI_NETWORK_NAME}.`);
+        pending = { fingerprint, reviewId: review.reviewId, expiresAt: review.expiresAt };
+        reviewBox.innerHTML = `<span>Network</span><strong>${IPI_NETWORK_NAME} · ${IPI_CHAIN_ID}</strong>
+          <span>From</span><strong>${escapeHtml(review.sender)}</strong>
+          <span>Recipient</span><strong>${escapeHtml(review.recipient)}</strong>
+          <span>Amount</span><strong>${escapeHtml(formatIpi(review.amount))}</strong>
+          <span>Network fee</span><strong>${escapeHtml(formatIpi(review.fee))}</strong>
+          <span>Total debit</span><strong>${formatIpi(String(BigInt(review.amount) + BigInt(review.fee)))}</strong>
+          <span>Balance before</span><strong>${escapeHtml(formatIpi(review.balance))}</strong>`;
+        if (review.hasPendingMatch) {
+          error.textContent = "An unconfirmed transfer has the same amount and recipient. Check its status before sending another.";
         }
+        if (!account.unlocked && inlinePassword) {
+          inlinePassword.parentElement!.hidden = inlinePassword.disabled = false;
+          inlinePassword.required = true;
+        }
+        submit.textContent = !account.unlocked ? "Unlock and sign this transfer"
+          : review.hasPendingMatch ? "Sign another transfer" : "Sign with card and broadcast";
         return;
       }
 
       if (!account.unlocked) {
-        if (vault || !inlinePassword) throw new Error("Unlock the IPI Card in Security before signing");
+        if (!inlinePassword) throw new Error("Unlock the IPI Card in Security before signing");
         const password = inlinePassword.value;
         inlinePassword.value = "";
         const profile = account;
@@ -822,25 +674,16 @@ function bindSendForm(form: HTMLFormElement): void {
       pending = null;
       submit.textContent = "Broadcasting and waiting…";
       account = { ...account, unlocked: false };
-      if (vault) {
-        const result = await window.ipiDesktop.executeVaultAction(reviewId);
-        if (!form.isConnected) return;
-        await refreshVault(true);
-        if (!form.isConnected) return;
-        viewRoot.innerHTML = `<div class="form-panel settings">${notice("Vault payment confirmed", "All five randomized relay hops were verified in the public transaction events.")}<div class="review"><span>Block</span><strong>${escapeHtml(result.height)}</strong><span>Transaction</span><strong>${escapeHtml(result.txHash)}</strong><span>Payment ID</span><strong>${escapeHtml(result.paymentId)}</strong></div><button class="button primary" type="button" data-go-security>Unlock for another vault payment</button></div>`;
-        document.querySelector("[data-go-security]")?.addEventListener("click", () => renderView("security"));
-      } else {
-        const transfer = await window.ipiDesktop.executeSend(reviewId);
-        if (account.address !== transfer.sender) return;
-        if (form.isConnected) renderView("send-card", transfer);
-        else void showTransfers(transfer.sender, () => void refreshBalance(true));
-        void refreshBalance(true);
-      }
+      const transfer = await window.ipiDesktop.executeSend(reviewId);
+      if (account.address !== transfer.sender) return;
+      if (form.isConnected) renderView("send-card", transfer);
+      else void showTransfers(transfer.sender, () => void refreshBalance(true));
+      void refreshBalance(true);
     } catch (cause) {
       if (!form.isConnected) return;
       resetReview();
       error.textContent = friendlyError(cause, "Could not complete the transfer");
-      if (!account.unlocked && !vault && account.address) void showTransfers(account.address, () => void refreshBalance(true));
+      if (!account.unlocked && account.address) void showTransfers(account.address, () => void refreshBalance(true));
       if (!account.unlocked && !form.closest(".send-locked")) {
         submit.textContent = "Open Security";
         submit.type = "button";
@@ -856,29 +699,6 @@ function bindSendForm(form: HTMLFormElement): void {
 
 function reviewIsCurrent(expiresAt: string): boolean {
   return Date.parse(expiresAt) - Date.now() > REVIEW_EXECUTION_MARGIN_MS;
-}
-
-function showVaultReview(review: VaultReview): void {
-  const box = document.querySelector("#vault-review");
-  if (!box) return;
-  const action = review.action === "create" ? "Create immutable vault"
-    : review.action === "invite" ? "Invite full-access card"
-      : review.action === "accept" ? "Accept full-access invitation"
-        : review.action === "cancel" ? "Cancel pending invitation"
-          : review.action === "remove" ? "Remove full-access card"
-            : review.action === "setup-relays" ? "Create five immutable payment relays"
-              : review.action === "relay-transfer" ? "Transfer through five public relays"
-                : "Transfer shared funds";
-  box.innerHTML = `<span>Operation</span><strong>${escapeHtml(action)}</strong><span>Signer card</span><strong>${escapeHtml(review.signer)}</strong>${review.target ? `<span>Target card</span><strong>${escapeHtml(review.target)}</strong>` : ""}<span>Network fee</span><strong>${escapeHtml(formatIpi(review.fee))} · ${review.feeGranter ? "shared wallet" : "card controller"}</strong><span>Expires</span><strong>${escapeHtml(new Date(review.expiresAt).toLocaleTimeString())}</strong>`;
-}
-
-function usableVaultReview(fingerprint: string): VaultReview | null {
-  if (!pendingVaultAction || pendingVaultAction.fingerprint !== fingerprint) return null;
-  if (!reviewIsCurrent(pendingVaultAction.review.expiresAt)) {
-    pendingVaultAction = null;
-    return null;
-  }
-  return pendingVaultAction.review;
 }
 
 async function copyAddressWithFeedback(address: string, button: HTMLButtonElement): Promise<void> {
@@ -898,218 +718,7 @@ async function copyAddressWithFeedback(address: string, button: HTMLButtonElemen
   }, 1_500);
 }
 
-async function finishVaultAction(review: VaultReview): Promise<VaultResult> {
-  const result = await window.ipiDesktop.executeVaultAction(review.reviewId);
-  vaultAddress = result.contractAddress;
-  localStorage.setItem("ipi-card-vault-address", result.contractAddress);
-  if (result.relayAddresses) {
-    vaultRelayAddresses = result.relayAddresses;
-    localStorage.setItem(relayStorageKey(result.contractAddress), JSON.stringify(result.relayAddresses));
-  }
-  pendingVaultAction = null;
-  await refreshVault(true);
-  return result;
-}
-
-async function handleRelaySetup(event: SubmitEvent): Promise<void> {
-  event.preventDefault();
-  if (!vaultAddress) return;
-  const submit = document.querySelector<HTMLButtonElement>("#relay-setup-submit")!;
-  const error = document.querySelector("#vault-error")!;
-  const fingerprint = `setup-relays|${vaultAddress}|${vaultConfiguration.relayCodeId}`;
-  submit.disabled = true;
-  error.textContent = "";
-  try {
-    const reviewToExecute = usableVaultReview(fingerprint);
-    if (!reviewToExecute) {
-      const review = await window.ipiDesktop.reviewVaultRelaySetup(vaultAddress);
-      pendingVaultAction = { fingerprint, review };
-      showVaultReview(review);
-      submit.textContent = "Sign and create five relays";
-    } else {
-      submit.textContent = "Creating and verifying five relays…";
-      const result = await finishVaultAction(reviewToExecute);
-      if (result.relayAddresses?.length !== vaultConfiguration.relayCount) throw new Error("The confirmed relay set is incomplete");
-      account = { ...account, unlocked: false };
-      renderView("send-vault");
-    }
-  } catch (cause) {
-    error.textContent = friendlyError(cause, "Error: Relay setup failed");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function handleRelayConnect(event: SubmitEvent): Promise<void> {
-  event.preventDefault();
-  if (!vaultAddress) return;
-  const input = document.querySelector<HTMLTextAreaElement>("#relay-connect-addresses")!;
-  const error = document.querySelector("#relay-connect-error")!;
-  error.textContent = "";
-  try {
-    const addresses = input.value.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean);
-    const result = await window.ipiDesktop.getVaultRelayPoolStatus(vaultAddress, addresses);
-    vaultRelayAddresses = result.relays;
-    localStorage.setItem(relayStorageKey(result.vault), JSON.stringify(result.relays));
-    renderView("send-vault");
-  } catch (cause) {
-    error.textContent = friendlyError(cause, "Error: Relay verification failed");
-  }
-}
-
-async function handleVaultCreate(event: SubmitEvent): Promise<void> {
-  event.preventDefault();
-  const submit = document.querySelector<HTMLButtonElement>("#vault-create-submit")!;
-  const error = document.querySelector("#vault-error")!;
-  const fingerprint = "create";
-  submit.disabled = true;
-  error.textContent = "";
-  try {
-    const reviewToExecute = usableVaultReview(fingerprint);
-    if (!reviewToExecute) {
-      const review = await window.ipiDesktop.reviewVaultCreate();
-      pendingVaultAction = { fingerprint, review };
-      showVaultReview(review);
-      submit.textContent = "Sign and create shared account";
-    } else {
-      submit.textContent = "Creating and confirming…";
-      await finishVaultAction(reviewToExecute);
-      account = { ...account, unlocked: false };
-      renderView("cards");
-    }
-  } catch (cause) {
-    error.textContent = friendlyError(cause, "Error: Vault creation failed");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function handleVaultConnect(event: SubmitEvent): Promise<void> {
-  event.preventDefault();
-  const input = document.querySelector<HTMLInputElement>("#vault-connect-address")!;
-  const error = document.querySelector("#vault-connect-error")!;
-  const candidate = input.value.trim();
-  error.textContent = "";
-  try {
-    const status = await window.ipiDesktop.getVaultStatus(candidate);
-    if (!status.currentMember && !status.currentInvitation) {
-      throw new Error("This card is neither active nor invited in that vault");
-    }
-    vaultAddress = status.contractAddress;
-    vaultStatus = status;
-    vaultError = "";
-    lastVaultRefresh = Date.now();
-    localStorage.setItem("ipi-card-vault-address", status.contractAddress);
-    vaultRelayAddresses = loadRelayAddresses(status.contractAddress);
-    renderView("cards");
-  } catch (cause) {
-    error.textContent = friendlyError(cause, "Error: Vault verification failed");
-  }
-}
-
-async function handleVaultInvite(event: SubmitEvent): Promise<void> {
-  event.preventDefault();
-  if (!vaultAddress) return;
-  const addressInput = document.querySelector<HTMLInputElement>("#vault-invite-address")!;
-  const submit = document.querySelector<HTMLButtonElement>("#vault-invite-submit")!;
-  const error = document.querySelector("#vault-error")!;
-  const invitedAddress = addressInput.value.trim();
-  const fingerprint = `invite|${vaultAddress}|${invitedAddress}`;
-  submit.disabled = true;
-  error.textContent = "";
-  try {
-    const reviewToExecute = usableVaultReview(fingerprint);
-    if (!reviewToExecute) {
-      const review = await window.ipiDesktop.reviewVaultInvite(vaultAddress, invitedAddress);
-      pendingVaultAction = { fingerprint, review };
-      showVaultReview(review);
-      submit.textContent = "Sign and publish invitation";
-    } else {
-      submit.textContent = "Publishing and confirming…";
-      await finishVaultAction(reviewToExecute);
-      account = { ...account, unlocked: false };
-      renderView("cards");
-    }
-  } catch (cause) {
-    error.textContent = friendlyError(cause, "Error: Invitation failed");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function handleVaultAccept(): Promise<void> {
-  if (!vaultAddress) return;
-  const submit = document.querySelector<HTMLButtonElement>("#vault-accept")!;
-  const error = document.querySelector("#vault-error")!;
-  const fingerprint = `accept|${vaultAddress}|${account.address}`;
-  submit.disabled = true;
-  error.textContent = "";
-  try {
-    const reviewToExecute = usableVaultReview(fingerprint);
-    if (!reviewToExecute) {
-      const review = await window.ipiDesktop.reviewVaultAccept(vaultAddress);
-      pendingVaultAction = { fingerprint, review };
-      showVaultReview(review);
-      submit.textContent = "Sign and join shared account";
-    } else {
-      submit.textContent = "Joining and confirming…";
-      await finishVaultAction(reviewToExecute);
-      account = { ...account, unlocked: false };
-      renderView("cards");
-    }
-  } catch (cause) {
-    error.textContent = friendlyError(cause, "Error: Invitation acceptance failed");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function handleVaultMembershipAction(action: "cancel" | "remove", target: string, submit: HTMLButtonElement): Promise<void> {
-  if (!vaultAddress) return;
-  const error = document.querySelector("#vault-error")!;
-  const fingerprint = `${action}|${vaultAddress}|${target}`;
-  submit.disabled = true;
-  error.textContent = "";
-  try {
-    const reviewToExecute = usableVaultReview(fingerprint);
-    if (!reviewToExecute) {
-      const review = action === "cancel"
-        ? await window.ipiDesktop.reviewVaultCancel(vaultAddress, target)
-        : await window.ipiDesktop.reviewVaultRemove(vaultAddress, target);
-      pendingVaultAction = { fingerprint, review };
-      showVaultReview(review);
-      submit.textContent = action === "cancel" ? "Confirm cancellation" : "Confirm removal";
-    } else {
-      submit.textContent = action === "cancel" ? "Cancelling…" : "Removing…";
-      await finishVaultAction(reviewToExecute);
-      account = { ...account, unlocked: false };
-      renderView("cards");
-    }
-  } catch (cause) {
-    error.textContent = friendlyError(cause, action === "cancel" ? "Error: Invitation cancellation failed" : "Error: Card removal failed");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-function forgetVault(): void {
-  vaultAddress = null;
-  vaultStatus = null;
-  vaultError = "";
-  pendingVaultAction = null;
-  vaultRelayAddresses = [];
-  localStorage.removeItem("ipi-card-vault-address");
-  renderView("vault");
-}
-
-async function openExternal(key: keyof typeof links): Promise<void> {
-  await window.ipiDesktop.openExternal(links[key]);
-}
-
 function bindDynamicActions(): void {
-  document.querySelectorAll<HTMLElement>("[data-external]").forEach((button) => {
-    button.onclick = () => void openExternal(button.dataset.external as keyof typeof links);
-  });
   ["initialize-selected", "receive-create", "initialize-all"].forEach((id) => document.querySelector(`#${id}`)?.addEventListener("click", openAccountDialog));
   document.querySelector("#portfolio-receive")?.addEventListener("click", () => renderView("receive-card"));
   document.querySelector("#portfolio-send")?.addEventListener("click", () => renderView("send-card"));
@@ -1169,10 +778,6 @@ async function refreshAccount(): Promise<void> {
     balanceRequest = null;
     chainBalances.ethereum = chainBalances.bitcoin = null;
     chainBalanceRequest = null;
-    pendingVaultAction = null;
-    vaultStatus = null;
-    vaultRequest = null;
-    lastVaultCardAddress = null;
   }
   account = wallet.account;
   chainAccounts = wallet.chains;
@@ -1188,40 +793,7 @@ async function refreshAccount(): Promise<void> {
     checkingCard = false;
     renderView(currentView());
   }
-  await Promise.all([refreshBalance(), refreshVault(changed), refreshChainBalances()]);
-}
-
-async function refreshVault(force = false): Promise<void> {
-  if (!account.exists || !account.address || !vaultAddress || !vaultConfiguration.available) {
-    vaultStatus = null;
-    vaultError = "";
-    lastVaultCardAddress = account.address;
-    return;
-  }
-  if (checkingCard || vaultRequest) return;
-  if (!force && Date.now() - lastVaultRefresh < 15_000 && account.address === lastVaultCardAddress) return;
-  const request = Symbol();
-  vaultRequest = request;
-  try {
-    const status = await window.ipiDesktop.getVaultStatus(vaultAddress);
-    if (vaultRequest !== request) return;
-    vaultStatus = status;
-    vaultAddress = vaultStatus.contractAddress;
-    vaultError = "";
-    lastVaultRefresh = Date.now();
-    lastVaultCardAddress = account.address;
-    if (account.unlocked) {
-      const vaultBalance = document.querySelector("#vault-balance");
-      if (vaultBalance) { vaultBalance.textContent = formatIpi(vaultStatus.balance); adjustBalanceSize(vaultBalance); }
-    }
-  } catch (cause) {
-    if (vaultRequest !== request) return;
-    vaultStatus = null;
-    vaultError = friendlyError(cause, "Error: Vault unavailable");
-    lastVaultCardAddress = account.address;
-  } finally {
-    if (vaultRequest === request) vaultRequest = null;
-  }
+  if (!shared) await Promise.all([refreshBalance(), refreshChainBalances()]);
 }
 
 function adjustBalanceSize(element: Element): void {
@@ -1230,7 +802,7 @@ function adjustBalanceSize(element: Element): void {
 
 function balanceCaption(): string {
   if (balanceAmount === null) return "Balance unavailable";
-  return balanceStale ? "Last known balance · Refresh unavailable" : formatUsd(balanceAmount);
+  return balanceStale ? "Last known balance · Refresh unavailable" : "Personal card balance";
 }
 
 async function refreshBalance(force = false): Promise<void> {
@@ -1252,10 +824,10 @@ async function refreshBalance(force = false): Promise<void> {
   }
   const formatted = balanceAmount === null ? "— IPI" : formatIpi(balanceAmount);
   const total = selectedAsset === "ipi" ? document.querySelector("#wallet-balance") : null;
-  const totalUsd = selectedAsset === "ipi" ? document.querySelector("#wallet-balance-usd") : null;
+  const caption = selectedAsset === "ipi" ? document.querySelector("#wallet-balance-caption") : null;
   const asset = document.querySelector("#asset-balance-ipi");
   if (total) { total.textContent = formatted; adjustBalanceSize(total); }
-  if (totalUsd) totalUsd.textContent = balanceCaption();
+  if (caption) caption.textContent = balanceCaption();
   if (asset) asset.textContent = formatted;
 }
 
@@ -1338,22 +910,25 @@ async function submitAccountForm(event: SubmitEvent): Promise<void> {
 }
 
 async function refreshNetwork(): Promise<void> {
+  if (shared) return;
   const refresh = document.querySelector<HTMLButtonElement>("#refresh")!;
   refresh.classList.add("spinning");
   try {
     const status = await window.ipiDesktop.getNetworkStatus();
     lastNetwork = status;
-    const online = status.cosmos.online && status.evm.online;
-    document.querySelector("#network-label")!.textContent = online ? "Network operational" : "Network degraded";
+    const online = status.cosmos.online;
+    const label = document.querySelector<HTMLElement>("#network-label")!;
+    label.textContent = online ? "Network operational" : "Network unavailable";
+    label.title = status.cosmos.error ?? "";
     document.querySelector("#network-dot")!.classList.toggle("offline", !online);
     const cosmos = document.querySelector("#cosmos-height");
-    const evm = document.querySelector("#evm-height");
     if (cosmos) cosmos.textContent = formatHeight(status.cosmos.height);
-    if (evm) evm.textContent = formatHeight(status.evm.height);
   } catch {
     lastNetwork = null;
-    document.querySelectorAll("#cosmos-height, #evm-height").forEach(row => row.textContent = "Unavailable");
-    document.querySelector("#network-label")!.textContent = "Network unavailable";
+    document.querySelectorAll("#cosmos-height").forEach(row => row.textContent = "Unavailable");
+    const label = document.querySelector<HTMLElement>("#network-label")!;
+    label.textContent = "Network unavailable";
+    label.title = "";
     document.querySelector("#network-dot")!.classList.add("offline");
   } finally {
     refresh.classList.remove("spinning");
@@ -1362,6 +937,10 @@ async function refreshNetwork(): Promise<void> {
 
 document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((button) => button.addEventListener("click", () => renderView(button.dataset.view as ViewName)));
 document.querySelector("#refresh")!.addEventListener("click", () => {
+  if (shared) {
+    document.querySelector<HTMLElement>(".shared-wallet")?.dispatchEvent(new Event("shared-refresh"));
+    return;
+  }
   document.querySelector<HTMLButtonElement>(".nfts [data-refresh]")?.click();
   void refreshNetwork();
 });
@@ -1387,8 +966,7 @@ window.ipiDesktop.onCardChanged(monitorStopped => {
   if (monitorStopped && (!account.cardConnected || checkingCard)) return;
   const revision = ++cardRevision;
   checkingCard = true;
-  balanceRequest = chainBalanceRequest = vaultRequest = null;
-  pendingVaultAction = null;
+  balanceRequest = chainBalanceRequest = null;
   viewRoot.textContent = "Checking card…";
   const indicator = document.querySelector<HTMLElement>("#card-status")!;
   indicator.dataset.connected = "false";
@@ -1406,13 +984,12 @@ window.ipiDesktop.onCardChanged(monitorStopped => {
       return;
     }
     if (revision !== cardRevision) return;
-    if (["vault", "send-vault", "receive-vault", "cards"].includes(currentView())) renderView(currentView());
     void refreshNetwork();
   }
   cardRefreshTimer = window.setTimeout(checkCard, 500);
 });
 window.addEventListener("blur", () => {
-  for (const input of document.querySelectorAll<HTMLInputElement>('.authorize-payment input[type="password"], #inline-unlock input, #contacts-view input[type="password"]')) input.value = "";
+  for (const input of document.querySelectorAll<HTMLInputElement>('.authorize-payment input[type="password"], #inline-unlock input, #contacts-view input[type="password"], .shared-wallet input[type="password"]')) input.value = "";
 });
 window.ipiDesktop.cardContacts?.onLocked(() => {
   if (checkingCard || currentView() !== "contacts" || !document.querySelector('#contacts-view[data-storage="card"]')) return;
@@ -1428,20 +1005,23 @@ window.ipiDesktop.cardContacts?.onLocked(() => {
 });
 window.ipiDesktop.onSecurityLocked(() => {
   account = { ...account, unlocked: false };
-  pendingVaultAction = null;
   const activeView = currentView();
   if (activeView === "security" && document.querySelector("#security-lock")) renderSecurityAccess();
-  if (["vault", "send-card", "send-vault", "receive-vault", "cards"].includes(activeView) ||
-      (activeView === "overview" && document.querySelector("#mainnet")) ||
-      (activeView === "checkout" && document.querySelector(".authorize-payment"))) renderView(activeView);
+  if (shared) {
+    document.querySelector<HTMLElement>(".shared-wallet")?.dispatchEvent(new Event("shared-lock"));
+    return;
+  }
+  if (activeView === "send-card" || (activeView === "overview" && document.querySelector("#mainnet"))) renderView(activeView);
 });
-vaultConfiguration = await window.ipiDesktop.getVaultConfiguration();
 await refreshAccount();
 void refreshNetwork();
-window.setInterval(() => {
+function refreshShared() {
+  if (document.visibilityState === "visible") document.querySelector(".shared-wallet")?.dispatchEvent(new Event("shared-sync"));
+}
+if (shared) window.setInterval(refreshShared, 30_000);
+else window.setInterval(() => {
   if (document.visibilityState === "visible") {
     void refreshBalance();
-    void refreshVault();
     void refreshChainBalances();
   }
 }, BALANCE_REFRESH_INTERVAL_MS);
@@ -1450,9 +1030,13 @@ window.setInterval(() => {
 }, CARD_RECOVERY_INTERVAL_MS);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
+  if (shared) {
+    if (!account.cardConnected) void recoverCardConnection();
+    refreshShared();
+    return;
+  }
   if (account.cardConnected) {
     void refreshBalance();
-    void refreshVault(true);
     void refreshChainBalances();
   }
   else void recoverCardConnection();

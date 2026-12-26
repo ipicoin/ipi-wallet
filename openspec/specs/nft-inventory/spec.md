@@ -8,12 +8,17 @@ Display an IPI account's IPI Digital token IDs on R1 Finance. The wallet relies 
 
 ### Requirement: Deployment verification before owner lookup
 
-The main process SHALL select a local deployment for the session from an absolute configured path or the source checkout fallback. Packaged builds SHALL require the explicit path. Every page SHALL verify the R1 Finance chain, collection address, code ID, absence of an administrator, downloaded Wasm checksum and IPI Digital name and symbol before disclosing the owner. Requests SHALL use the configured HTTPS origin or `http://127.0.0.1:11317` and reject redirects.
+Source and packaged builds SHALL default to the recorded Finance IPI Digital collection at code ID 2 using the personal REST origin. An explicit absolute manifest path SHALL override the reader. Each page SHALL verify chain ID, collection address, code ID, administrator absence, Wasm checksum and IPID identity before disclosing the owner. Requests SHALL use a trusted HTTPS origin or `http://127.0.0.1:11317` and reject redirects.
 
-#### Scenario: No configured collection
+#### Scenario: No configured override
 
-- **WHEN** the user opens My NFTs without a deployment
-- **THEN** the wallet indicates that viewing is disabled and sends no NFT requests
+- **WHEN** the user opens My NFTs without a manifest override
+- **THEN** the wallet verifies the built-in Finance deployment and reads the active card's inventory
+
+#### Scenario: Explicit manifest is invalid
+
+- **WHEN** the configured manifest cannot be opened or validated
+- **THEN** the reader fails closed without querying the card address
 
 #### Scenario: The reported checksum matches but the downloaded Wasm differs
 

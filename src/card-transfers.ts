@@ -1,3 +1,4 @@
+import { IPI_NETWORK_NAME } from "../electron/ipi-network";
 import type { TransferLookup } from "../electron/transfer-types";
 import { escapeHtml, formatIpi } from "./format";
 
@@ -91,7 +92,7 @@ export function lookupResult({ height, code, match }: TransferLookup): string {
     mismatch: "The indexed details conflict with the signed transfer. Verify the original request before sending again.",
   }[match];
   return `<dl>
-    <dt>IPI Testnet</dt><dd>${escapeHtml(network)}</dd>
+    <dt>${IPI_NETWORK_NAME}</dt><dd>${escapeHtml(network)}</dd>
     <dt>Card review</dt><dd class="${match === "mismatch" ? "mismatch" : ""}">${escapeHtml(review)}</dd>
   </dl>`;
 }
@@ -121,7 +122,7 @@ function bindLookup(form: HTMLFormElement, sender: string, active: () => boolean
     const current = ++revision;
     const valid = () => active() && current === revision;
     button.disabled = true;
-    status.textContent = "Checking IPI Testnet…";
+    status.textContent = `Checking ${IPI_NETWORK_NAME}…`;
     try {
       const result = await window.ipiDesktop.inspectTransfer(sender, hash);
       if (!valid()) return;
@@ -138,14 +139,14 @@ function bindLookup(form: HTMLFormElement, sender: string, active: () => boolean
 
 export const historySection = `<section class="transfer-history" id="transfer-history" aria-labelledby="history-heading">
   <h2 id="history-heading">Recent transfers</h2>
-  <p>Outgoing IPI transfers from this card · IPI Testnet</p>
+  <p>Outgoing IPI transfers from this card · ${IPI_NETWORK_NAME}</p>
   <div data-recovery></div>
   <details id="transfer-lookup"><summary>Look up a transaction by hash</summary>
     <form class="transfer-detail">
       <label>IPI transaction hash<textarea rows="2" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters"></textarea></label>
       <div class="inline-actions"><button class="button secondary">Check hash</button>Read only</div>
       <div role="status" aria-live="polite"></div>
-      <p>For Checkout purchases, open QR &amp; Checkout and select Check settlement. A hash alone cannot verify a purchase.</p>
+      <p>A hash alone cannot verify a purchase.</p>
     </form>
   </details>
   <nav class="inline-actions" data-pages aria-label="Outgoing transfers" hidden>
@@ -154,7 +155,7 @@ export const historySection = `<section class="transfer-history" id="transfer-hi
     <button class="button secondary" type="button" data-older>Older</button>
   </nav>
   <div class="transfer-list" data-outgoing></div>
-  <details id="incoming-payments"><summary>Incoming payments · IPI Testnet</summary>
+  <details id="incoming-payments"><summary>Incoming payments · ${IPI_NETWORK_NAME}</summary>
     <div data-incoming class="transfer-list" aria-live="polite"></div>
   </details>
 </section>`;

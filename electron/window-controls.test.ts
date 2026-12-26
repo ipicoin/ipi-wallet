@@ -14,7 +14,8 @@ const preload = transpileModule(readFileSync(new URL("./preload.cts", import.met
 
 // Connect the real preload to the main handlers without starting Electron or
 // loading the page that starts PC/SC.
-async function desktop() {
+async function desktop(shared = false) {
+  vi.stubEnv("IPI_WALLET_SHARED_DEPLOYMENT", shared ? "/offline/shared.json" : undefined);
   vi.resetModules();
   vi.stubEnv("NODE_ENV", "development");
   const home = mkdtempSync(join(tmpdir(), "wallet-window-"));
@@ -52,6 +53,7 @@ async function desktop() {
   await import("./main.js");
   runInNewContext(preload, {
     exports: {},
+    process: { argv: create.mock.calls[0][0].webPreferences.additionalArguments },
     require(name: string) {
       if (name !== "electron") throw new Error("Unexpected preload dependency");
       return { contextBridge: { exposeInMainWorld }, ipcRenderer };
@@ -59,7 +61,7 @@ async function desktop() {
   });
   expect(exposeInMainWorld.mock.calls[0][0]).toBe("ipiDesktop");
   const controls = exposeInMainWorld.mock.calls[0][1].windowControls;
-  return { window, create, controls, event, contents, frame };
+  return { window, create, controls, event, contents, frame, bridge: exposeInMainWorld.mock.calls[0][1] };
 }
 
 it("keeps a resizable sandboxed wallet and controls only its native window", async () => {
@@ -129,4 +131,14 @@ it("rejects child frames, foreign origins, other windows and calls after close",
   expect(window.minimize).not.toHaveBeenCalled();
   expect(window.maximize).not.toHaveBeenCalled();
   expect(window.close).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("exposes the shared bridge only when launched with the configured profile (%s)", async enabled => {
+  const { bridge } = await desktop(enabled);
+  expect(Boolean(bridge.shared)).toBe(enabled);
+  if (enabled) {
+    expect(Object.isFrozen(bridge.shared)).toBe(true);
+    await expect(bridge.shared.discover("wrong-card")).rejects.toThrow("changed");
+    await expect(bridge.shared.status("wrong-card")).rejects.toThrow("changed");
+  }
 });

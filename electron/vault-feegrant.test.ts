@@ -13,6 +13,11 @@ import { testKeyring } from "./fixtures/keyring.js";
 import { fetchJson } from "./network.js";
 import { coversVaultFee, queryVaultFeeGrant, requireInvitationGrant } from "./vault-feegrant.js";
 
+// V1 is only available to this isolated contract double.
+vi.mock("./config.js", async original => {
+  const config = await original<typeof import("./config.js")>();
+  return { ...config, CARD_VAULT: { ...config.CARD_VAULT, codeId: "82" } };
+});
 vi.mock("./network.js", () => ({ fetchJson: vi.fn() }));
 const request = vi.mocked(fetchJson);
 const vault = bech32.encode("ipi", bech32.toWords(Buffer.alloc(32, 3)));
@@ -150,10 +155,12 @@ async function setupVault(asMember = false) {
       if (!state.sponsorMember) throw new Error("HTTP 404");
       return grant(member, []);
     }
-    if (url === `${ENDPOINTS.comet}/status`) return { result: { node_info: { network: CHAIN.cosmosChainId } } };
-    if (url.includes(`/balances/${signer}/`)) return { balance: { amount: state.cardBalance } };
-    if (url.includes(`/balances/${vault}/`)) return { balance: { amount: state.vaultBalance } };
-    if (url.endsWith(`/accounts/${signer}`)) return { account: { account_number: "17", sequence: "3" } };
+    if (url.endsWith("/node_info")) return { default_node_info: { network: CHAIN.cosmosChainId } };
+    if (url.endsWith("/syncing")) return { syncing: false };
+    if (url.endsWith("/blocks/latest")) return { block: { header: { chain_id: CHAIN.cosmosChainId, height: "105" } } };
+    if (url.includes(`/balances/${signer}/`)) return { balance: { denom: "aipi", amount: state.cardBalance } };
+    if (url.includes(`/balances/${vault}/`)) return { balance: { denom: "aipi", amount: state.vaultBalance } };
+    if (url.endsWith(`/accounts/${signer}`)) return { account: { address: signer, account_number: "17", sequence: "3" } };
     if (url.endsWith(`/contract/${vault}`)) return { address: vault, contract_info: { code_id: CARD_VAULT.codeId } };
     if (url.includes(`/contract/${vault}/smart/`)) {
       const query = JSON.parse(Buffer.from(decodeURIComponent(url.split("/").at(-1)!), "base64").toString());

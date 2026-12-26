@@ -228,9 +228,6 @@ dialog form { position: relative; padding: 34px; }dialog h2 { margin: 18px 0 9px
 .payment-result .button { margin-top: 16px; }
 .form-panel .risk-check { display: flex; align-items: start; gap: 12px; line-height: 1.5; color: var(--ink); }
 .form-panel .risk-check input { flex-shrink: 0; width: 18px; height: 18px; accent-color: var(--accent); }
-.checkout-item { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 5px 16px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
-.checkout-item span { text-align: right; }
-.checkout-item small { color: var(--muted); grid-column: 1 / -1; }
 #qr-text { resize: vertical; font-size: 13px; }
 #qr-files { font: inherit; }
 #qr-files::file-selector-button { cursor: pointer; margin-right: 12px; padding: 7px 10px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 7px; }
@@ -243,7 +240,7 @@ dialog form { position: relative; padding: 34px; }dialog h2 { margin: 18px 0 9px
 }
 #mainnet .review { grid-template-columns: minmax(110px, .55fr) minmax(0, 1.45fr); }
 #mainnet .public-memo { white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
-#mainnet .review strong, #checkout .review strong { user-select: text; }
+#mainnet .review strong { user-select: text; }
 [data-recovery] .blocked summary, [data-recovery] .blocked [data-warning] { color: var(--bad); }
 [data-recovery] p:empty { display: none; }
 [data-recovery] .transfer-detail { max-width: 62ch; padding-bottom: 8px; }

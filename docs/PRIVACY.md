@@ -1,11 +1,12 @@
 # Network privacy
 
-Balance and transaction queries disclose wallet addresses and timing to the
-configured IPI REST/Comet/EVM, Ethereum and Bitcoin providers. Overrides must be
-HTTPS URLs without embedded credentials. The application does not send private
-keys or passwords to these endpoints.
+Balance and transaction queries disclose addresses and timing to the chosen
+providers. Native IPI uses the R1 Finance REST gateway. The default origin
+`http://127.0.0.1:11317` requires a trusted local tunnel. Remote overrides
+must use HTTPS. Ethereum and Bitcoin use separate providers. Wallet never
+sends private keys or passwords to these providers.
 
-By default, outgoing IPI and Checkout history lives in process memory.
+By default, outgoing personal IPI history lives in process memory.
 It remains visible to anyone using that session after a lock or card removal.
 Switching card identities, logging out or quitting discards the list. A status
 check sends the transaction hash to the configured IPI REST endpoint. **Copy
@@ -66,12 +67,11 @@ trusted local tunnel.
 ## Optional encrypted recovery
 
 With recovery enabled, Wallet also saves pending IPI hashes, addresses,
-amounts, reviewed fees and attempt times. For pending or unverified Checkout
-purchases it retains the signed terms needed for comparison, including the
-product list, merchant, terminal and card proof identifiers, plus the first
-observed inclusion height if available. The file excludes passwords,
-credentials, signing sessions, terminal signatures and signed transaction
-bytes. Mainnet, Vault, contacts and incoming payments are outside this file.
+amounts, reviewed fees and attempt times. Older testnet recovery files can
+include Checkout terms. They belong to the retired chain and cannot be
+used to resume a Finance payment. The file excludes passwords, credentials,
+signing sessions and signed transaction bytes. Mainnet, shared wallets,
+contacts and incoming payments stay outside this file.
 
 A file under **payment-recovery** in Electron user data belongs to one chain
 and account. Its filename is a hash of the scope. Someone who knows an
@@ -91,8 +91,7 @@ not erase backups, public records, or current in-memory session history.
 ## Providers and contacts
 
 Opening incoming payments sends an address filter and page number to the
-IPI REST provider. Checkout verification looks up merchant, terminal, product
-and replay identifiers before signing. EVM fee previews disclose the sender
+IPI REST provider. EVM fee previews disclose the sender
 and intended recipient to the RPC provider. Gas estimation and token
 simulation can also disclose the amount and contract. Bitcoin previews disclose the
 sender, candidate transaction ID and input index to the Esplora provider.
@@ -117,6 +116,8 @@ activity and encrypted records. First setup additionally sends the book
 authentication key through the reader. Use a trusted desktop and reader
 without APDU logging. See the [security limits](THREAT-MODEL.md#card-contacts).
 
+An IPI contact stores the destination address without a chain ID. Check it
+on Finance even when it came from a previously used card or computer.
 **Send** copies the chosen destination into the payment form. That address
 can then appear in network queries, payment history, recovery data and public
 transactions. Removing a card contact cannot erase those records. Removal
@@ -130,18 +131,22 @@ leaves local contacts visible in the view-only session. Logout leaves the addres
 book on disk. QR images are decoded locally. Mainnet receipts
 are kept in memory for the card session.
 
-Vault payments use five public, zero-retention relay contracts in randomized
-order. This keeps the vault from being the immediate bank sender displayed by a
-basic merchant receiver, but it does not hide the route from the chain. The
-vault, active controller, amount, recipient and every hop are deliberately
-recoverable from public transaction events. Anyone with explorer or REST access
-can trace them; the **Deanonimizer** tab in `ipi-pokedex` automates that public
-analysis.
+## Shared wallet records
 
-Vault address and balance are hidden in the UI while IPI is locked. The locally
-remembered association is not encrypted against someone who already controls
-the desktop account or process. Logout clears process memory and closes the
-application; it does not erase public chain history or the remembered vault.
+[Card Vault V2](SHARED-WALLET.md) stores membership and controller actions
+publicly on the chain. Public wallet links and pending transaction hashes
+are also stored locally under `shared-wallets`. Anyone with access to this
+desktop account can read them. Logout cannot erase public history.
+
+The configured REST operator sees the public card address in recent-wallet
+searches during setup and wallet switching. The desktop also queries recent
+transactions for digital token IDs when reading inventories, including the
+overview check for earlier card assets. A wallet link QR reveals the public
+vault address, network and version. QR image decoding runs locally.
+
+The retired V1 vault and five-hop Payment Relay are unavailable on Finance.
+Historical transfers remain traceable through public events, including the
+vault, controller, recipient, amount and each relay address.
 
 For stronger privacy, operate organization-controlled endpoints and set the
 documented environment overrides. Do not attach card analysis logs, addresses

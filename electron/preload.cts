@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { SharedBridge } from "./shared-types.js";
 import type { AssetsBridge } from "./evm-types.js";
 import type { CardContactsBridge, PaymentBridge } from "./wallet-types.js";
 import type { CardTransfer, TransferLookup } from "./transfer-types.js";
@@ -6,7 +7,6 @@ import type { CardTransfer, TransferLookup } from "./transfer-types.js";
 export type NetworkStatus = {
   checkedAt: string;
   cosmos: { online: boolean; height: number | null; error: string | null };
-  evm: { online: boolean; height: number | null; error: string | null };
 };
 
 export type CardSecurity = { supported: boolean; state: string; triesRemaining: number | null; retryLimit: number | null; recoverySupported: boolean; recoveryTriesRemaining: number | null; recoveryRetryLimit: number | null };
@@ -71,7 +71,21 @@ const payments: PaymentBridge = {
   checkoutHistory: owner => ipcRenderer.invoke("checkout:history", owner),
 };
 
+const shared: SharedBridge = {
+  discover: card => ipcRenderer.invoke("shared:discover", card),
+  acknowledge: (card, hash) => ipcRenderer.invoke("shared:acknowledge", card, hash),
+  status: (card, vault) => ipcRenderer.invoke("shared:status", card, vault),
+  page: (card, vault, inventory, cursor) => ipcRenderer.invoke("shared:page", card, vault, inventory, cursor),
+  incoming: (card, vault, page) => ipcRenderer.invoke("shared:incoming", card, vault, page),
+  itemHistory: (card, vault, token, page) => ipcRenderer.invoke("shared:item-history", card, vault, token, page),
+  history: (card, vault, cursor) => ipcRenderer.invoke("shared:history", card, vault, cursor),
+  review: (card, vault, action) => ipcRenderer.invoke("shared:review", card, vault, action),
+  execute: id => ipcRenderer.invoke("shared:execute", id),
+  copy: (card, target) => ipcRenderer.invoke("shared:copy", card, target),
+};
+
 contextBridge.exposeInMainWorld("ipiDesktop", Object.freeze({
+  ...(process.argv.includes("--ipi-shared-wallet") ? { shared: Object.freeze(shared) } : {}),
   windowControls,
   cardContacts: Object.freeze(cardContacts),
   assets: Object.freeze(assets),

@@ -5,6 +5,11 @@ import { checkoutMessage, decodeCheckout, verifyCheckout, verifyCheckoutReceipt,
 import { ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 
+// Keep the signed historical Go vectors byte-for-byte, scoped to this test module.
+vi.mock("./config.js", async original => {
+  const config = await original<typeof import("./config.js")>();
+  return { ...config, CHAIN: { ...config.CHAIN, cosmosChainId: "ipi-testnet-1" } };
+});
 vi.mock("./network.js", () => ({ fetchJson: vi.fn() }));
 const get = vi.mocked(fetchJson);
 

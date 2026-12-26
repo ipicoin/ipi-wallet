@@ -18,6 +18,8 @@ import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 import type { CheckoutReview } from "./wallet-types.js";
 
+// The production build rejects terminal checkout. Only this simulated chain accepts it.
+vi.mock("./config.js", async original => ({ ...await original<typeof import("./config.js")>(), CHECKOUT_AVAILABLE: true }));
 vi.mock("./network.js", () => ({ fetchJson: vi.fn() }));
 afterEach(() => { vi.useRealTimers(); });
 
@@ -123,9 +125,11 @@ it.runIf(process.env.IPI_TEST_PENDING_CHECKOUT)("signs the Go Checkout V2 reques
   const txUrl = ENDPOINTS.rest + "/cosmos/tx/v1beta1/txs";
   const request = vi.mocked(fetchJson);
   request.mockImplementation(async (url, init) => {
-    if (url === ENDPOINTS.comet + "/status") return { result: { node_info: { network: CHAIN.cosmosChainId } } };
-    if (url.includes(`/balances/${buyer}/`)) return { balance: { amount: balance } };
-    if (url.endsWith("/accounts/" + buyer)) return { account: { account_number, sequence } };
+    if (url.endsWith("/node_info")) return { default_node_info: { network: CHAIN.cosmosChainId } };
+    if (url.endsWith("/syncing")) return { syncing: false };
+    if (url.endsWith("/blocks/latest")) return { block: { header: { chain_id: CHAIN.cosmosChainId, height: "105" } } };
+    if (url.includes(`/balances/${buyer}/`)) return { balance: { denom: "aipi", amount: balance } };
+    if (url.endsWith("/accounts/" + buyer)) return { account: { address: buyer, account_number, sequence } };
     if (url === txUrl && init?.method === "POST") throw new Error("Lost POST response");
     const path = new URL(url).pathname;
     if (url === ENDPOINTS.rest + path && Object.hasOwn(responses, path)) return responses[path];

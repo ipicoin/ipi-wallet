@@ -8,8 +8,15 @@ __pycache__/
 .env.*
 !.env.example
 /protocol/nft-deployment.local.json
+/protocol/shared-deployment.local.json
 coverage/
 out/
 target/
 *.log
+*.[iI][pP][iI][cC][aA][rR][dD]
+*.[iI][pP][iI]
+ipi-nft-??????/
 .DS_Store
+*.[iI][pP][iI][vV][aA][uU][lL][tT]
+*.[iI][pP][iI][bB][aA][cC][kK][uU][pP]
+*.[iI][pP][iI][sS][yY][nN][cC]

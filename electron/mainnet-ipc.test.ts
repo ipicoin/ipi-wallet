@@ -1,9 +1,4 @@
-import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { testKeyring } from "./fixtures/keyring.js";
-import { PassThrough } from "node:stream";
+import { cardFixture } from "./fixtures/card-ipc.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { base58 } from "@scure/base";
 import { computeAddress, hexlify, keccak256, Transaction } from "ethers";
@@ -18,61 +13,10 @@ afterEach(() => {
   vi.resetModules();
 });
 
-function cardFixture(ethereum = secp256k1.keygen(), bitcoin = secp256k1.keygen()) {
-  const handlers = new Map<string, (...args: unknown[]) => unknown>();
-  const frame = { url: "http://127.0.0.1:5173/" };
-  const invoke = async (name: string, ...args: unknown[]) =>
-    handlers.get(name)!({ senderFrame: frame, sender: { mainFrame: frame } }, ...args);
-  const profile = mkdtempSync(join(tmpdir(), "wallet-ipc-"));
-  onTestFinished(() => rmSync(profile, { recursive: true, force: true }));
-  const safeStorage = testKeyring();
-  const writeText = vi.fn();
-  vi.doMock("electron", () => ({
-    safeStorage, clipboard: { writeText },
-    app: { quit: vi.fn(), getPath: () => profile, isPackaged: false, requestSingleInstanceLock: () => true, enableSandbox: vi.fn(), on: vi.fn(), whenReady: () => new Promise(() => {}) },
-    ipcMain: { handle: handlers.set.bind(handlers) },
-  }));
-
-  const personal = secp256k1.keygen();
-  const recipient = computeAddress(hexlify(secp256k1.keygen().publicKey));
-  const credential = "33".repeat(32);
-  const salt = "11".repeat(16);
-  const signatures: string[][] = [];
-  vi.doMock("node:child_process", () => ({
-    spawn(_command: string, [, action]: string[]) {
-      const stdin = new PassThrough();
-      const stdout = new EventEmitter();
-      const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new EventEmitter() });
-      stdin.once("data", data => {
-        const args: string[] = JSON.parse(data.toString());
-        const isEth = args[0] === "ethereum";
-        const isBtc = args[0] === "bitcoin";
-        const keys = isEth ? ethereum : isBtc ? bitcoin : personal;
-        const card = {
-          initialized: true, connected: true, reader: "simulated", profile: isEth || isBtc ? args[0] + "-mainnet-v2" : "secure-v3",
-          publicKey: hexlify(keys.publicKey).slice(2),
-          credentialSalt: isEth ? salt : "22".repeat(16), security: { supported: true, recoverySupported: true, state: "locked" },
-        };
-        let response: unknown = card;
-        if (action === "sign-profile") {
-          signatures.push(args);
-          const der = secp256k1.sign(Buffer.from(args[2], "hex"), keys.secretKey, { prehash: false, format: "der" });
-          response = { publicKey: card.publicKey, signatureDer: hexlify(der).slice(2) };
-        }
-        stdout.emit("data", Buffer.from(JSON.stringify(response)));
-        child.emit("close", 0);
-      });
-      return child;
-    },
-  }));
-
-  return { invoke, ethereum, recipient, credential, salt, signatures, writeText };
-}
-
 it("keeps the NFT inventory scoped to the current card and drops results after logout", async () => {
   const { invoke, signatures } = cardFixture();
   const pinned = { collection: "test" };
-  const readNftDeployment = vi.fn(async () => pinned);
+  const readNftDeployment = vi.fn(async () => null);
   const release = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const nftPage = vi.fn(async (_config, _owner, _cursor, requireSession) => {
@@ -81,7 +25,7 @@ it("keeps the NFT inventory scoped to the current card and drops results after l
     requireSession();
   });
   vi.stubEnv("IPI_WALLET_NFT_DEPLOYMENT", undefined);
-  vi.doMock("./nft-inventory.js", () => ({ readNftDeployment, nftPage }));
+  vi.doMock("./nft-inventory.js", () => ({ readNftDeployment, nftPage, financeDigital: pinned }));
   onTestFinished(() => { vi.doUnmock("./nft-inventory.js"); });
   await import("./main.js");
   const { account: { address: owner } } = await invoke("wallet:status") as { account: { address: string } };
@@ -89,7 +33,7 @@ it("keeps the NFT inventory scoped to the current card and drops results after l
   expect(readNftDeployment).not.toHaveBeenCalled();
   const pending = invoke("assets:nfts", owner, "token-8", "https://ignored.example");
   await started.promise;
-  expect(readNftDeployment).toHaveBeenCalledWith(undefined, expect.stringMatching(/\/protocol\/nft-deployment\.local\.json$/));
+  expect(readNftDeployment).toHaveBeenCalledWith(undefined, null);
   expect(nftPage).toHaveBeenCalledWith(pinned, owner, "token-8", expect.any(Function));
   await invoke("wallet:logout");
   release.resolve();

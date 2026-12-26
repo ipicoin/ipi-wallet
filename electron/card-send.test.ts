@@ -88,14 +88,21 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   const { account_number, sequence, balance } = await testAccount(sender);
   const request = vi.mocked(fetchJson);
   const txUrl = `${ENDPOINTS.rest}/cosmos/tx/v1beta1/txs`;
+  let indexed = false;
   request.mockImplementation(async url => {
-    if (url === `${ENDPOINTS.comet}/status`) return { result: { node_info: { network: CHAIN.cosmosChainId } } };
-    if (url.includes(`/balances/${sender}/`)) return { balance: { amount: balance } };
-    if (url.endsWith(`/accounts/${sender}`)) return { account: { account_number, sequence } };
+    if (url.startsWith(txUrl + "/")) {
+      if (!indexed) throw new Error("HTTP 404");
+      return { tx_response: { txhash: url.split("/").at(-1), code: 0, height: "29" } };
+    }
+    if (url.endsWith("/node_info")) return { default_node_info: { network: CHAIN.cosmosChainId } };
+    if (url.endsWith("/syncing")) return { syncing: false };
+    if (url.endsWith("/blocks/latest")) return { block: { header: { chain_id: CHAIN.cosmosChainId, height: "105" } } };
+    if (url.includes(`/balances/${sender}/`)) return { balance: { denom: "aipi", amount: balance } };
+    if (url.endsWith(`/accounts/${sender}`)) return { account: { address: sender, account_number, sequence } };
     throw new Error("Lost response");
   });
   const review = await invoke("send:review", recipient, "0.000000000000000001") as { reviewId: string };
-  expect(review).toMatchObject({ hasPendingMatch: false });
+  expect(review).toMatchObject({ chainId: "ipi-r1-finance-37905100-1", hasPendingMatch: false });
   expect(await invoke("payments:recovery", sender)).toBe("off");
   expect(await invoke("payments:set-recovery", sender, true)).toBe("on");
   await invoke("security:unlock", "00".repeat(32), card.credentialSalt);
@@ -148,11 +155,10 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   expect(duplicate).toMatchObject({ hasPendingMatch: true });
   const distinct = await invoke("send:review", recipient, "0.000000000000000002");
   expect(distinct).toMatchObject({ hasPendingMatch: false });
-  request.mockRejectedValueOnce(new Error("HTTP 404"));
   expect(await invoke("send:inspect", sender, txHash)).toEqual({ txHash, height: null, code: null, match: "hash" });
   expect(await invoke("send:history", sender)).toEqual([pending]);
   const submitted = request.mock.calls.length;
-  request.mockResolvedValueOnce({ tx_response: { txhash: txHash, code: 0, height: "29" } });
+  indexed = true;
   const confirmed = await invoke("send:recheck", sender, txHash);
   expect(confirmed).toMatchObject({ state: "confirmed", txHash, height: "29", code: 0 });
   expect(await invoke("send:history", sender)).toEqual([confirmed]);
@@ -166,7 +172,11 @@ it("recovers a signed 1 aipi card payment over IPC after a lost POST response", 
   expect(await invoke("payments:set-recovery", sender, false)).toBe("off");
   expect(writeText).toHaveBeenCalledTimes(1);
   await expect(invoke("send:recheck", sender, txHash)).rejects.toThrow(/Unknown transfer/);
-  expect(request.mock.calls.slice(submitted)).toEqual([[`${txUrl}/${txHash}`]]);
+  expect(request.mock.calls.slice(submitted)).toEqual([
+    [ENDPOINTS.rest + "/cosmos/base/tendermint/v1beta1/node_info"],
+    [ENDPOINTS.rest + "/cosmos/base/tendermint/v1beta1/syncing"],
+    [`${txUrl}/${txHash}`],
+  ]);
   expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   expect(actions.filter(action => action !== "status-profile")).toEqual(["verify-profile", "sign-profile"]);
 
