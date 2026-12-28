@@ -1,3 +1,4 @@
+import { stageRom } from "@ipi/rom/stage.mjs";
 import { createPackage } from "@electron/asar";
 import electronPath from "electron";
 import { flipFuses, FuseV1Options, FuseVersion } from "@electron/fuses";
@@ -46,7 +47,10 @@ for (const [relative, metadata] of Object.entries(packageLock.packages)) {
   if (!existsSync(source)) throw new Error(`Production dependency is not installed: ${relative}`);
   const target = join(bundleRoot, relative);
   mkdirSync(dirname(target), { recursive: true });
-  cpSync(source, target, { recursive: true });
+  if (relative === "node_modules/@ipi/rom") {
+    mkdirSync(target, { recursive: true });
+    for (const file of ["package.json", "index.cjs"]) cpSync(join(source, file), join(target, file));
+  } else cpSync(source, target, { recursive: true });
 }
 const projectPackage = JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8"));
 if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(projectPackage.version)) throw new Error("package.json contains an invalid release version");
@@ -62,6 +66,7 @@ writeFileSync(join(bundleRoot, "package.json"), `${JSON.stringify({
 }, null, 2)}\n`, { mode: 0o644 });
 
 mkdirSync(join(appRoot, "resources"), { recursive: true });
+stageRom(join(appRoot, "resources"));
 checkAssetTree(bundleRoot);
 await createPackage(bundleRoot, join(appRoot, "resources/app.asar"));
 cpSync(join(projectRoot, "electron/card_bridge.py"), join(appRoot, "resources/card_bridge.py"));
@@ -127,6 +132,7 @@ function normalizePermissions(directory) {
   }
 }
 normalizePermissions(debRoot);
+chmodSync(join(installRoot, "resources/ipi-rom"), 0o755);
 chmodSync(join(debRoot, "usr/bin/ipi-wallet-browser-guard"), 0o755);
 for (const executable of ["ipi-wallet", "chrome_crashpad_handler", "libffmpeg.so", "libvk_swiftshader.so", "libvulkan.so.1"]) {
   chmodSync(join(installRoot, executable), 0o755);

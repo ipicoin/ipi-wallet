@@ -14,6 +14,7 @@ mkdirSync(out, { recursive: true });
 if (!existsSync(join(dist, "index.html")) || !existsSync(resolve(dist, "../dist-electron/evm-networks.js"))) {
   throw new Error("Run npm run build first");
 }
+const { portfolio, assetCatalog } = await import('../dist-electron/portfolio.js');
 const { EVM_NETWORKS } = await import('../dist-electron/evm-networks.js');
 const { supportsTransfers } = await import('../dist-electron/evm-fees.js');
 const { TOKEN_PRESETS } = await import('../dist-electron/erc20.js');
@@ -96,6 +97,8 @@ const parts = chunks.map((s,i)=>'IPIQR3:'+checksum+':'+(i+1)+'/'+chunks.length+'
 const chainId='ipi-r1-finance-37905100-1';
 const ipiUri='ipi:'+recipient+'?chain='+chainId+'&amount='+one;
 const png = async (value,i) => ({name:'part-'+i+'.png',mimeType:'image/png',buffer:await qr.toBuffer(value,{scale:7,margin:4})});
+await context.exposeFunction("reviewCatalog", (reader,chains) => assetCatalog(catalog,reader,chains.ethereum,chains.bitcoin));
+await context.exposeFunction("reviewPortfolio", (owner,raw,request,checked) => portfolio(owner,raw,request,catalog,checked));
 await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,catalog,usdc,customContract,solanaAddress,splTokens,native,addresses})=>{
   const stats = window.paymentStats = {pages:[],saves:0,removes:0,previews:[],assetReads:[],nativeReads:[],mainnetSends:0,ipiSends:0,reviews:0,signs:0,checks:0,errors:[]};
   const guard = (ok,msg) => {if(!ok){stats.errors.push(msg); throw new Error(msg);}};
@@ -127,6 +130,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,ca
   const cardContacts={
     info:async owner=>{
       guard(owner===sender,'wrong card contacts owner');
+      if(bookMock.waitForInfo) await new Promise(resolve=>{window.finishBookInfo=resolve;});
       if(bookMock.state==='error') throw new Error('Offline reader');
       const {state,contactless,tries}=bookMock;
       if(contactless) return {state:'contactless',contactless:true};
@@ -174,7 +178,11 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,ca
       bookMock.rows=bookMock.rows.filter(row=>row.id!==id);
       return snapshot();
     },
-    lock:async()=>{bookMock.locks++;bookMock.session=null;},
+    lock:async()=>{
+      if(bookMock.failLock) throw new Error('Reader unavailable');
+      bookMock.locks++;
+      bookMock.session=null;
+    },
     onLocked:callback=>{window.expireBook=()=>{bookMock.session=null;callback();};return ()=>{};},
   };
   const contacts = async owner=>{guard(owner===sender,'wrong contact owner');bookMock.localReads++;return structuredClone(book);};
@@ -186,7 +194,9 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,ca
   window.lookups = [];
   let recovery = 'off';
   window.recoveryChoices = [];
+  let checkedToken;
   window.ipiDesktop={
+    portfolio:(owner,raw,request)=>window.reviewPortfolio(owner,raw,request,checkedToken),
     cardContacts,
     onCardChanged:callback=>{window.changeCard=callback;return ()=>{};},
     onSecurityLocked:callback=>{window.lockSession=callback;return ()=>{};},
@@ -231,7 +241,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,ca
     },
     executeSend:async()=>{stats.ipiSends++;guard(false,'unexpected IPI send');},
     assets:{
-      catalog:async()=>structuredClone(catalog),
+      catalog:async()=>window.reviewCatalog(account.reader,chains),
       copyNative:async(owner,id,address)=>{
         guard(owner===sender && addresses[id]===address,'wrong card address copied');
       },
@@ -260,6 +270,7 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,ca
         }
         if(target.contract===customContract){
           stats.assetReads.push('custom');
+          checkedToken='evm-'+target.chainId+':'+target.contract;
           return {...base,known:false,symbol:'DEMO',decimals:8,balance:'300000001'};
         }
         guard(isUsdc(target),'wrong EVM token');
@@ -348,6 +359,13 @@ await context.addInitScript(({sender,recipient,eth,btcFrom,btcTo,chainId,hash,ca
   }
 },{sender,recipient,eth,btcFrom:btc(3),btcTo:btc(4),chainId,hash,catalog,usdc,customContract,solanaAddress,splTokens,native,addresses});
 const $=s=>page.locator(s);
+const choiceText=async selector=>(await $(selector).innerText()).trim();
+const tokenLabel=token=>token.symbol+' · '+token.contract.slice(0,8)+'…'+token.contract.slice(-6);
+const choose=async(selector,label)=>{
+  await $(selector).click();
+  await page.getByRole('option',{name:label,exact:true}).click();
+  await page.getByRole('listbox').waitFor({state:'hidden'});
+};
 const nav=view=>$('[data-view="'+view+'"]').click();
 const click=(s,label)=>$(s).getByRole('button',{name:label,exact:true}).click();
 const show=async s=>{await $(s).waitFor();await $(s).scrollIntoViewIfNeeded();};
@@ -393,7 +411,7 @@ const addAccount=async key=>{
 };
 const removeAccount=async key=>{
   await $('#portfolio-remove').click();
-  await $('#open-assets').waitFor();
+  await portfolioRow(key).waitFor({state:'detached'});
   assert.equal(await portfolioRow(key).count(),0);
 };
 const checkAssetReads=async (expected=[])=>{
@@ -420,9 +438,19 @@ const testAccountTransfer=async ethUsdc=>{
     assert.ok(!buffer.includes(sender) && !buffer.includes('DEMO'));
     await xrp.click();
     await other.locator('#portfolio-remove').click();
+    await xrp.waitFor({state:'detached'});
     await panel.locator('summary').click();
     const file={name:download.suggestedFilename(),mimeType:'application/json',buffer};
+    await panel.locator('#portfolio-file').evaluate((input,text)=>{
+      const file=new File([text],'slow.json',{type:'application/json'});
+      file.text=()=>new Promise(resolve=>{window.finishPreview=()=>resolve(text);});
+      const transfer=new DataTransfer();
+      transfer.items.add(file);
+      input.files=transfer.files;
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    },buffer.toString());
     await panel.locator('#portfolio-file').setInputFiles({...file,buffer:Buffer.alloc(256*1024+1)});
+    await other.evaluate(()=>window.finishPreview());
     await panel.getByRole('status').filter({hasText:'256 KiB'}).waitFor();
     assert.ok(await panel.locator('#portfolio-merge').isHidden());
     const choosing=other.waitForEvent('filechooser');
@@ -468,7 +496,7 @@ const testPortfolio=async()=>{
   await openAssetPicker();
   await $('#network-search').fill('USDC');
   await $('[data-network="evm-1"]').click();
-  assert.equal(await $('#asset-currency').inputValue(),ethUsdc.contract);
+  assert.equal(await choiceText('#asset-currency'),tokenLabel(ethUsdc));
   await addAccount(usdcKey);
   await $('#filter-accounts').fill(ethUsdc.contract);
   assert.equal(await $('.asset-row:visible').count(),1);
@@ -477,7 +505,7 @@ const testPortfolio=async()=>{
   assert.equal(await portfolioRow(usdcKey).evaluate(row=>row.previousElementSibling?.dataset.asset),'ethereum');
   await page.mouse.move(0,0);
   await take('overview-portfolio','[data-portfolio-key="xrp"]');
-  await $('#asset-select').selectOption('xrp');
+  await choose('#asset-select','XRP Ledger · XRP');
   await checkText('#native-address',native.xrp.address);
   await take('overview-xrp-details');
   await $('#close-assets').click();
@@ -491,7 +519,7 @@ const testPortfolio=async()=>{
   await $('#network-search').fill(customContract);
   assert.equal(await $('#asset-check,#portfolio-add,#asset-transfer').count(),0);
   await $('[data-network="evm-137"]').click();
-  assert.equal(await $('#asset-currency').inputValue(),'custom');
+  assert.equal(await choiceText('#asset-currency'),'Other ERC-20 contract…');
   assert.equal(await $('#asset-contract').inputValue(),customContract);
   assert.equal(await $('#portfolio-add:enabled').count(),0);
   await $('#asset-check').click();
@@ -604,15 +632,15 @@ try {
   await page.setViewportSize({width:1040,height:700});
   await $('[data-asset="bitcoin"]').press('Enter');
   await checkText('#wallet-address',btc(3));
-  assert.equal(await $('#asset-select').inputValue(),'bitcoin');
+  assert.equal(await choiceText('#asset-select'),'BTC · Mainnet');
   await checkEmblem('bitcoin');
-  await $('#asset-select').selectOption('ethereum');
+  await choose('#asset-select','ETH · Mainnet');
   await checkEmblem('ethereum');
   await nav('hardware');
   assert.ok(await $('.physical-card .ipi-mark').isVisible());
   await nav('overview');
   await checkEmblem('ethereum');
-  await $('#asset-select').selectOption('ipi');
+  await choose('#asset-select','IPI R1 Finance');
   await checkEmblem('ipi');
   assert.equal(await $('[data-asset="ipi"]').getAttribute('aria-pressed'),'true');
   await $('#open-assets').click();
@@ -621,17 +649,23 @@ try {
   assert.equal(await $('.network-list').evaluate(el=>el.scrollHeight>el.clientHeight &&
     getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor),initialThumb);
   const picker=$('#asset-currency');
-  if(await picker.evaluate(el=>getComputedStyle(el).appearance==='base-select')){
-    await picker.click();
-    assert.ok(await picker.evaluate(el=>el.matches(':open')));
-    await take('asset-picker');
-    await page.keyboard.press('Escape');
-    assert.equal(await picker.inputValue(),'native');
-    await picker.click();
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('Enter');
-    assert.notEqual(await picker.inputValue(),'native');
-  }
+  assert.equal(await picker.getAttribute('role'),'combobox');
+  const nativeLabel=await choiceText('#asset-currency');
+  await picker.press('Enter');
+  await page.getByRole('listbox').waitFor();
+  assert.equal(await picker.getAttribute('aria-expanded'),'true');
+  await take('asset-picker');
+  await page.keyboard.press('Escape');
+  await page.getByRole('listbox').waitFor({state:'hidden'});
+  assert.equal(await choiceText('#asset-currency'),nativeLabel);
+  await picker.press('Enter');
+  const second=await page.getByRole('option').nth(1).innerText();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.getByRole('listbox').waitFor({state:'hidden'});
+  assert.equal(await choiceText('#asset-currency'),second.trim());
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'asset-currency');
   await nav('hardware');
   await take('hardware');
   await nav('overview');
@@ -738,7 +772,15 @@ try {
     await checkText('#read-qr [role=alert]',/IPI R1 Finance/);
     await click('#read-qr','Clear');
   }
-  await $('#qr-files').setInputFiles(await png(ipiUri,0));
+  const paymentImage=await png(ipiUri,0);
+  await $('#qr-files').setInputFiles(paymentImage);
+  await $('#qr-text').fill(ipiUri);
+  await click('#read-qr','Read request');
+  await checkText('#read-qr [role=alert]','Choose one QR image');
+  await click('#read-qr','Clear');
+  assert.equal(await $('#qr-files').evaluate(input=>input.files.length),0);
+  assert.equal(await $('#qr-text').inputValue(),'');
+  await $('#qr-files').setInputFiles(paymentImage);
   await click('#read-qr','Read request');
   await $('#send-amount').waitFor();
   assert.equal(await $('#send-recipient').inputValue(),recipient);
@@ -836,7 +878,10 @@ try {
   await $('#send-recipient').waitFor();
   assert.equal(await $('#send-recipient').inputValue(),recipient);
   assert.equal(await page.evaluate(()=>window.bookMock.session),null);
-  assert.equal(await $('select[aria-label="Saved recipients"] option').filter({hasText:'Hardware shop'}).count(),0);
+  await $('#saved-recipient').click();
+  await page.getByRole('option',{name:'Demo shop · '+recipient.slice(-8),exact:true}).waitFor();
+  assert.equal(await page.getByRole('option',{name:/Hardware shop/}).count(),0);
+  await page.keyboard.press('Escape');
   stage('card contact capacity, auto-lock and stale replies');
   await page.evaluate(()=>{
     const mock=window.bookMock;
@@ -887,7 +932,7 @@ try {
   stage('local contacts, editing, search, send prefill');
   await checkText('#book-list','Demo shop');
   await $('#edit-contact [name=name]').fill('Demo ETH');
-  await $('#edit-contact select').selectOption('ethereum');
+  await choose('#contact-asset','Ethereum Mainnet');
   await $('#edit-contact [name=address]').fill(eth);
   await click('#edit-contact','Save recipient');
   await checkText('#book-list','Demo ETH');
@@ -915,7 +960,12 @@ try {
   stage('Ethereum and Bitcoin fee previews');
   await review('ethereum','ETH','0.000042 ETH','0.010042 ETH');
   await $('[data-asset-switch="bitcoin"]').click();
-  await $('#mainnet-form select').selectOption(btc(4));
+  await $('#send-recipient').evaluate(input=>{input.readOnly=true;});
+  await choose('#mainnet-form #saved-recipient','BTC example · '+btc(4).slice(-8));
+  assert.equal(await $('#send-recipient').inputValue(),'');
+  await $('#send-recipient').evaluate(input=>{input.readOnly=false;});
+  await choose('#mainnet-form #saved-recipient','BTC example · '+btc(4).slice(-8));
+  assert.equal(await choiceText('#mainnet-form #saved-recipient'),'Choose a saved recipient');
   assert.equal(await $('#send-recipient').inputValue(),btc(4));
   await review('bitcoin','BTC','0.0000021 BTC','0.0100021 BTC');
   await $('[data-asset-switch="ethereum"]').click();
@@ -929,6 +979,31 @@ try {
   await $('[data-id="one"] [data-action=send]').click();
   await $('#send-amount').waitFor();
   assert.equal(await $('#send-recipient').inputValue(),recipient);
+  stage('keyboard navigation, cancellation, blur and card reader failures');
+  await nav('contacts');
+  await $('#book-card').press('ArrowRight');
+  await checkText('#contacts-panel','saved unencrypted');
+  await $('[data-id="two"] [data-action=edit]').click();
+  await $('#edit-contact [type=reset]').click();
+  assert.equal(await $('#edit-contact [name=name]').inputValue(),'');
+  assert.equal(await choiceText('#contact-asset'),'IPI R1 Finance');
+  assert.equal(await $('#edit-contact [name=address]').inputValue(),'');
+  await $('#book-local').press('Home');
+  await $('#book-password').fill(contactPassword);
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  assert.equal(await $('#book-password').inputValue(),'');
+  await page.evaluate(()=>{window.bookMock.failLock=true;});
+  await storage('local');
+  await checkText('#contacts-panel','Lock could not be confirmed');
+  assert.equal(await $('#book-list,#edit-contact').count(),0);
+  await page.evaluate(()=>{Object.assign(window.bookMock,{failLock:false,waitForInfo:true});});
+  await storage('card');
+  await page.waitForFunction(()=>window.finishBookInfo);
+  await storage('local');
+  await checkText('#contacts-panel','saved unencrypted');
+  await page.evaluate(()=>{window.bookMock.waitForInfo=false;window.finishBookInfo();});
+  await checkText('#book-list','Demo shop');
+  assert.equal(await $('#card-contact-auth').count(),0);
   stage('asset catalogue, custom token and delayed Polygon balance');
   await openAssetPicker();
   assert.equal(await $('#assets [data-network]').count(),catalog.evm.length+catalog.watch.length+1);
@@ -963,7 +1038,7 @@ try {
   await $('#assets [data-filter=watch]').click();
   assert.equal(await $('#assets [data-network]').count(),catalog.watch.length);
   await $('[data-network=xrp]').click();
-  assert.equal(await $('#native-mode').inputValue(),'watch');
+  assert.equal(await choiceText('#native-mode'),'Watch an external address');
   assert.equal(await $('#portfolio-add:enabled').count(),0);
   await $('#assets [data-filter=preview]').click();
   assert.equal(await $('#assets [data-network]').count(),cards);
@@ -980,7 +1055,7 @@ try {
   await page.evaluate(()=>{window.delayAccess=true;});
   await $('[data-network=xrp]').click();
   assert.equal(await $('#asset-transfer').isDisabled(),true);
-  assert.equal(await $('#native-mode').inputValue(),'native');
+  assert.equal(await choiceText('#native-mode'),'My card · XRP');
   await $('[data-network=bitcoin]').click();
   await page.evaluate(()=>window.finishAccess());
   await checkText('#native-address',btc(3));
@@ -999,17 +1074,17 @@ try {
     const token = catalog.tokens.find(t => t.chainId === chainId && t.symbol === symbol);
     await $('#network-search').fill(symbol);
     await $('[data-network="evm-'+chainId+'"]').click();
-    assert.equal(await $('#asset-currency').inputValue(),token.contract);
+    assert.equal(await choiceText('#asset-currency'),tokenLabel(token));
     await checkText('[data-network-details]',token.contract);
   }
   await $('#network-search').fill(usdc.contract);
   await $('[data-network="evm-137"]').click();
-  assert.equal(await $('#asset-currency').inputValue(),usdc.contract);
+  assert.equal(await choiceText('#asset-currency'),tokenLabel(usdc));
   await $('#network-search').fill('polygon');
   await $('[data-network="evm-137"]').click();
-  assert.equal(await $('#asset-currency').inputValue(),'native');
+  assert.equal(await choiceText('#asset-currency'),'POL · Native coin');
   assert.equal(await $('[data-network="solana"]').isVisible(),false);
-  await $('#asset-currency').selectOption('custom');
+  await choose('#asset-currency','Other ERC-20 contract…');
   await $('#asset-contract').fill(customContract);
   assert.equal(await $('#asset-transfer').count(),0);
   assert.deepEqual((await stats()).assetReads,[]);
@@ -1017,11 +1092,11 @@ try {
   await checkText('#asset-balance','3.00000001 DEMO · Unverified token');
   assert.equal(await $('#asset-transfer').count(),0);
   await take('assets-custom','#asset-balance');
-  await $('#asset-currency').selectOption('native');
+  await choose('#asset-currency','POL · Native coin');
   assert.deepEqual((await stats()).assetReads,['custom']);
   await $('#asset-check').click();
   await page.waitForFunction(()=>typeof window.finishAsset==='function');
-  await $('#asset-currency').selectOption(usdc.contract);
+  await choose('#asset-currency',tokenLabel(usdc));
   assert.deepEqual((await stats()).assetReads,['custom','POL']);
   await $('#asset-check').click();
   await checkText('#asset-balance','12.500001 USDC');
@@ -1102,12 +1177,12 @@ try {
     await checkText('#native-copy','Address copied');
     await assertAddressQr(coin.address);
     await $('#native-show').click();
-    const cardMode=await $('#native-mode').inputValue();
-    assert.notEqual(cardMode,'watch');
-    await $('#native-mode').selectOption('watch');
+    const cardMode='My card · '+coin.symbol;
+    assert.equal(await choiceText('#native-mode'),cardMode);
+    await choose('#native-mode','Watch an external address');
     await $('#watch-address').fill(coin.recipient);
     assert.equal(await $('#asset-transfer, #native-address, #solana-tokens, #native-show, #native-copy').count(),0);
-    await $('#native-mode').selectOption(cardMode);
+    await choose('#native-mode',cardMode);
     await checkText('#native-address',coin.address);
     assert.equal(await $('#watch-address').count(),0);
     assert.deepEqual((await stats()).nativeReads,nativeReads);
@@ -1194,7 +1269,7 @@ try {
   assert.equal((await stats()).reviews,0);
   assert.equal((await stats()).signs,0);
   await nav('overview');
-  await $('#asset-select').selectOption('ipi');
+  await choose('#asset-select','IPI R1 Finance');
   stage('shared recovery setting and explicit deletion');
   await checkText('[data-recovery] summary','recovery is on');
   await $('[data-recovery] summary').click();

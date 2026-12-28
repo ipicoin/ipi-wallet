@@ -1,3 +1,6 @@
+import { decide } from "@ipi/rom";
+import { recordPayment } from "./payment-state.js";
+import { history, progress } from "./recovery-plan.js";
 import { verifyCheckoutReceipt, verifyCheckoutSettlement } from "./checkout.js";
 import type { CheckoutEvidence, CheckoutRequest } from "./checkout-types.js";
 import { lookup, postOnce, signedHash } from "./transactions.js";
@@ -22,9 +25,14 @@ export class Settlements {
     if (this.#entries.get(entry.result.checkoutId) !== entry) throw new Error("The wallet session changed");
   }
 
+  #select(view: "pending" | "list") {
+    const entries = Array.from(this.#entries.values());
+    const { positions } = history(true, entries.map(row => row.result.state), view);
+    return positions.map(i => entries[i]);
+  }
+
   pending(): CheckoutEntry[] {
-    return Array.from(this.#entries.values()).filter(({ result }) =>
-      result.state === "pending" || result.state === "unverified").map(entry => structuredClone(entry));
+    return this.#select("pending").map(entry => structuredClone(entry));
   }
 
   existing(id: string): CheckoutOutcome | null {
@@ -33,27 +41,29 @@ export class Settlements {
   }
 
   list(): CheckoutOutcome[] {
-    return Array.from(this.#entries.values(), item => ({ ...item.result })).reverse();
+    return this.#select("list").map(item => ({ ...item.result }));
   }
 
   assertAvailable(request: CheckoutRequest): void {
-    if (this.#entries.has(request.checkout_id)) throw new Error("Checkout already submitted. Check the original transaction below.");
-    if (this.#entries.size >= 100) throw new Error("The session limit of 100 checkout receipts has been reached");
+    const { issue } = decide("checkout-terms", { issue: null }, "submit", {
+      duplicate: this.#entries.has(request.checkout_id), count: this.#entries.size,
+    });
+    if (issue) throw new Error(issue);
   }
 
   async submit(request: CheckoutRequest, bytes: Uint8Array, txHash: string): Promise<CheckoutOutcome> {
     this.assertAvailable(request);
     txHash = signedHash(bytes, txHash);
     const result: CheckoutOutcome = { checkoutId: request.checkout_id, txHash, state: "pending", height: null, code: null };
+    recordPayment(result, "submit");
     const { terminal_signature: _, ...evidence } = request;
     const entry = { request: evidence, result, createdAt: Date.now() };
     this.persist?.([...this.pending(), structuredClone(entry)], true);
     this.#entries.set(request.checkout_id, entry);
     const code = await postOnce(bytes, txHash);
     this.#current(entry);
-    if (code !== null && code !== 0 && result.state === "pending") {
-      result.state = "rejected";
-      result.code = code;
+    if (progress("checkout", result.state, "posted", { code }).steps.includes("reject")) {
+      recordPayment(result, "reject", code);
       this.persist?.(this.pending(), false);
     }
     return { ...result };
@@ -63,21 +73,24 @@ export class Settlements {
     const entry = typeof id === "string" && this.#entries.get(id);
     if (!entry) throw new Error("Unknown checkout in this session");
     const { request, result } = entry;
-    if (result.state !== "pending" && result.state !== "unverified") return { ...result };
+    if (!progress("checkout", result.state, "recheck").steps.includes("lookup")) return { ...result };
     const receipt = await lookup(result.txHash);
     this.#current(entry);
-    if (result.state === "pending") {
-      result.height = receipt.height;
-      result.code = receipt.code;
-      result.state = receipt.code === 0 ? "unverified" : "failed";
+    const observation = () => ({ code: receipt.code, sameHeight: receipt.height === result.height });
+    const { steps } = progress("checkout", result.state, "receipt", observation());
+    if (steps.includes("include")) {
+      recordPayment(result, "include", { code: receipt.code, height: receipt.height });
       this.persist?.(this.pending(), false);
     }
-    if (result.state === "unverified" && receipt.height === result.height && receipt.code === 0) {
+    if (steps.includes("verify")) {
       verifyCheckoutReceipt(request, receipt.events);
       await verifyCheckoutSettlement(request, receipt.height);
       this.#current(entry);
-      result.state = "settled";
-      this.persist?.(this.pending(), false);
+      const proof = progress("checkout", result.state, "proof", observation());
+      if (proof.steps.includes("settle")) {
+        recordPayment(result, "settle", receipt.height);
+        this.persist?.(this.pending(), false);
+      }
     }
     return { ...result };
   }

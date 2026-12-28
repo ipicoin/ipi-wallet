@@ -1,3 +1,5 @@
+import { decide } from "@ipi/rom";
+import { reviewDeadline, reviewValid } from "./reviews.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SignDoc } from "cosmjs-types/cosmos/tx/v1beta1/tx";
@@ -14,6 +16,16 @@ type Pending = { review: SharedReview; action: SharedAction; publicKey: string; 
   timeout: string; signDoc: SignDoc; snapshot: string };
 type Signer = { publicKey: string; credentialSalt: string | null };
 type Build = (plan: Plan, chain: string, key: string, timeout: bigint) => SignDoc;
+
+function submission(action: "prepare" | "sign" | "observe" | "link", input: unknown, timeout = "") {
+  const result = decide("vault-submissions", { timeout, acknowledge: false, state: "", issue: null }, action, input);
+  if (result.issue) throw new Error(result.issue);
+  return result;
+}
+
+function expired(tx: Submission, height: string) {
+  return submission("observe", { stage: "missing", code: null, height, matched: true }, tx.timeout).acknowledge;
+}
 
 function result(raw: unknown, hash: string) {
   const response = record(record(raw).tx_response);
@@ -73,9 +85,11 @@ export class SharedWallet {
     } catch (error) {
       return error instanceof MissingResource ? "missing" : "unavailable";
     }
-    if (this.store.read(card).pending?.hash !== tx.hash) throw new Error("Refresh the wallet to see the latest receipt");
-    if (code !== "0") {
-      this.store.write(card, { vault: tx.vault });
+    const receipt = submission("observe", {
+      stage: "indexed", code, height: response.height, matched: this.store.read(card).pending?.hash === tx.hash,
+    }, tx.timeout);
+    if (receipt.state === "failed") {
+      this.store.write(card, { vault: tx.vault }, tx.hash);
       throw new Error("Transaction " + tx.hash + " failed with code " + code + ". Network fees may apply.");
     }
     const vault = tx.vault ?? address(this.createdAddress(Array.isArray(response.events) ? response.events : []), 32);
@@ -83,7 +97,7 @@ export class SharedWallet {
       const net = new SharedNetwork(this.profile, () => {});
       await net.verifyVault(vault);
     }
-    this.store.write(card, { vault });
+    this.store.write(card, { vault }, tx.hash);
     if (tx.invitee) {
       // A hint on this computer only. Never replace another wallet or a pending submission.
       try {
@@ -98,7 +112,7 @@ export class SharedWallet {
     const tx = this.store.read(card).pending;
     if (!tx || tx.hash !== hash || this.busy) throw new Error("Refresh the transaction first");
     const height = await new SharedNetwork(this.profile, current).verify();
-    if (BigInt(height) <= BigInt(tx.timeout)) throw new Error("The transaction can still be included");
+    if (!expired(tx, height)) throw new Error("The transaction can still be included");
     const result = await this.reconcile(card, tx);
     current();
     if (result === "unavailable") throw new Error("Receipt service unavailable. Refresh to try again.");
@@ -115,7 +129,7 @@ export class SharedWallet {
     if (tx && !this.busy) {
       const receipt = await this.reconcile(card, tx);
       if (receipt === "missing") {
-        canAcknowledge = BigInt(height) > BigInt(tx.timeout);
+        canAcknowledge = expired(tx, height);
         if (canAcknowledge) notice = "Transaction expired without an indexed receipt. It may have succeeded earlier.";
       } else if (receipt === "unavailable") {
         notice = "Receipt service unavailable. Your submission is saved.";
@@ -127,10 +141,12 @@ export class SharedWallet {
     if (saved.pending && requested && requested !== saved.vault) throw new Error("A transaction is still pending");
     const s = await net.status(card, vault, height);
     current();
-    if (s.role === "none" && requested) throw new Error("This card has no membership or invitation at this address");
-    if (saved.pending) return { ...s, pendingHash: saved.pending.hash, notice, canAcknowledge };
-    if (this.busy || this.store.read(card).vault !== saved.vault) throw new Error("Wallet changed. Refresh to continue.");
-    const linked = s.role === "none" ? null : vault;
+    const { state } = submission("link", {
+      role: s.role, requested: !!requested, pending: !!saved.pending, busy: this.busy,
+      unchanged: this.store.read(card).vault === saved.vault,
+    });
+    if (state === "pending") return { ...s, pendingHash: saved.pending!.hash, notice, canAcknowledge };
+    const linked = state === "unlink" ? null : vault;
     if (linked !== saved.vault) {
       this.store.link(card, linked);
       this.lock();
@@ -138,7 +154,7 @@ export class SharedWallet {
     if (vault && !linked) {
       return { ...s, vault: null, members: [], invitations: [], balance: "0", notice: notice ?? "This card has no access to the previous wallet." };
     }
-    if (linked && s.role === "member") this.readCheck = { card, vault: linked, time: performance.now() };
+    if (linked && state === "member") this.readCheck = { card, vault: linked, time: performance.now() };
     return { ...s, notice };
   }
 
@@ -163,10 +179,10 @@ export class SharedWallet {
     if (this.busy) throw new Error("Another transaction is in progress");
     this.lock();
     const { plan, height, chain } = await this.prepare(card, vault, action, current);
-    const timeout = BigInt(height) + 100n;
+    const timeout = BigInt(submission("prepare", height).timeout);
     const signDoc = this.build(plan, chain, signer.publicKey, timeout);
     const review: SharedReview = {
-      reviewId: randomUUID(), expiresAt: new Date(Date.now() + 180_000).toISOString(),
+      reviewId: randomUUID(), expiresAt: new Date(reviewDeadline("shared")).toISOString(),
       chainId: chain, card, vault, action: action.kind, fee: plan.fee,
       details: [...plan.details, { label: "Transaction valid through block", value: String(timeout) }], warnings: plan.warnings,
     };
@@ -181,19 +197,19 @@ export class SharedWallet {
     const { card, vault, expiresAt, chainId } = pending.review;
     const check = () => {
       current(card);
-      if (pending !== this.pending || Date.now() >= Date.parse(expiresAt)) throw new Error("Authorization expired. Review again.");
+      if (!reviewValid(Date.parse(expiresAt), pending === this.pending)) throw new Error("Authorization expired. Review again.");
     };
     this.busy = true;
     try {
       check();
       const { plan, height } = await this.prepare(card, vault, pending.action, check);
       const refreshed = this.build(plan, chainId, pending.publicKey, BigInt(pending.timeout));
-      if (BigInt(height) >= BigInt(pending.timeout) || pending.snapshot !== JSON.stringify(plan.details) ||
-          refreshed.accountNumber !== pending.signDoc.accountNumber || refreshed.chainId !== pending.signDoc.chainId ||
-          !Buffer.from(refreshed.authInfoBytes).equals(pending.signDoc.authInfoBytes) ||
-          !Buffer.from(refreshed.bodyBytes).equals(pending.signDoc.bodyBytes)) {
-        throw new Error("Transaction state changed. Review again.");
-      }
+      submission("sign", {
+        height, snapshot: pending.snapshot === JSON.stringify(plan.details),
+        account: refreshed.accountNumber === pending.signDoc.accountNumber, chain: refreshed.chainId === pending.signDoc.chainId,
+        auth: Buffer.from(refreshed.authInfoBytes).equals(pending.signDoc.authInfoBytes),
+        body: Buffer.from(refreshed.bodyBytes).equals(pending.signDoc.bodyBytes),
+      }, pending.timeout);
       check();
       const { txBytes, expectedHash } = await sign(pending);
       check();
@@ -201,8 +217,8 @@ export class SharedWallet {
       const tx = { hash, vault, timeout: pending.timeout, invitee: plan.invitee };
       this.store.write(card, { vault, pending: tx });
       const code = await postOnce(this.profile, txBytes, hash);
-      if (code !== null && code !== "0") {
-        this.store.write(card, { vault });
+      if (submission("observe", { stage: "posted", code, height: null, matched: true }, tx.timeout).state === "rejected") {
+        this.store.write(card, { vault }, tx.hash);
         throw new Error("Transaction " + hash + " was rejected with code " + code);
       }
       for (let attempt = 0; attempt < 12; attempt++) {

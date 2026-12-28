@@ -12,6 +12,7 @@ export type SharedAction =
   | { kind: "migrate"; tokenIds: string[] }
   | { kind: "physical"; message: string }; // JSON exported by NFT Pokédex
 export type SharedStatus = {
+  budget: { create: string; standard: string; reserve: string; deposit: string; funded: boolean };
   pendingHash?: string; canAcknowledge?: boolean; notice?: string; chainId: string; card: string; cardBalance: string; height: string;
   vault: string | null; role: "none" | "member" | "invited"; balance: string;
   members: string[]; invitations: string[]; digital: string; physical: string | null;
@@ -19,6 +20,7 @@ export type SharedStatus = {
 export type SharedListing = { seller: string; listingId: string; price: string; expiresHeight: string };
 export type SharedItem = {
   tokenId: string; listing: SharedListing | null;
+  origin?: "Created" | "Purchased" | "Received";
   acquisition?: ItemEvent | null;
   purchase: { price: string; height: string; controller: string } | null;
 };

@@ -59,7 +59,9 @@
 .portfolio-top > div { min-width: 0; overflow-wrap: anywhere; }
 .portfolio-top h2 { font-size: 30px; letter-spacing: -.03em; margin: 20px 0 8px; }
 .portfolio-top p { color: var(--muted); line-height: 1.55; margin: 0; max-width: 44ch; }
-.asset-picker select {
+.asset-picker { width: fit-content; max-width: 100%; }
+.asset-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.asset-picker [data-slot="select-trigger"] {
   color: var(--ink);
   background: var(--inner-bg);
   padding: 8px 12px;
@@ -181,7 +183,6 @@
   .personal .card-traces { display: none; }
 }
 
-.asset-picker select { max-width: 100%; text-overflow: ellipsis; }
 .asset-icon.additional { background: var(--accent-bg); color: var(--accent); }
 .asset-list { min-width: 0; }
 .asset-row.network-token { margin-left: 28px; width: calc(100% - 28px); padding-block: 9px; }

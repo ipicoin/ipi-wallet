@@ -2,8 +2,16 @@ import { NATIVE_COINS, nativeCoin } from "../electron/native-coins";
 import type { EvmCurrency } from "../electron/evm-types";
 import type { MainnetReview } from "../electron/mainnet-types";
 import { describe, expect, it } from "vitest";
+import { render } from "svelte/server";
 import { formatUnits } from "./format";
-import { mainnetPanel, mainnetReview } from "./payments";
+import { mainnetPanel, mainnetReview as verifyReview, mainnetReceipt } from "./payments";
+import MainnetSummary from "./MainnetSummary.svelte";
+import MainnetReceipt from "./MainnetReceipt.svelte";
+
+function mainnetReview(...request: Parameters<typeof verifyReview>) {
+  const summary = verifyReview(...request);
+  return render(MainnetSummary, { props: { summary } }).body;
+}
 
 describe("asset display units", () => {
   it.each([
@@ -43,11 +51,11 @@ describe("mainnet review display", () => {
   };
 
   it("shows a token's exact contract, quantity and independent native fee", () => {
-    const panel = mainnetPanel("ethereum", true, polygon);
-    expect(panel).toContain("Review USDC transfer");
-    expect(panel).toContain("Fees are paid in POL");
+    const panel = mainnetPanel("ethereum", polygon);
+    expect(panel.submit).toContain("Review USDC transfer");
+    expect(panel.instructions).toContain("Fees are paid in POL");
     const html = mainnetReview(review, profile, recipient, "1.234567", polygon);
-    for (const output of [panel, html]) {
+    for (const output of [panel.name + " " + panel.contract, html]) {
       expect(output).toContain("Polygon PoS Mainnet · Chain ID 137");
       expect(output).toContain(polygon.contract);
     }
@@ -55,6 +63,17 @@ describe("mainnet review display", () => {
     expect(html).toContain("0.0067 POL");
     expect(html).not.toContain("ETH");
     expect(html).not.toContain("<script>");
+  });
+
+  it.each(["submitted", "unknown"] as const)("shows %s receipts with exact asset and escaped transaction data", state => {
+    const receipt = mainnetReceipt({ ...review, state, txHash: "<external-id>" });
+    const html = render(MainnetReceipt, { props: { receipt } }).body;
+    expect(html).toContain(state === "submitted" ? "Submitted · Awaiting confirmation" : "Submission uncertain");
+    expect(html).toContain(polygon.contract);
+    expect(html).toContain("1.234567 USDC");
+    expect(html).toContain(recipient);
+    expect(html).toContain("&lt;external-id>");
+    expect(html).not.toContain("<external-id>");
   });
 
   it("refuses a different chain, sender, contract, precision, recipient, amount or fee total", () => {
@@ -125,7 +144,7 @@ describe("native payments", () => {
     const memo = "Shop  <42>";
     const row = { ...payment, coin: { native: coin.id, memo } };
     expect(mainnetReview(row, account, "rShop", "1.234567", coin, undefined, memo))
-      .toContain("&quot;Shop  &lt;42&gt;&quot;");
+      .toContain('"Shop  &lt;42>"');
     for (const changed of [undefined, "Shop <42>", "Shop  <43>"]) {
       expect(() => mainnetReview(row, account, "rShop", "1.234567", coin, undefined, changed)).toThrow("match");
     }
@@ -137,9 +156,9 @@ describe("native payments", () => {
       const result = mainnetReview(row, { ...account, chain: coin.profile }, "rShop", amount, coin);
       expect(result).toContain(amount + " " + coin.symbol);
       expect(result).toContain(coin.id === "tron" ? "Estimated fee" : "Maximum fee");
-      const form = mainnetPanel(coin.profile, true, coin);
-      expect(form.includes('id="send-tag"')).toBe(coin.id === "xrp");
-      expect(form.includes('id="send-memo"')).toBe(!!coin.cosmosChain);
+      const form = mainnetPanel(coin.profile, coin);
+      expect(form.tag).toBe(coin.id === "xrp");
+      expect(form.memo).toBe(!!coin.cosmosChain);
     }
   });
 });

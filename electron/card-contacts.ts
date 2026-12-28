@@ -1,5 +1,6 @@
+import { decide } from "@ipi/rom";
 import { randomUUID } from "node:crypto";
-import { checkDuplicates, contact, contactLimit, validateId } from "./contacts.js";
+import { checkDuplicates, contact, contactLimit, contactSlot, validateId } from "./contacts.js";
 import { ContactKeys } from "./contact-record.js";
 import type { CardBook, CardContactsInfo, Contact } from "./wallet-types.js";
 
@@ -7,7 +8,7 @@ export type ContactsAction = "contacts-info" | "contacts-init" | "contacts-list"
 type Bridge = (action: ContactsAction, ...args: string[]) => Promise<unknown>;
 type Session = {
   id: string; owner: string; publicKey: string; salt: string; keys: ContactKeys;
-  revision: number; rows: Map<number, Contact>; expires: number;
+  revision: number; rows: Map<number, Contact>; vacancies?: number[]; expires: number;
 };
 const ttl = 180_000;
 const locked = () => new Error("Card contacts locked. Reopen the address book.");
@@ -25,6 +26,14 @@ function parseInfo(raw: unknown): CardContactsInfo {
       (info.state === "factory" && (info.tries !== 10 || info.revision !== 0))) throw invalid();
   const { state, salt, revision, tries, contactless } = info;
   return { state, salt, revision, tries, contactless };
+}
+
+function enrollment(info: CardContactsInfo, salt: string, confirmed = false) {
+  return decide("contact-books", { valid: false }, "enroll", {
+    confirmed, state: info.state, matches: "salt" in info && info.salt === salt,
+    contactless: "contactless" in info && info.contactless, revision: "revision" in info ? info.revision : null,
+    tries: "tries" in info ? info.tries : null,
+  }).valid;
 }
 
 function readBook(raw: unknown, keys: ContactKeys) {
@@ -116,13 +125,12 @@ export class CardContactStore {
         if (setup) {
           const info = await this.info(owner);
           this.#assertCurrent(epoch);
-          if (info.state !== "factory" || info.salt !== salt || info.contactless) throw new Error("Cannot initialize this contacts applet");
+          if (!enrollment(info, salt)) throw new Error("Cannot initialize this contacts applet");
           await this.verifyEnrollment(publicKey, setup.ipiCredential, setup.ipiSalt);
           this.#assertCurrent(epoch);
           const confirmed = parseInfo(await this.bridge("contacts-init", publicKey, salt, keys.authHex()));
           this.#assertCurrent(epoch);
-          if (confirmed.state !== "active" || confirmed.salt !== salt || confirmed.revision !== 0 ||
-              confirmed.tries !== 10 || confirmed.contactless) throw invalid();
+          if (!enrollment(confirmed, salt, true)) throw invalid();
         }
         // Verify even a newly enrolled key with an authenticated list.
         const raw = await this.bridge("contacts-list", publicKey, salt, keys.authHex());
@@ -156,15 +164,7 @@ export class CardContactStore {
       const rows = new Map(session.rows);
       const item = "raw" in change ? contact(change.raw, true) : null;
       const id = "id" in change ? validateId(change.id) : (change.raw as { id?: string }).id;
-      let slot = 0;
-      if (id !== undefined) {
-        const match = [...rows].find(([, row]) => row.id === id);
-        if (!match) throw new Error("Contact no longer exists");
-        slot = match[0];
-      } else {
-        if (rows.size >= contactLimit) throw new Error("This card already has 200 contacts");
-        while (rows.has(slot)) slot++;
-      }
+      const { slot, vacancies } = contactSlot(rows, id, session.vacancies);
       if (item) rows.set(slot, item);
       else rows.delete(slot);
       checkDuplicates([...rows.values()]);
@@ -177,6 +177,9 @@ export class CardContactStore {
         if (reply?.revision !== revision + 1 || !Array.isArray(reply.slots) || reply.slots.length !== expected.length ||
             expected.some((s, i) => reply.slots[i] !== s)) throw invalid();
         session.revision = reply.revision;
+        // Advance the plan only on an authenticated revision. A deletion,
+        // edit or lost reply discards it so that the next add rechecks gaps.
+        session.vacancies = vacancies;
         session.rows = rows;
         return this.#snapshot(session);
       } catch (error) {

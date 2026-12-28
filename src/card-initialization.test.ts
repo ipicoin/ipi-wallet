@@ -1,3 +1,4 @@
+import { profilePlan, type ProfileFacts } from "../electron/profile-plan";
 import { describe, expect, it, vi } from "vitest";
 import { initializeProfiles, type WalletStatus } from "./card-initialization";
 
@@ -42,6 +43,7 @@ function fixture(active: Asset[]) {
     if (backup !== undefined) expect(backup).toBe([recovery, profiles[asset], salt(asset), "recovery"].join("/"));
   };
   const api = {
+    planProfiles: async (facts: ProfileFacts) => profilePlan(facts),
     getWalletStatus: vi.fn(async () => structuredClone(review)),
     verifyProfile: vi.fn(async (asset: Asset, primary: string, expectedSalt: string) => {
       calls.push(`verify ${asset}`);

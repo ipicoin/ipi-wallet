@@ -1,3 +1,5 @@
+import { decide } from "@ipi/rom";
+
 export type SessionAccountStatus = {
   exists: boolean;
   installed: boolean;
@@ -42,16 +44,14 @@ export class PublicWalletSession {
   #chains: Partial<Record<SessionChainStatus["chain"], SessionChainStatus>> = {};
 
   rememberAccount(account: SessionAccountStatus): boolean {
-    if (!account.exists || !account.address || !account.publicKey) {
-      return this.clear();
-    }
-    const identityChanged = this.#account !== null && (
-      this.#account.publicKey !== account.publicKey
-      || this.#account.credentialSalt !== account.credentialSalt
-    );
-    if (identityChanged) this.#chains = {};
-    this.#account = { ...account, cardConnected: false, unlocked: false };
-    return identityChanged;
+    const prior = this.#account;
+    const { active, reset } = decide("wallet-sessions", { active: prior !== null, reset: false }, "observe", {
+      exists: Boolean(account.exists), address: Boolean(account.address), key: Boolean(account.publicKey),
+      same_key: prior?.publicKey === account.publicKey, same_salt: prior?.credentialSalt === account.credentialSalt,
+    });
+    if (reset) this.#chains = {};
+    this.#account = active ? { ...account, cardConnected: false, unlocked: false } : null;
+    return reset;
   }
 
   rememberChain(account: SessionChainStatus): void {

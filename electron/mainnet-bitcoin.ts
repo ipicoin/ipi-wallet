@@ -1,3 +1,4 @@
+import { feeRate, inputCurrent, selectInput } from "./utxo-policy.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { Address, p2pkh, p2wpkh, SigHash, Transaction } from "@scure/btc-signer";
 import { ENDPOINTS } from "./config.js";
@@ -8,7 +9,6 @@ const API = ENDPOINTS.bitcoinMainnet;
 const GENESIS = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f";
 const MAX_MONEY = 21_000_000n * 100_000_000n;
 const MIN_OUTPUT = 546n;
-const MAX_RATE = 100;
 // Upper bounds for one compressed P2WPKH input and one or two P2WPKH outputs.
 const ONE_OUTPUT_VBYTES = 110;
 const TWO_OUTPUT_VBYTES = 141;
@@ -44,23 +44,8 @@ async function bitcoinState(sender: string) {
     fetchJson(`${API}/address/${sender}/utxo`),
     fetchJson(`${API}/v1/fees/recommended`),
   ]);
-  if (!quote || typeof quote !== "object" || !("halfHourFee" in quote)
-      || typeof quote.halfHourFee !== "number" || !Number.isSafeInteger(quote.halfHourFee)
-      || quote.halfHourFee < 1 || quote.halfHourFee > MAX_RATE) {
-    throw new Error("Bitcoin fee quote outside wallet limits");
-  }
-  return { utxos: confirmedUtxos(rows), rate: BigInt(quote.halfHourFee) };
-}
-
-function selectInput(utxos: Utxo[], amount: bigint, rate: bigint) {
-  for (const input of utxos.sort((a, b) => Number(a.value - b.value))) {
-    const remaining = input.value - amount;
-    const size = remaining === rate * BigInt(ONE_OUTPUT_VBYTES) ? ONE_OUTPUT_VBYTES : TWO_OUTPUT_VBYTES;
-    const fee = rate * BigInt(size);
-    const change = remaining - fee;
-    if (size === ONE_OUTPUT_VBYTES || change >= MIN_OUTPUT) return { input, size, fee, change };
-  }
-  throw new Error("A single confirmed Bitcoin input must cover the amount and fees without dust change");
+  const rate = feeRate("BTC", quote && typeof quote === "object" && "halfHourFee" in quote ? quote.halfHourFee : undefined);
+  return { utxos: confirmedUtxos(rows), rate };
 }
 
 async function verifyInput(input: Utxo, script: Uint8Array): Promise<void> {
@@ -98,7 +83,9 @@ export async function prepareBitcoin(
   }
   if (amount < MIN_OUTPUT || amount > MAX_MONEY) throw new Error("Bitcoin amount outside wallet limits");
   const { utxos, rate } = await bitcoinState(sender);
-  const { input, size, fee, change } = selectInput(utxos, amount, rate);
+  const { input, size, fee, change } = selectInput({
+    symbol: "BTC", minimum: MIN_OUTPUT, maximum: MAX_MONEY, oneOutput: ONE_OUTPUT_VBYTES, twoOutputs: TWO_OUTPUT_VBYTES,
+  }, utxos, amount, rate);
   await verifyInput(input, owner.script);
 
   const tx = new Transaction({ version: 2 });
@@ -120,8 +107,8 @@ export async function prepareBitcoin(
     ],
     async revalidate() {
       const current = await bitcoinState(sender);
-      if (current.rate !== rate || !current.utxos.some((row) =>
-        row.txid === input.txid && row.vout === input.vout && row.value === input.value)) {
+      if (!inputCurrent("BTC", rate, current.rate, current.utxos.some((row) =>
+        row.txid === input.txid && row.vout === input.vout && row.value === input.value))) {
         throw new Error("Bitcoin input or fees changed. Review again.");
       }
       await verifyInput(input, owner.script);

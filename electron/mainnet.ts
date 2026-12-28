@@ -1,3 +1,4 @@
+import { mainnetReview, reviewValid } from "./reviews.js";
 import { randomUUID } from "node:crypto";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { isNative, nativeAddress, prepareNative, samePaymentTarget } from "./native-assets.js";
@@ -21,8 +22,7 @@ export type MainnetPlan = {
   finalize(signature: Uint8Array): { txHash: string; submit(): Promise<unknown> };
 };
 
-const TTL_MS = 90_000;
-type Pending = { identity: MainnetIdentity; plan: MainnetPlan; review: MainnetReview };
+type Pending = { identity: MainnetIdentity; plan: MainnetPlan; review: MainnetReview; outcomes: ReturnType<typeof mainnetReview>["outcomes"] };
 
 export class MainnetTransfers {
   #generation = 0;
@@ -44,7 +44,7 @@ export class MainnetTransfers {
 
   #assertCurrent(generation: number, review?: MainnetReview): void {
     if (generation !== this.#generation) throw new Error("Mainnet session changed");
-    if (review && Date.now() >= Date.parse(review.expiresAt)) throw new Error("Mainnet review expired");
+    if (review && !reviewValid(Date.parse(review.expiresAt))) throw new Error("Mainnet review expired");
   }
 
   async review(account: MainnetIdentity, recipient: unknown, rawAmount: unknown): Promise<MainnetReview> {
@@ -70,21 +70,16 @@ export class MainnetTransfers {
       : asset ? await prepareEthereum(sender, key, recipient, amount, asset)
       : await prepareBitcoin(sender, key, recipient, amount);
     this.#assertCurrent(generation);
-    if (this.#attempted.has(plan.spendKey)) {
-      throw new Error("This payment, nonce or input was already submitted. Check the previous transaction before continuing.");
-    }
-    const now = Date.now();
-    const deadline = Math.min(now + TTL_MS, plan.expiresAtMs ?? Infinity);
-    if (!Number.isSafeInteger(deadline) || deadline <= now) throw new Error("Mainnet review expired");
+    const { deadline, total, outcomes } = mainnetReview(amount, plan.fee, !!asset?.contract, plan.expiresAtMs, this.#attempted.has(plan.spendKey));
     const review: MainnetReview = {
       reviewId: randomUUID(),
       expiresAt: new Date(deadline).toISOString(),
       ...(asset ? { asset } : {}),
       ...(coin ? { coin } : {}),
       chain, sender, recipient: plan.recipient, amount: amount.toString(),
-      fee: plan.fee.toString(), total: ((asset?.contract ? 0n : amount) + plan.fee).toString(), details: plan.details,
+      fee: plan.fee.toString(), total, details: plan.details,
     };
-    this.#pending = { review, identity, plan };
+    this.#pending = { review, identity, plan, outcomes };
     return structuredClone(review);
   }
 
@@ -125,7 +120,7 @@ export class MainnetTransfers {
       const reply = await signed.submit().catch(() => undefined);
       if (session !== this.#session) throw new Error("Mainnet session changed");
       const matched = typeof reply === "string" && reply.toLowerCase() === signed.txHash;
-      return { ...review, txHash: signed.txHash, state: matched ? "submitted" : "unknown" };
+      return { ...review, txHash: signed.txHash, state: pending.outcomes[matched ? "matched" : "other"] };
     } finally {
       this.#executing = false;
     }

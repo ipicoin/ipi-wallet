@@ -9,6 +9,7 @@ import { AuthInfo, SignDoc, TxBody, TxRaw } from "cosmjs-types/cosmos/tx/v1beta1
 import { COSMOS_NETWORKS, type CosmosId } from "./cosmos-networks.js";
 import type { MainnetPlan } from "./mainnet.js";
 import { validMemo } from "./native-coins.js";
+import { nativeAmount, nativePolicy } from "./native-policy.js";
 import { fetchJson } from "./network.js";
 import { watchAddress } from "./watch-networks.js";
 
@@ -16,9 +17,6 @@ type Network = (typeof COSMOS_NETWORKS)[number];
 const keyType = "/cosmos.crypto.secp256k1.PubKey";
 const tendermint = "/cosmos/base/tendermint/v1beta1";
 const txPath = "/cosmos/tx/v1beta1";
-const maxGas = 400_000n;
-const minGas = 100_000n;
-const blockWindow = 60n;
 
 function check(ok: unknown, reason = "Invalid Cosmos SDK response"): asserts ok {
   if (!ok) throw new Error(reason);
@@ -46,18 +44,6 @@ export function cosmosAddress(id: CosmosId, key: Uint8Array): string {
   return bech32.encode(prefix, bech32.toWords(ripemd160(sha256(key))));
 }
 
-// Local, per-network price in base units. Never sign a fee or transaction
-// supplied by the REST node. Round fractional base units up exactly once.
-function feeFor(net: Network, gas: bigint) {
-  check(gas >= minGas && gas <= maxGas, "Simulation exceeds the wallet gas limit");
-  check(/^\d{1,20}(?:\.\d{1,18})?$/.test(net.gasPrice), "Invalid Cosmos fee policy");
-  const [whole, fraction = ""] = net.gasPrice.split(".");
-  const scale = 10n ** BigInt(fraction.length);
-  const price = BigInt(whole + fraction);
-  check(price > 0n, "Missing Cosmos fee policy");
-  return (price * gas + scale - 1n) / scale;
-}
-
 async function liveHeight(net: Network) {
   const url = net.origin + tendermint;
   const node = object(await fetchJson(url + "/node_info"));
@@ -67,13 +53,13 @@ async function liveHeight(net: Network) {
   ]);
   check(object(sync).syncing === false, "Network node is still syncing");
   const height = uint(object(set).block_height);
-  check(height > 0n && height + blockWindow < (1n << 63n), "Invalid Cosmos block height");
-  return height;
+  const plan = nativePolicy("cosmos-height", String(height));
+  return { height, timeoutHeight: BigInt(plan.deadline) };
 }
 
 async function state(net: Network, sender: string, key: Uint8Array) {
   // Verify public network metadata before disclosing the sender.
-  const height = await liveHeight(net);
+  const { height, timeoutHeight } = await liveHeight(net);
   const [auth, bank] = await Promise.all([
     fetchJson(net.origin + "/cosmos/auth/v1beta1/accounts/" + sender),
     fetchJson(net.origin + "/cosmos/bank/v1beta1/balances/" + sender + "/by_denom?denom=" + net.denom),
@@ -95,7 +81,7 @@ async function state(net: Network, sender: string, key: Uint8Array) {
   }
   const coin = object(object(bank).balance);
   check(coin.denom === net.denom, "Unexpected Cosmos balance denomination");
-  return { height, sequence, accountNumber, balance: uint(coin.amount, 256) };
+  return { height, timeoutHeight, sequence, accountNumber, balance: uint(coin.amount, 256) };
 }
 
 function post(bytes: Uint8Array, broadcast = false): RequestInit {
@@ -109,7 +95,7 @@ function post(bytes: Uint8Array, broadcast = false): RequestInit {
 async function simulate(net: Network, bytes: Uint8Array) {
   const reply = object(await fetchJson(net.origin + txPath + "/simulate", post(bytes)));
   const gas = uint(object(reply.gas_info).gas_used);
-  check(gas > 0n && gas <= maxGas && !("code" in reply) && !("error" in reply),
+  check(!("code" in reply) && !("error" in reply),
     "Cannot simulate this Cosmos transfer within the wallet gas limit");
   return gas;
 }
@@ -123,11 +109,10 @@ export async function prepareCosmos(
   const recipient = watchAddress(id, destination);
   check(recipient === destination && recipient !== sender &&
     recipient !== bech32.encode(net.prefix, bech32.toWords(new Uint8Array(20))), "Invalid Cosmos recipient");
-  check(typeof amount === "bigint" && amount > 0n && amount < (1n << 128n), "Invalid Cosmos amount");
+  nativeAmount("cosmos", amount);
   check(memo === "" || validMemo(memo), "Invalid public memo");
   const account = await state(net, sender, publicKey);
-  const { sequence, accountNumber } = account;
-  const timeoutHeight = account.height + blockWindow;
+  const { sequence, accountNumber, timeoutHeight } = account;
   const message = MsgSend.encode({
     fromAddress: sender, toAddress: recipient, amount: [{ denom: net.denom, amount: String(amount) }],
   }).finish();
@@ -143,14 +128,14 @@ export async function prepareCosmos(
   })).finish();
   const encode = (authInfoBytes: Uint8Array, signature = new Uint8Array(64)) =>
     TxRaw.encode({ bodyBytes, authInfoBytes, signatures: [signature] }).finish();
-  const enough = (fee: bigint, balance: bigint) => check(balance >= amount + fee, "Insufficient balance for amount and fee");
-  const floor = feeFor(net, minGas);
-  enough(floor, account.balance);
-  const used = await simulate(net, encode(authBytes(minGas, floor)));
-  const adjusted = (used * 14n + 9n) / 10n;
-  const gasLimit = adjusted < minGas ? minGas : adjusted;
-  const fee = feeFor(net, gasLimit);
-  enough(fee, account.balance);
+  // The trusted price comes from the local network catalog, never the REST simulation.
+  const quote = (used: bigint | null) => nativePolicy("cosmos", {
+    amount: String(amount), balance: String(account.balance), price: net.gasPrice, used: used === null ? null : String(used),
+  });
+  const floor = quote(null);
+  const used = await simulate(net, encode(authBytes(BigInt(floor.gas), BigInt(floor.fee))));
+  const plan = quote(used);
+  const gasLimit = BigInt(plan.gas), fee = BigInt(plan.fee);
   const authInfoBytes = authBytes(gasLimit, fee);
   const signBytes = SignDoc.encode({ bodyBytes, authInfoBytes, chainId: net.chainId, accountNumber }).finish();
   const digest = sha256(signBytes);
@@ -162,11 +147,12 @@ export async function prepareCosmos(
     ],
     async revalidate() {
       const current = await state(net, sender, publicKey);
-      check(current.sequence === sequence && current.accountNumber === accountNumber &&
-        current.height >= account.height && current.height + 2n <= timeoutHeight,
-      "Cosmos account or block changed. Review again.");
-      enough(fee, current.balance);
-      check(await simulate(net, encode(authInfoBytes)) <= gasLimit, "Gas estimate changed. Review again.");
+      nativePolicy("cosmos-check", {
+        account_unchanged: current.sequence === sequence && current.accountNumber === accountNumber,
+        initial: String(account.height), current: String(current.height), balance: String(current.balance),
+        amount: String(amount), fee: String(fee),
+      });
+      nativePolicy("cosmos-gas", { used: String(await simulate(net, encode(authInfoBytes))), limit: plan.gas });
     },
     finalize(signature) {
       check(signature.length === 64 && secp256k1.verify(signature, digest, publicKey,

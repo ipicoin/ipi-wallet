@@ -1,13 +1,18 @@
 schema: spec-driven
 
 context: |
-  IPI Wallet is an Electron and TypeScript desktop wallet for Linux.
-  The main process validates renderer requests and owns network and card access.
+  IPI Wallet is a Linux Electron wallet with a Svelte and rom-ui renderer.
+  The main process validates typed IPC requests and owns network and card access.
+  The sibling ipi-ecosystem-integration host runs the Rust rules in rom/ in memory.
+  Multicards owns the persistent vault-links resource for local reconciliation.
+  Personal recovery uses the desktop keyring.
   Preserve card session boundaries, explicit signing gates and read-only views.
   Keep documents and scenarios in English. See SECURITY.md and docs/PRIVACY.md.
 rules:
   specs:
     - Describe user-visible behavior and failure cases with testable scenarios.
+    - Identify the active profile and distinguish local evidence from verified contract state.
   tasks:
     - Include relevant offline tests and strict OpenSpec validation.
     - Record hardware and live-network evidence separately from simulated results.
+    - Check changes spanning a station, SDK or contract with the integration runner's verify:rom suite.

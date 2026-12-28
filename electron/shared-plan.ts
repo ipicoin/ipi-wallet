@@ -6,8 +6,15 @@ import { MsgExecuteContract, MsgInstantiateContract } from "cosmjs-types/cosmwas
 import { base64, record, tokenId } from "./nft-inventory.js";
 import { displayAmountToUint128 } from "./security.js";
 import { address, type SharedNetwork, uint } from "./shared-network.js";
-import { actionGas, createGas, sharedFee } from "./shared-fees.js";
+import { decide } from "@ipi/rom";
+import { roster } from "./roster.js";
 import type { SharedAction, SharedReview, SharedStatus } from "./shared-types.js";
+
+function plan(action: "quote" | "check" | "handoff", input: unknown) {
+  const result = decide("vault-plans", { fee: "", gas: 0, remaining: "", low: false, issue: null }, action, input);
+  if (result.issue) throw new Error(result.issue);
+  return result;
+}
 
 const funds = (amount: string) => [{ denom: "aipi", amount }];
 const json = (message: object) => Buffer.from(JSON.stringify(message));
@@ -38,10 +45,11 @@ async function objectTransfer(net: SharedNetwork, status: SharedStatus, source: 
   const [owner, issuance] = await Promise.all([
     net.owner(token_id, physical), net.rest.query({ issuance: { token_id } }, physical),
   ]);
-  if (owner !== vault && (owner !== card || recipient !== vault)) throw new Error("Expected a transfer into or out of this wallet");
-  const remaining = BigInt(expires_height) - BigInt(height);
-  if (owner === recipient || remaining <= 0n || remaining > 1000n || issuance.burned !== false ||
-      issuance.token_id !== token_id || issuance.action_sequence !== sequence) throw new Error("Stale object transfer");
+  plan("handoff", {
+    from_vault: owner === vault, from_card: owner === card, to_vault: recipient === vault,
+    same_owner: owner === recipient, height, expiry: expires_height,
+    current: issuance.burned === false && issuance.token_id === token_id && issuance.action_sequence === sequence,
+  });
   const ext = record(issuance.extension);
   const key = base64(ext.chip_public_key);
   if (key.length !== 33 || signature.length !== 64 || typeof ext.binding_sha256 !== "string" ||
@@ -67,7 +75,19 @@ async function objectTransfer(net: SharedNetwork, status: SharedStatus, source: 
 
 // Construct only typed operations. Neither a contract address nor arbitrary protobuf bytes come from the renderer.
 export async function planShared(net: SharedNetwork, status: SharedStatus, action: SharedAction) {
-  const { card, vault, digital, physical, chainId, role } = status;
+  const { card, vault, digital, physical, chainId, members, invitations, height } = status;
+  const target = action.kind === "invite" || action.kind === "remove" || action.kind === "cancelInvite"
+    ? address(action.address, 20) : undefined;
+  roster(members, invitations, card, !!vault, members.length, action.kind, target);
+  const items = action.kind === "migrate" && Array.isArray(action.tokenIds) && action.tokenIds.length <= 8
+    ? action.tokenIds.map(tokenId) : [];
+  const cost = action.kind === "create" && action.amount === "0" ? "0"
+    : action.kind === "buy" ? uint(action.price, 128)
+    : action.kind === "create" || action.kind === "deposit" || action.kind === "send" ? displayAmountToUint128(action.amount) : "0";
+  const { fee, gas, remaining, low } = plan("quote", {
+    operation: action.kind, card: status.cardBalance, balance: status.balance, amount: cost,
+    items: items.map(id => String(items.indexOf(id))),
+  });
   const messages: Any[] = [];
   const details: SharedReview["details"] = [];
   const warnings: string[] = [];
@@ -78,35 +98,30 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
     if (recipient.length !== card.length) await net.verifyVault(address(recipient, 32));
     return recipient;
   };
-  const spend = (amount: string) => {
-    if (BigInt(amount) > BigInt(status.balance)) throw new Error("Insufficient shared balance");
-    detail("Wallet pays", display(amount));
-  };
   const offer = async (id: string, expected: string) => {
     const [owner, listing] = await Promise.all([net.owner(id), net.listing(id)]);
-    if (owner !== expected || (listing && listing.seller !== owner)) throw new Error("NFT owner changed");
+    plan("check", {
+      operation: action.kind, height, owner: owner === expected, seller: !listing || listing.seller === owner,
+      listed: !!listing, same_listing: "listingId" in action && action.listingId === (listing?.listingId ?? null),
+      same_price: true, expiry: listing?.expiresHeight ?? null, next: action.kind === "list" ? uint(action.expiresHeight) : null,
+    });
     return listing;
   };
-  let cardCost = 0n;
-  let gas = actionGas;
   let invitee: string | undefined;
   if (action.kind === "create") {
-    if (vault !== null || role !== "none") throw new Error("A wallet is already linked");
-    const amount = action.amount === "0" ? "0" : displayAmountToUint128(action.amount);
+    const amount = cost;
     detail("Initial deposit", display(amount));
     detail("Vault code ID", net.profile.codeId);
     detail("Digital collection", digital);
     if (physical) detail("Object collection", physical);
     warnings.push("Keep this wallet address. Each accepted card can spend all assets and remove other cards.");
-    cardCost = BigInt(amount);
-    gas = createGas;
     const value = MsgInstantiateContract.encode(MsgInstantiateContract.fromPartial({
       sender: card, codeId: BigInt(net.profile.codeId), label: "IPI shared wallet",
       msg: json({ expected_chain_id: chainId, digital, physical }), funds: amount === "0" ? [] : funds(amount),
     })).finish();
     messages.push(Any.fromPartial({ typeUrl: "/cosmwasm.wasm.v1.MsgInstantiateContract", value }));
   } else {
-    if (!vault || role !== (action.kind === "accept" ? "invited" : "member")) throw new Error("Card access changed");
+    if (!vault) throw new Error("Card access changed");
     const call = (msg: object) => messages.push(execute(card, vault, msg));
     switch (action.kind) {
       case "accept":
@@ -114,28 +129,23 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
         call({ accept_invitation: {} });
         break;
       case "invite": case "remove": case "cancelInvite": {
-        const target = address(action.address, 20);
-        const active = status.members.includes(target), pending = status.invitations.includes(target);
+        if (!target) throw new Error("Invalid controller address");
         detail("Controller", target);
         if (action.kind === "invite") {
-          if (active || pending) throw new Error("Card already linked or invited");
           warnings.push("After acceptance this card can spend all funds, move every digital NFT and remove your card.");
           invitee = target;
           call({ invite_card: { address: target } });
         } else if (action.kind === "remove") {
-          if (!active || status.members.length <= 1) throw new Error("Cannot remove the last or an inactive card");
           warnings.push("This also cancels invitations issued by the removed card.");
           if (target === card) warnings.push("You are removing your own access to the shared wallet.");
           call({ remove_card: { address: target } });
         } else {
-          if (!pending) throw new Error("No pending invitation");
           call({ cancel_invitation: { address: target } });
         }
         break;
       }
       case "deposit": {
-        const amount = displayAmountToUint128(action.amount);
-        cardCost = BigInt(amount);
+        const amount = cost;
         call({ assert_member: {} });
         detail("From card to shared wallet", display(amount));
         const value = MsgSend.encode(MsgSend.fromPartial({ fromAddress: card, toAddress: vault, amount: funds(amount) })).finish();
@@ -144,34 +154,33 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
       }
       case "send": {
         const recipient = await destination(action.recipient);
-        const amount = displayAmountToUint128(action.amount);
+        const amount = cost;
         detail(recipient.length === card.length ? "Recipient · personal account" : "Recipient · shared wallet", recipient);
-        spend(amount);
+        detail("Wallet pays", display(amount));
         call({ transfer: { recipient, amount } });
         break;
       }
       case "buy": {
         const id = tokenId(action.tokenId);
         const listing = await net.listing(id);
-        if (!listing || listing.listingId !== action.listingId || listing.price !== action.price ||
-            listing.seller === vault || await net.owner(id) !== listing.seller ||
-            BigInt(listing.expiresHeight) <= BigInt(status.height)) throw new Error("This offer is no longer available");
+        plan("check", {
+          operation: action.kind, height, listed: !!listing, owner: !!listing && await net.owner(id) === listing.seller,
+          seller: listing?.seller !== vault, same_listing: listing?.listingId === action.listingId, same_price: listing?.price === action.price,
+          expiry: listing?.expiresHeight ?? null, next: null,
+        });
+        if (!listing) throw new Error("This offer is no longer available");
         detail("Collection", digital);
         detail("NFT", id);
         detail("Seller", listing.seller);
         detail("Listing", listing.listingId);
         detail("Expires at block", listing.expiresHeight);
-        spend(listing.price);
+        detail("Wallet pays", display(listing.price));
         call({ buy: { token_id: id, listing_id: listing.listingId, price: listing.price } });
         break;
       }
       case "list": case "cancel": case "transfer": {
         const token_id = tokenId(action.tokenId);
         const old = await offer(token_id, vault);
-        if (action.listingId !== (old?.listingId ?? null) || (action.kind === "cancel" && !old) ||
-            (old && BigInt(old.expiresHeight) <= BigInt(status.height))) {
-          throw new Error("Listing changed. Refresh My NFTs and review again.");
-        }
         const expected_listing_id = old?.listingId ?? "0";
         detail("Collection", digital);
         detail("NFT", token_id);
@@ -182,7 +191,6 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
         if (action.kind === "list") {
           const price = displayAmountToUint128(action.priceIpi);
           const expires_height = uint(action.expiresHeight);
-          if (BigInt(expires_height) <= BigInt(status.height)) throw new Error("Choose a future expiry block");
           detail("Public sale price", display(price));
           detail("Expires at block", expires_height);
           if (old) warnings.push("This replaces the current offer.");
@@ -198,10 +206,7 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
         break;
       }
       case "migrate": {
-        const ids = action.tokenIds;
-        if (!Array.isArray(ids) || !ids.length || ids.length > 8 || new Set(ids).size !== ids.length) {
-          throw new Error("Choose one to eight distinct NFTs");
-        }
+        const ids = items;
         const offers = await Promise.all(ids.map(id => offer(tokenId(id), card)));
         detail("Collection", digital);
         detail("New owner", vault);
@@ -213,7 +218,6 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
           if (old) detail("Cancels listing #" + old.listingId, display(old.price));
           messages.push(execute(card, digital, { transfer_nft: { token_id, recipient: vault } }));
         });
-        gas += BigInt(ids.length - 1) * 500_000n;
         break;
       }
       case "physical": {
@@ -232,14 +236,11 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
       default: throw new Error("Unknown shared wallet operation");
     }
   }
-  const fee = sharedFee(gas).toString();
-  if (cardCost + BigInt(fee) > BigInt(status.cardBalance)) throw new Error("Fund this card address on Finance for the deposit and network fee");
   if (action.kind === "create" || action.kind === "deposit") {
-    const remaining = BigInt(status.cardBalance) - cardCost - BigInt(fee);
-    detail("Card balance after deposit and fee", display(remaining.toString()));
-    if (remaining < sharedFee(actionGas)) warnings.push("This card will need more IPI to pay for its next wallet action.");
+    detail("Card balance after deposit and fee", display(remaining));
+    if (low) warnings.push("This card will need more IPI to pay for its next wallet action.");
   }
   const account = await net.account(card);
   net.current();
-  return { account, messages, details, warnings, fee, gas, invitee };
+  return { account, messages, details, warnings, fee, gas: BigInt(gas), invitee };
 }

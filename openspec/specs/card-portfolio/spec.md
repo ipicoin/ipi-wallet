@@ -44,3 +44,44 @@ The wallet SHALL export an unencrypted versioned account list containing a card 
 
 - **WHEN** a file contains even one entry with a provider override
 - **THEN** the wallet rejects the entire file and leaves the saved list unchanged
+
+### Requirement: Address book slots
+
+Wallet SHALL use the same local ROM action for both address books. Only
+opaque identifiers and slot numbers MAY enter the in-memory resource. The
+card session SHALL require a matching response before adopting any mutation.
+
+#### Scenario: Reuse the first gap
+
+- **WHEN** a saved contact leaves a gap in an otherwise full 200-slot book
+- **THEN** the next new contact takes that slot without moving other entries
+- **AND** editing a missing contact fails
+
+### Requirement: Resumable card initialization
+
+The `wallet-profiles` action SHALL plan verification and writes from the
+observed profiles. Before using the plan, Wallet SHALL require the reviewed
+reader, profile salts and existing public keys to match the current card.
+Only the card adapter SHALL perform the planned writes.
+
+#### Scenario: An existing profile fails verification
+
+- **WHEN** IPI and Bitcoin already exist, Ethereum is empty and Bitcoin verification fails
+- **THEN** Wallet stops before initializing Ethereum
+- **AND** after successful verification of both existing profiles a retry writes only Ethereum
+
+#### Scenario: A different card replaces the reviewed one
+
+- **WHEN** a reader, salt or existing key has changed since review
+- **THEN** Wallet refuses the stale plan before any credential check or write
+
+### Requirement: Portfolio and transfer decisions on ROM
+
+Wallet SHALL use `wallet-portfolios` and `wallet-asset-access` for membership,
+merge and access decisions. It SHALL calculate EVM fees, UTXO selection and
+XRP, Cosmos and TRON transfer constraints using ROM before signing.
+
+#### Scenario: Balance checks return out of order
+
+- **WHEN** a newer custom contract was checked before the previous check returned
+- **THEN** only the latest check for the current session can authorize addition through the picker

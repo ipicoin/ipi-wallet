@@ -97,3 +97,32 @@ It SHALL neither activate a profile nor request a signature.
 - **WHEN** the code catalog is incomplete or has zero or multiple matching uploads
 - **THEN** the report identifies a blocker and has no deployment candidate
 - **AND** an existing profile cannot override that failure
+
+### Requirement: Use the Multicards application rules
+
+Wallet SHALL use the shared ROM actions for controller access, budgets,
+inventory, listing checks and submission. The visible fee estimate SHALL
+come from the same budget as the review.
+
+#### Scenario: A purchase includes an unrelated amount
+
+- **WHEN** the listing price exceeds shared funds and an additional amount is lower
+- **THEN** the review is refused using the listing price before any signature
+
+### Requirement: Recover a shared submission in the same profile
+
+Wallet SHALL select the `vault-links` record by deployment and controller.
+It SHALL validate and import a legacy JSON link only when that record is
+absent. It SHALL retain the original file and block a wallet switch while
+a submission remains pending. Restoring a link SHALL confer no authority.
+
+#### Scenario: A different deployment uses the same card
+
+- **WHEN** Wallet imported a pending hash and the operator selects a different Vault code ID
+- **THEN** the second deployment cannot inherit the first link or its pending hash
+
+#### Scenario: Acknowledgement was interrupted after writing the archive
+
+- **WHEN** the pending operation survives a restart and its receipt file already exists
+- **THEN** Wallet accepts an identical archive and records resolution of that exact hash
+- **AND** a different archive prevents resolution and remains untouched

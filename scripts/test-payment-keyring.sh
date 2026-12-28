@@ -12,6 +12,8 @@ timeout 60s bwrap --die-with-parent --unshare-all --clearenv \
   --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --proc /proc --dev /dev --tmpfs /tmp --dir /tmp/.X11-unix --tmpfs /run --perms 0700 --dir /run/test --dir /home/test \
   --ro-bind "$xvfb" /test/Xvfb --ro-bind "$PWD/node_modules/electron/dist" /electron \
+  --ro-bind "$(realpath node_modules/@ipi/rom)" /test/node_modules/@ipi/rom \
+  --ro-bind "$PWD/../ipi-ecosystem-integration/rom/target/release/ipi-rom" /test/ipi-rom --setenv IPI_ROM_BIN /test/ipi-rom \
   --ro-bind "$PWD/node_modules/@noble" /test/node_modules/@noble \
   --ro-bind "$PWD/node_modules/@scure" /test/node_modules/@scure \
   --ro-bind "$PWD/node_modules/cosmjs-types" /test/node_modules/cosmjs-types \

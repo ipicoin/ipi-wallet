@@ -1,7 +1,15 @@
 import { expect, it } from "vitest";
 import type { AssetCatalog } from "../electron/evm-types";
-import { MAX_PORTFOLIO_ENTRIES } from "./portfolio-accounts";
-import { exportPortfolio, importPortfolio, MAX_PORTFOLIO_BACKUP_BYTES } from "./portfolio-backup";
+import { portfolio, type PortfolioEntry } from "../electron/portfolio";
+import { MAX_PORTFOLIO_BACKUP_BYTES } from "./portfolio-backup";
+
+const MAX_PORTFOLIO_ENTRIES = 2048;
+function exportPortfolio(owner: string, entries: PortfolioEntry[]) {
+  return portfolio(owner, JSON.stringify(entries), { operation: "export" }, catalog).file!;
+}
+function importPortfolio(owner: string, text: string, known: AssetCatalog) {
+  return portfolio(owner, null, { operation: "preview", text }, known).accounts.map(account => account.entry);
+}
 
 const xrp = { networkKey: "xrp" };
 const usdc = { networkKey: "evm-1", contract: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" };
@@ -64,4 +72,6 @@ it("round-trips the maximum number of custom tokens without metadata or a networ
   const text = exportPortfolio("card-a", entries);
   expect(text.length).toBeLessThan(MAX_PORTFOLIO_BACKUP_BYTES);
   expect(importPortfolio("card-a", text, catalog)).toEqual(entries);
+  expect(() => portfolio("card-a", JSON.stringify([xrp]), { operation: "merge", text }, catalog)).toThrow("Too many");
+  expect(() => portfolio("card-a", JSON.stringify(entries), { operation: "add", entry: xrp }, catalog)).toThrow("Too many");
 });

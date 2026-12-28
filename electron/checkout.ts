@@ -1,3 +1,4 @@
+import { decide } from "@ipi/rom";
 import { createHash } from "node:crypto";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bech32 } from "@scure/base";
@@ -8,7 +9,6 @@ import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 
 const maxBytes = 131_072;
-const skewMs = 30_000;
 const prefix = "IPIQR3:";
 const root = `${ENDPOINTS.rest}/ipi/checkout/v1`;
 const replayFields = ["checkout_id", "request_id", "request_hash", "nonce", "card_proof_identity"] as const;
@@ -97,21 +97,23 @@ function terminalBytes(r: CheckoutEvidence, signed: boolean): string {
   return `${body.slice(0, -1)},"card_read_counter":${r.card_read_counter}${hash}}`;
 }
 
+function check(action: "sign" | "validate" | "replay" | "products" | "receipt" | "settle", input: object) {
+  const { issue } = decide("checkout-terms", { issue: null }, action, input);
+  if (issue) throw new Error("Checkout: " + issue);
+}
+
 function checkTime(r: CheckoutRequest): void {
-  const lifetime = r.expires_at_ms - r.created_at_ms;
-  const now = Date.now();
-  // Never start signing after expiry, even during the chain's skew allowance.
-  requireValue(lifetime >= 300_000 && lifetime <= 900_000 && r.created_at_ms <= now + skewMs && now < r.expires_at_ms,
-    "request expired or outside its validity window");
+  check("sign", { now: Date.now(), created: r.created_at_ms, expires: r.expires_at_ms });
 }
 
 function validateTerms(r: CheckoutEvidence, buyer: string): void {
-  requireValue(r.buyer === buyer && r.merchant_address !== buyer, "wrong buyer or self-payment");
-  requireValue(r.chain_id === CHAIN.cosmosChainId && r.denomination === CHAIN.baseDenom, "wrong chain or denomination");
-  requireValue(new Set(r.products.map(p => p.product_id)).size === r.products.length, "duplicate product");
-  requireValue(r.products.every(p => p.expected_owner === r.merchant_address), "unexpected product owner");
-  const sum = r.products.reduce((acc, p) => acc + BigInt(p.line_total), 0n);
-  requireValue(sum > 0n && sum.toString() === r.total_amount, "product total mismatch");
+  check("validate", {
+    buyer: r.buyer === buyer, self_payment: r.merchant_address === buyer,
+    chain: r.chain_id === CHAIN.cosmosChainId, denomination: r.denomination === CHAIN.baseDenom,
+    products: r.products.map(p => sha256(Buffer.from(p.product_id))),
+    owned: r.products.map(p => p.expected_owner === r.merchant_address),
+    prices: r.products.map(p => p.line_total), total: r.total_amount,
+  });
   requireValue(sha256(terminalBytes(r, false)) === r.request_hash, "request hash mismatch");
 }
 
@@ -190,16 +192,20 @@ export async function verifyCheckout(r: CheckoutRequest, buyer: string): Promise
 
   // Query exposes five replay identifiers. Only the keeper can compare the
   // read counter with the previous high-water mark, atomically at settlement.
-  await Promise.all(replayFields.map(async field => {
-    const { used } = await query("replay", field, r[field]);
-    requireValue(used === false, "request already used or replay status unavailable");
-  }));
+  const unused = await Promise.all(replayFields.map(async field =>
+    (await query("replay", field, r[field])).used === false));
+  check("replay", { unused });
   for (let i = 0; i < r.products.length; i += 5) {
-    await Promise.all(r.products.slice(i, i + 5).map(async p => {
-      const current = record((await query("products", p.product_id, "owner")).product);
-      requireValue(current.active === true && current.transferable === true && current.product_id === p.product_id &&
-        current.tag_uid === p.tag_uid && current.current_owner === p.expected_owner, "product unavailable or ownership changed");
-    }));
+    const batch = r.products.slice(i, i + 5);
+    const products = await Promise.all(batch.map(async p => record((await query("products", p.product_id, "owner")).product)));
+    check("products", {
+      active: products.map(p => p.active === true),
+      transferable: products.map(p => p.transferable === true),
+      matching: products.map((p, index) => {
+        const { product_id, tag_uid, expected_owner } = batch[index];
+        return matches(p, { product_id, tag_uid, current_owner: expected_owner });
+      }),
+    });
   }
   checkTime(r);
 }
@@ -254,30 +260,28 @@ function eventFields(event: Record<string, unknown>): Record<string, string> {
 // Called only after checking the signed transaction hash, code and height.
 export function verifyCheckoutReceipt(r: CheckoutEvidence, events: unknown[]): void {
   const common = { checkout_id: r.checkout_id, amount: r.total_amount, denomination: r.denomination };
-  const pending = new Set(r.products.map(p => p.product_id));
-  let settled = false;
-  let paid = false;
+  const settlements: boolean[] = [], payments: boolean[] = [], transfers: number[] = [];
+  const ids = r.products.map(p => p.product_id);
   for (const event of events) {
     if (!event || typeof event !== "object" || !("type" in event)) continue;
     if (event.type === "ipi_checkout_settled") {
-      requireValue(!settled && matches(eventFields(record(event)), {
+      settlements.push(matches(eventFields(record(event)), {
         ...common, buyer: r.buyer, merchant: r.merchant_address, item_count: String(r.products.length),
         terminal_key_id: r.terminal_key_id, ipi_card_commitment: r.ipi_card_commitment, card_read_counter: r.card_read_counter,
-      }), "settlement event mismatch");
-      settled = true;
+      }));
     } else if (event.type === "ipi_payment_transferred") {
-      requireValue(!paid && matches(eventFields(record(event)), {
+      payments.push(matches(eventFields(record(event)), {
         ...common, payer: r.buyer, recipient: r.merchant_address,
-      }), "payment event mismatch");
-      paid = true;
+      }));
     } else if (event.type === "ipi_product_ownership_transferred") {
       const fields = eventFields(record(event));
-      requireValue(pending.delete(fields.product_id) && matches(fields, {
+      const valid = matches(fields, {
         checkout_id: r.checkout_id, previous_owner: r.merchant_address, new_owner: r.buyer,
-      }), "ownership event mismatch");
+      });
+      transfers.push(valid ? ids.indexOf(fields.product_id) + 1 : 0);
     }
   }
-  requireValue(settled && paid && pending.size === 0, "incomplete settlement receipt");
+  check("receipt", { count: ids.length, settlements, payments, transfers });
 }
 
 export async function verifyCheckoutSettlement(r: CheckoutEvidence, height: string): Promise<void> {
@@ -287,14 +291,18 @@ export async function verifyCheckoutSettlement(r: CheckoutEvidence, height: stri
   const items = sortedProducts(r).map(({ expected_owner: _, ...product }) => product);
   const ids = result.product_ids;
   const time = timestamp(result.settled_at_ms);
-  requireValue(/^[1-9][0-9]{0,18}$/.test(height) && time >= r.created_at_ms - skewMs && time <= r.expires_at_ms + skewMs &&
-    Array.isArray(ids) && ids.length === r.products.length && ids.every((id, i) => id === r.products[i].product_id) &&
-    matches(result, {
-      status: "SETTLED", protocol_version: 2, chain_id: r.chain_id, settled_at_height: height,
+  check("settle", {
+    time, created: r.created_at_ms, expires: r.expires_at_ms,
+    height: /^[1-9][0-9]{0,18}$/.test(height) && result.settled_at_height === height,
+    products: Array.isArray(ids) && ids.length === r.products.length && ids.every((id, i) => id === r.products[i].product_id),
+    settled: result.status === "SETTLED",
+    matching: matches(result, {
+      protocol_version: 2, chain_id: r.chain_id,
       checkout_id: r.checkout_id, request_id: r.request_id, request_hash: r.request_hash, nonce: r.nonce,
       buyer: r.buyer, merchant: r.merchant_address, merchant_id: r.merchant_id, terminal_id: r.terminal_id,
       terminal_key_id: r.terminal_key_id, denomination: r.denomination, total_amount: r.total_amount,
       ipi_card_commitment: r.ipi_card_commitment, card_verification_config_id: r.card_verification_config_id,
       card_proof_identity: r.card_proof_identity, card_read_counter: r.card_read_counter, item_commitment: sha256(goJson(items)),
-    }), "on-chain settlement differs from the signed request");
+    }),
+  });
 }

@@ -109,6 +109,20 @@ it("keeps all 200 valid contacts editable and reuses the lowest vacant slot", as
   store.lock();
 });
 
+it("recomputes vacancies on deletion and advances only on a confirmed save", async () => {
+  const { init, store, bridge } = fixture();
+  const { session } = await init();
+  await store.save(owner, session, item(1));
+  const { rows } = await store.save(owner, session, item(2));
+  await store.remove(owner, session, rows[0].id);
+  bridge.mockClear();
+  await store.save(owner, session, item(3));
+  await expect(store.save(owner, session, item(3))).rejects.toThrow("already");
+  await store.save(owner, session, item(4));
+  expect(bridge.mock.calls.map(args => args[5])).toEqual(["0", "2"]);
+  store.lock();
+});
+
 it("does not publish a partial list on substitution, duplicate slots, or malformed records", async () => {
   const { init, store, rows, bridge } = fixture();
   const { session } = await init();

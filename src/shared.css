@@ -83,7 +83,8 @@
 .shared-tabs { margin-bottom: 14px; }
 .shared-tabs [aria-pressed=true] { color: var(--accent); background: var(--accent-bg); border-color: var(--accent-line); }
 .shared-wallet .shared-pick { cursor: pointer; margin: 0; font-weight: 400; color: var(--ink); }
-.shared-wallet .shared-pick input { flex: none; width: 18px; height: 18px; accent-color: var(--action); }
+.shared-wallet .shared-pick [role=checkbox] { flex: none; width: 18px; height: 18px; border: 1px solid var(--line-strong); }
+.shared-wallet .shared-pick [aria-checked=true] { color: white; background: var(--action); }
 .shared-wallet .shared-warning { color: var(--amber); }
 .shared-wallet [data-action=acknowledge] label { display: block; margin-bottom: 14px; cursor: pointer; }
 .shared-wallet [data-action=acknowledge] input { accent-color: var(--action); }

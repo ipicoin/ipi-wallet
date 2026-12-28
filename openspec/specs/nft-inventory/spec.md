@@ -25,6 +25,20 @@ Source and packaged builds SHALL default to the recorded Finance IPI Digital col
 - **WHEN** the wallet verifies the collection
 - **THEN** it rejects the page before sending the owner's address
 
+### Requirement: Local verification before disclosing the account
+
+The main process SHALL use the ROM `vault-inventory` and `nft-readers`
+actions to check the selected network, collection identity, code ID and
+the checksum of the downloaded bytes. The rom-ui view SHALL request a
+page through the typed preload API. Only the main process MAY select a
+deployment file or query the trusted REST gateway.
+
+#### Scenario: The host becomes unavailable after a successful read
+
+- **WHEN** the operator refreshes an inventory and the local verification action cannot complete
+- **THEN** Wallet refuses the new page before sending an owner query
+- **AND** it cannot reuse a previous page's verification to authorize the request
+
 ### Requirement: Read-only inventory for the active account
 
 My NFTs SHALL show at most eight strictly increasing IDs per page after checking each with `owner_of`. It SHALL discard stale results on session changes, fetch no artwork or token URLs, and leave payment configuration and signing untouched.
@@ -39,3 +53,8 @@ My NFTs SHALL show at most eight strictly increasing IDs per page after checking
 
 - **WHEN** the card session changes during a request or any displayed token has a different owner
 - **THEN** the wallet discards the page
+
+#### Scenario: An index repeats the previous cursor
+
+- **WHEN** a later page starts with its exclusive cursor or contains a duplicate ID
+- **THEN** Wallet rejects that page without advancing the cursor

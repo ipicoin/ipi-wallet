@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { verifiedRelaySlot, verifyContractInfo } from "./contract-info.js";
+import { relayProof, verifiedRelaySlot, verifiedRelaySlots, verifyContractInfo } from "./contract-info.js";
 
 describe("wallet contract configuration", () => {
   it("requires the queried address, exact code ID and no administrator", () => {
@@ -27,6 +27,19 @@ describe("wallet contract configuration", () => {
     }
     expect(() => verifiedRelaySlot({ ...config, denom: "other" })).toThrow();
     for (const relay_count of ["05", 4, 6, [5]]) expect(() => verifiedRelaySlot({ ...config, relay_count })).toThrow();
+  });
+
+  it("checks all five addresses and binds the reviewed slot order to the live pool", () => {
+    expect(() => relayProof("pool", { count: 4, distinct: 4 })).toThrow("Exactly 5");
+    expect(() => relayProof("pool", { count: 5, distinct: 4 })).toThrow("unique");
+    relayProof("pool", { count: 5, distinct: 5 });
+    const slots = [3, 1, 0, 4, 2];
+    const rows = slots.map(slot => ({ slot, denom: "aipi", relay_count: 5 }));
+    expect(verifiedRelaySlots(rows, null)).toEqual(slots);
+    expect(verifiedRelaySlots(rows, slots)).toEqual(slots);
+    expect(() => verifiedRelaySlots(rows.toReversed(), slots)).toThrow("changed after review");
+    expect(() => verifiedRelaySlots([...rows.slice(1), rows[1]], null)).toThrow("exactly once");
+    expect(() => verifiedRelaySlots([{ ...rows[0], slot: "03" }, ...rows.slice(1)], null)).toThrow("config");
   });
 });
 

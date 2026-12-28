@@ -1,14 +1,20 @@
 # IPI Wallet architecture
 
-IPI Wallet is an Electron desktop application with three trust boundaries:
+The physical-card Wallet uses four local components.
 
-1. The sandboxed renderer displays balances and collects user intent.
+1. The sandboxed Svelte renderer uses rom-ui controls and a typed preload
+   API to display balances and collect user intent.
 2. The Electron main process validates requests, talks to network endpoints,
    builds transactions and verifies card signatures.
-3. `electron/card_bridge.py` is the narrow PC/SC adapter for IPI Java Card
-   applets. Arguments are delivered over stdin, not process arguments.
+3. The main process invokes [ROM rules](../rom/README.md) through a local
+   child process. Session decisions use memory. The Multicards store keeps
+   link and transaction references in the profile. The renderer cannot
+   select a database, executable or arbitrary action.
+4. `electron/card_bridge.py` is the PC/SC adapter for IPI Java Card
+   applets. It receives arguments on stdin.
 
-The application never generates or exports a private key. The three
+The physical-card application never generates or exports a card private
+key. The three physical
 applets hold separate keys for IPI, Ethereum and Bitcoin. All supported
 EVM networks use the Ethereum profile and its public address. The IPI
 R1 Finance adapter builds and broadcasts `SIGN_MODE_DIRECT` transfers.

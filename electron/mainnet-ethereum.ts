@@ -1,3 +1,4 @@
+import { decide } from "@ipi/rom";
 import { computeAddress, getAddress, getBytes, hexlify, Interface, recoverAddress, Signature, Transaction } from "ethers";
 import { readToken } from "./erc20.js";
 import { evmFees } from "./evm-fees.js";
@@ -9,9 +10,9 @@ import type { MainnetPlan } from "./mainnet.js";
 const tokenInterface = new Interface(["function transfer(address to, uint256 amount) returns (bool)"]);
 const success = "0x" + "0".repeat(63) + "1";
 const nativeGas = 21_000n;
-const maxTokenGas = 150_000n;
+const initial = { nonce: "", gas: "", price: "", priority: "", fee: "", issue: null };
 
-async function paymentState(asset: EvmCurrency, sender: string, recipient: string, amount: bigint, data: string) {
+async function paymentState(asset: EvmCurrency, sender: string, recipient: string, amount: bigint, data: string, reviewed = initial) {
   const { chainId, contract } = asset;
   const call = { from: sender, to: contract ?? recipient, value: contract ? "0x0" : "0x" + amount.toString(16), data };
   const rpc = await checkedRpc(evmNetwork(chainId));
@@ -24,9 +25,6 @@ async function paymentState(asset: EvmCurrency, sender: string, recipient: strin
       ["latest", "pending"].map(block => rpc("eth_getCode", [address, block])))),
     evmFees(chainId, rpc, call),
   ]);
-  if (nonce !== pending || nonce > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error("Unsupported nonce or pending EVM transaction");
-  }
   if (code.some(value => value !== "0x")) throw new Error("Only ordinary EVM accounts are supported");
   if (chainId === 8217) {
     // Kaia EOAs can rotate to a different signing key without changing
@@ -36,10 +34,6 @@ async function paymentState(asset: EvmCurrency, sender: string, recipient: strin
       throw new Error("Kaia transfers require an existing AccountKeyLegacy sender");
     }
   }
-  // These two rollups express the data publication fee in gas units.
-  // Keep the signed gas limit and the price per unit independently bounded.
-  const rollupLimit = chainId === 42161 ? (contract ? 250_000n : 100_000n)
-    : chainId === 42793 ? (contract ? 2_000_000n : 1_000_000n) : null;
   const estimateGas = () => fees.estimate !== undefined ? Promise.resolve(fees.estimate)
     : rpc("eth_estimateGas", [call]).then(quantity);
   let estimate = nativeGas;
@@ -61,16 +55,15 @@ async function paymentState(asset: EvmCurrency, sender: string, recipient: strin
     estimate = tokenGas;
   } else if (chainId !== 1) {
     estimate = await estimateGas();
-    if (!rollupLimit && estimate !== nativeGas) throw new Error("Unsupported native transfer gas estimate");
   }
-  const gas = contract || rollupLimit ? (estimate * 5n + 3n) / 4n : nativeGas;
-  if (rollupLimit && (estimate <= nativeGas || gas > rollupLimit)) {
-    throw new Error("Rollup gas estimate outside wallet limits");
-  }
-  if (contract && !rollupLimit && (estimate < nativeGas || gas > maxTokenGas)) {
-    throw new Error("Token gas estimate outside wallet limits");
-  }
-  return { rpc, nonce: Number(nonce), balance: balance < available ? balance : available, fees, gas, requiredGas: rollupLimit ? estimate : gas };
+  const plan = decide("evm-payments", reviewed, "plan", {
+    chain: chainId, token: !!contract, value: contract ? "0" : String(amount),
+    balance: String(balance), available: String(available), nonce: String(nonce), pending: String(pending),
+    estimate: String(estimate), required: String(fees.required), price: String(fees.price),
+    priority: String(fees.priority), symbol: asset.nativeSymbol,
+  });
+  if (plan.issue) throw new Error(plan.issue);
+  return { rpc, nonce: Number(plan.nonce), fees, gas: BigInt(plan.gas), fee: BigInt(plan.fee), plan };
 }
 
 export async function prepareEthereum(
@@ -80,15 +73,12 @@ export async function prepareEthereum(
   if (typeof rawRecipient !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(rawRecipient)) {
     throw new Error("Invalid EVM recipient");
   }
-  const { contract, chainId, nativeSymbol } = asset;
+  const { contract, chainId } = asset;
   const recipient = getAddress(rawRecipient);
   if (reservedAddress(chainId, recipient) || sender === recipient || recipient === contract) throw new Error("Unsupported EVM recipient");
   const data = contract ? tokenInterface.encodeFunctionData("transfer", [recipient, amount]) : "0x";
   const value = contract ? 0n : amount;
-  const read = () => paymentState(asset, sender, recipient, amount, data);
-  const { rpc, nonce, balance, fees, gas } = await read();
-  const fee = gas * fees.price;
-  if (balance < value + fee) throw new Error(`Insufficient ${nativeSymbol} for transfer and maximum fee`);
+  const { rpc, nonce, fees, gas, fee, plan } = await paymentState(asset, sender, recipient, amount, data);
 
   const tx = Transaction.from({
     chainId, nonce, to: contract ?? recipient, value, data, gasLimit: gas,
@@ -104,11 +94,7 @@ export async function prepareEthereum(
       fees.type === 2 ? `Max fee ${fees.price} wei/gas · Priority fee ${fees.priority} wei/gas` : `Gas price ${fees.price} wei/gas`,
     ],
     async revalidate() {
-      const current = await read();
-      if (current.nonce !== nonce || current.balance < value + fee || current.fees.required > fees.price ||
-          current.requiredGas > gas || (chainId === 59144 && current.fees.priority > fees.priority)) {
-        throw new Error("Nonce, balance or fees changed. Review again.");
-      }
+      await paymentState(asset, sender, recipient, amount, data, plan);
     },
     finalize(signature) {
       const r = hexlify(signature.subarray(0, 32));

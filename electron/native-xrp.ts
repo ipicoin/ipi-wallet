@@ -3,18 +3,13 @@ import { ripemd160 } from "@noble/hashes/legacy.js";
 import { sha256, sha512 } from "@noble/hashes/sha2.js";
 import { base58xrp } from "@scure/base";
 import type { MainnetPlan } from "./mainnet.js";
+import { nativeAmount, nativePolicy } from "./native-policy.js";
 import { fetchJson } from "./network.js";
 import { watchAddress } from "./watch-networks.js";
 
 const endpoint = "https://s1.ripple.com:51234";
 const maxDrops = 100_000_000_000_000_000n;
-const maxFee = 1_000n;
-const ledgerWindow = 30;
 const rippleEpoch = 946_684_800;
-const requireTag = 0x00020000;
-const disallowXrp = 0x00080000;
-const disableMaster = 0x00100000;
-const depositAuth = 0x01000000;
 // The two protocol placeholders, genesis account and two published sink addresses.
 const specialAccounts = new Set([
   "rrrrrrrrrrrrrrrrrrrrrhoLvTp", "rrrrrrrrrrrrrrrrrrrrBZbvji",
@@ -67,11 +62,11 @@ async function validatedLedger() {
   const ledger = object(state.validated_ledger);
   const index = uint32(ledger.seq, 1);
   const hash = ledger.hash;
-  const age = Date.now() / 1000 - rippleEpoch - uint32(ledger.close_time, 1);
-  check(typeof hash === "string" && /^[A-Fa-f0-9]{64}$/.test(hash) && age >= -15 && age <= 60 &&
-    index + ledgerWindow <= 0xffffffff, "Invalid or stale XRP Ledger checkpoint");
+  const age = Date.now() - (rippleEpoch + uint32(ledger.close_time, 1)) * 1000;
+  check(typeof hash === "string" && /^[A-Fa-f0-9]{64}$/.test(hash), "Invalid or stale XRP Ledger checkpoint");
+  const plan = nativePolicy("xrp-ledger", { index, age_ms: age });
   return {
-    index, hash,
+    index, hash, last: Number(plan.deadline),
     baseFee: BigInt(uint32(ledger.base_fee, 1)),
     base: BigInt(uint32(ledger.reserve_base, 1)),
     increment: BigInt(uint32(ledger.reserve_inc, 1)),
@@ -81,8 +76,8 @@ async function validatedLedger() {
 type Ledger = Awaited<ReturnType<typeof validatedLedger>>;
 
 function openIndex(index: unknown, ledger: Ledger) {
-  const open = uint32(index, ledger.index + 1);
-  check(open <= ledger.index + 5, "XRP Ledger state changed. Review again.");
+  const open = uint32(index);
+  nativePolicy("xrp-open", { open, index: ledger.index });
   return open;
 }
 
@@ -116,21 +111,20 @@ async function spendState(sender: string, recipient: string, amount: bigint, tag
   const quote = await rpc("fee");
   const open = openIndex(quote.ledger_current_index, ledger);
   const costs = object(quote.drops);
-  const fee = drops(costs.open_ledger_fee);
-  check(drops(costs.base_fee) === ledger.baseFee && fee >= ledger.baseFee &&
-    fee >= drops(costs.minimum_fee) && fee <= maxFee, "XRP fee quote outside wallet limits");
+  const fee = BigInt(nativePolicy("xrp-fee", {
+    base: String(ledger.baseFee), quoted_base: String(drops(costs.base_fee)),
+    minimum: String(drops(costs.minimum_fee)), fee: String(drops(costs.open_ledger_fee)),
+  }).fee);
   const [from, pending, to] = await Promise.all([
     accountInfo(sender, ledger), accountInfo(sender, ledger, true), accountInfo(recipient, ledger),
   ]);
-  check(from.sequence === pending.sequence && from.flags === pending.flags && from.owners === pending.owners,
-    "Pending XRP account changes. Review again.");
-  check(!(from.flags & disableMaster), "XRP master key is disabled");
-  check(!(to.flags & (depositAuth | disallowXrp)), "XRP destination restricts deposits");
-  check(tag !== undefined || !(to.flags & requireTag), "This XRP account requires a destination tag");
-  const reserve = ledger.base + BigInt(from.owners) * ledger.increment;
-  const required = amount + fee + reserve;
-  check(from.balance >= required && pending.balance >= required, "Insufficient XRP after account reserve and fee");
-  return { fee, sequence: from.sequence, reserve, index: ledger.index, hash: ledger.hash, open };
+  const funds = nativePolicy("xrp-funds", {
+    amount: String(amount), fee: String(fee), reserve: String(ledger.base), increment: String(ledger.increment),
+    owners: from.owners, flags: from.flags, destination_flags: to.flags, has_tag: tag !== undefined,
+    unchanged: from.sequence === pending.sequence && from.flags === pending.flags && from.owners === pending.owners,
+    balance: String(from.balance), pending: String(pending.balance),
+  });
+  return { fee, sequence: from.sequence, reserve: BigInt(funds.reserve), index: ledger.index, hash: ledger.hash, open, last: ledger.last };
 }
 
 function integer(value: number) {
@@ -156,11 +150,10 @@ export async function prepareXrp(
   check(sender === xrpAddress(publicKey), "XRP sender does not match the card");
   const recipient = watchAddress("xrp", rawRecipient);
   check(sender !== recipient && !specialAccounts.has(recipient), "Unsupported XRP destination");
-  check(typeof amount === "bigint" && amount > 0n && amount <= maxDrops, "Invalid XRP amount");
+  nativeAmount("xrp", amount);
   check(tag === undefined || (Number.isInteger(tag) && tag >= 0 && tag <= 0xffffffff), "Invalid XRP destination tag");
   const review = await spendState(sender, recipient, amount, tag);
-  const { fee, sequence, reserve } = review;
-  const last = review.index + ledgerWindow;
+  const { fee, sequence, reserve, last } = review;
 
   // Fixed canonical order for native single-signed Payment only. The ID
   // fields contain 20 bytes, excluding Base58 version and checksum.
@@ -184,9 +177,11 @@ export async function prepareXrp(
     ],
     async revalidate() {
       const current = await spendState(sender, recipient, amount, tag);
-      check(current.sequence === sequence && current.fee === fee && current.reserve === reserve &&
-        current.index >= review.index && (current.index !== review.index || current.hash === review.hash) &&
-        current.open + 1 <= last, "XRP sequence, fee, reserve or ledger changed. Review again.");
+      nativePolicy("xrp-check", {
+        same_sequence: current.sequence === sequence, same_hash: current.hash === review.hash,
+        fee: String(current.fee), prior_fee: String(fee), reserve: String(current.reserve), prior_reserve: String(reserve),
+        index: current.index, prior_index: review.index, open: current.open, last,
+      });
     },
     finalize(signature) {
       check(signature.length === 64 && secp256k1.verify(signature, digest, publicKey,

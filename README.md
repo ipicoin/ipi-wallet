@@ -15,14 +15,16 @@ for the separate Ethereum and Bitcoin profiles.
 > Read [SECURITY.md](SECURITY.md) before connecting a
 > card. Never enter private keys or recovery words into the wallet.
 
-### Finance deployment
-
-The [read-only Finance check](docs/PILOT-PREFLIGHT.md) verifies
+The separate [read-only Finance check](docs/PILOT-PREFLIGHT.md) verifies
 the public deployment prerequisites without submitting transactions.
 
 ### One wallet for several cards
 
-The opt-in [Card Vault V2 profile](docs/SHARED-WALLET.md) uses a single owner address from the first card. It supports shared IPI, digital NFT purchases and sales, personal imports and physical NFT transfers with a fresh chip proof. A [local rehearsal](../ipi-ecosystem-integration/tests/nft-wallet/README.md#shared-card-vault-v2) exercises the contracts offline. Shared mode requires a verified V2 deployment.
+The opt-in [Card Vault V2 profile](docs/SHARED-WALLET.md) uses a single owner
+address from the first card. It supports shared IPI, digital NFT purchases
+and sales, personal imports and physical NFT transfers with a fresh chip
+proof. Shared mode requires a verified V2 deployment. The [offline
+checks](#validate-build-and-package) cover Wallet's handling of these operations.
 
 ## Run from source
 
@@ -40,15 +42,28 @@ sudo apt-get update
 sudo apt-get install build-essential pkg-config swig libpcsclite-dev python3-dev python3-venv pcscd
 ```
 
-From the repository root, create the Python environment and start Wallet.
+Prepare the [ROM build inputs](rom/README.md#build-inputs) before `npm ci`.
+The full workspace needs Rust 1.99, a C compiler and the sibling projects
+listed in `../ipi-ecosystem-integration/rom/README.md`. Run these commands
+from Wallet. If a builder already supplies the verified ROM kit, omit the
+`build:rom` step.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
+npm --prefix ../ipi-ecosystem-integration run build:rom
 npm ci
 npm run dev
 ```
+
+The packaged app includes the ROM binary. [Wallet application rules](rom/README.md)
+run in memory through the main process. The renderer uses rom-ui and typed
+preload calls. The keyring, card and address book keep their existing roles.
+Wallet imports shared links and pending transaction references into
+`shared-wallets/links.sqlite` on first use. Close Wallet before backing up the
+whole folder, including the original JSON files. Older versions cannot see
+newer link changes. See [shared recovery](rom/README.md#shared-wallet-recovery).
 
 The Python environment supplies `pyscard` to the PC/SC bridge. Keep it
 active when launching from source or set `IPI_WALLET_PYTHON` to its Python
@@ -310,7 +325,8 @@ card's IPI address on R1 Finance. After a purchase or transfer to that address,
 choose **Refresh** to reload from the first page. This view cannot sign or
 transfer assets. It leaves the wallet's payment network unchanged.
 
-Source and packaged builds use the recorded [Finance IPID deployment](../ipi-nft/deployments/ipi-r1-finance-37905100-1.digital.json)
+Source and packaged builds use the [Finance IPID deployment](electron/nft-inventory.ts)
+and its [pinned code checksum](electron/shared-release.ts)
 on the same REST gateway as personal payments. Set `IPI_WALLET_NFT_DEPLOYMENT`
 to the absolute path of a trusted local JSON file to override the reader.
 Restart after changing the file. The default deployment fields are shown below.
@@ -359,13 +375,21 @@ The UI test uses synthetic profiles, blocks external requests and writes
 screenshots to `out/preview`. It requires Chromium at `/usr/bin/chromium`
 or the path in `CHROMIUM`. `npm start` launches the built app in production mode.
 
-OpenSpec covers the [card portfolio](openspec/specs/card-portfolio/spec.md)
-and [NFT inventory](openspec/specs/nft-inventory/spec.md). With the OpenSpec
-CLI installed, run `openspec validate --all --strict --no-interactive`
-from the repository root to check the specifications.
+Run `openspec validate --all --strict --no-interactive` from the Wallet root.
+The four specifications cover the [card portfolio](openspec/specs/card-portfolio/spec.md),
+[personal payments](openspec/specs/ipi-finance/spec.md),
+[NFT inventory](openspec/specs/nft-inventory/spec.md) and
+[shared custody](openspec/specs/shared-wallet/spec.md).
+
+With the full source workspace installed, run
+`npm --prefix ../ipi-ecosystem-integration run verify:rom`. It reopens
+payment records after a lost reply and checks the signed transaction,
+receipts, Vault messages and card initialization. The terminal fixture
+runs here with simulated replies. The Finance build keeps Checkout disabled.
 
 | Additional command | Purpose |
 | --- | --- |
+| `npm run test:shared-ui` | Check the shared Wallet renderer with simulated sessions and transactions. |
 | `npm run test:contacts-sim` | Run the [optional 200-contact integration test](docs/ARCHITECTURE.md#card-contacts) with the separate station sources and jCardSim. |
 | `npm run test:payment-keyring` | Exercise encrypted recovery with disposable desktop services. |
 | `npm run package:linux` | Create the fused ASAR app, Debian package and `out/release-manifest.json`. |

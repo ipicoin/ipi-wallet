@@ -1,3 +1,4 @@
+import { decide } from "@ipi/rom";
 import { CHAIN, ENDPOINTS } from "./config.js";
 import { validateIpiAddress } from "./addresses.js";
 import { fetchJson } from "./network.js";
@@ -32,8 +33,9 @@ export function parseIncoming(payload: unknown, recipient: string, page: number)
   if (!record(payload) || !Array.isArray(payload.tx_responses) || payload.tx_responses.length > pageSize) {
     throw new Error("Unable to read indexed transfers");
   }
-  const payments: IncomingPayment[] = [];
-  const seen = new Set<string>();
+  const rows: Omit<IncomingPayment, "amount">[] = [];
+  const hashes: string[] = [], transactions: number[] = [];
+  const addressed: boolean[] = [], own: boolean[] = [], coins: string[][] = [];
   for (const tx of payload.tx_responses) {
     if (!record(tx) || (tx.code !== 0 && tx.code !== "0") || !Array.isArray(tx.events)) continue;
     const { timestamp, txhash, height } = tx;
@@ -41,25 +43,30 @@ export function parseIncoming(payload: unknown, recipient: string, page: number)
         typeof height !== "string" || !/^[1-9]\d{0,18}$/.test(height) || BigInt(height) > 0x7fff_ffff_ffff_ffffn ||
         !validTimestamp(timestamp)) continue;
     const txHash = txhash.toUpperCase();
-    if (seen.has(txHash)) continue;
-    seen.add(txHash);
+    const index = hashes.push(txHash) - 1;
     for (const event of tx.events) {
       if (!record(event) || event.type !== "transfer") continue;
       const attrs = fields(event);
-      if (!attrs || attrs.get("recipient") !== recipient) continue;
+      if (!attrs) continue;
       let sender: string;
       try { sender = validateIpiAddress(attrs.get("sender")); } catch { continue; }
-      if (sender === recipient) continue;
-      const coins = attrs.get("amount")?.split(",") ?? [];
-      if (coins.length > 100 || !coins.every(coin => /^[1-9]\d{0,77}[a-zA-Z][a-zA-Z0-9/:._-]{2,127}$/.test(coin))) continue;
-      const amounts = coins.filter(coin => /^[1-9]\d{0,77}aipi$/.test(coin));
-      if (amounts.length !== 1) continue;
-      payments.push({ txHash, height, timestamp, sender, recipient, amount: amounts[0].slice(0, -4) });
-      if (payments.length > 200) throw new Error("Too many transfer events to display");
+      const values = attrs.get("amount")?.split(",") ?? [];
+      if (values.length > 100 || !values.every(coin => /^[1-9]\d{0,77}[a-zA-Z][a-zA-Z0-9/:._-]{2,127}$/.test(coin))) continue;
+      transactions.push(index);
+      addressed.push(attrs.get("recipient") === recipient);
+      own.push(sender === recipient);
+      coins.push(values);
+      rows.push({ txHash, height, timestamp, sender, recipient });
     }
   }
-  const more = page < maxPage && (typeof payload.total === "string" && /^\d{1,20}$/.test(payload.total)
-    ? BigInt(payload.total) > BigInt(page * pageSize) : payload.tx_responses.length === pageSize);
+  const { indices, amounts, more, overflow } = decide("incoming-payments", {
+    indices: [] as number[], amounts: [] as string[], more: false, overflow: false,
+  }, "select", {
+    page, count: payload.tx_responses.length, total: typeof payload.total === "string" && /^\d{1,20}$/.test(payload.total) ? payload.total : null,
+    hashes: hashes.map(hash => hashes.indexOf(hash)), transactions, addressed, own, coins,
+  });
+  if (overflow) throw new Error("Too many transfer events to display");
+  const payments = indices.map((index, i) => ({ ...rows[index], amount: amounts[i] }));
   return { payments, page, more };
 }
 

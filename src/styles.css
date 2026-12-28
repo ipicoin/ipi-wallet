@@ -1,3 +1,4 @@
+@import "rom-ui/styles";
 @import "./desktop.css";
 @import "./portfolio.css";
 
@@ -39,8 +40,10 @@
 .notice { display: flex; gap: 15px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid rgba(255,195,90,.24); border-radius: 15px; background: rgba(255,195,90,.08); }
 .notice > span { display: grid; width: 27px; height: 27px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: var(--amber); background: rgba(255,195,90,.16); }.notice strong { font-size: 14px; }.notice p { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .form-panel { width: min(720px,100%); padding: 26px; }.form-panel label { display: grid; gap: 8px; margin-bottom: 20px; color: var(--muted); font-size: 13px; font-weight: 700; }
-.form-panel input, .form-panel select, .form-panel textarea { min-width: 0; width: 100%; padding: 14px; border: 1px solid var(--line-strong); border-radius: 11px; outline: none; color: var(--ink); background: var(--field-bg); font-family: var(--mono); font-size: 14px; resize: vertical; }.form-panel input:focus, .form-panel select:focus, .form-panel textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
-.form-panel select { font-family: inherit; font-weight: 540; }
+.form-panel input, .form-panel [data-slot="select-trigger"], .form-panel textarea { min-width: 0; width: 100%; padding: 14px; border: 1px solid var(--line-strong); border-radius: 11px; outline: none; color: var(--ink); background: var(--field-bg); font-family: var(--mono); font-size: 14px; resize: vertical; }.form-panel input:focus, .form-panel [data-slot="select-trigger"]:focus, .form-panel textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.form-panel [data-slot="field"]:has([data-slot="select-trigger"]) { margin-bottom: 20px; gap: 8px; }
+.form-panel label:has(+ [data-slot="select-trigger"]) { margin-bottom: 0; }
+.form-panel [data-slot="select-trigger"] { font-family: inherit; font-weight: 540; resize: none; }
 .form-panel > p { color: var(--muted); font-size: 13px; line-height: 1.55; }
 .form-panel > code { display: block; margin: 16px 0; color: var(--accent); overflow-wrap: anywhere; }
 .amount-input { position: relative; }.amount-input span { position: absolute; top: 15px; right: 15px; color: var(--accent); font-weight: 800; }.review { display: grid; grid-template-columns: minmax(130px,.65fr) minmax(0,1.35fr); gap: 0; margin: 18px 0; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }.review span,.review strong { padding: 12px 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }.review span { color: var(--faint); background: rgba(255,255,255,.018); font-size: 12px; }.review strong { color: var(--ink); font-size: 13px; }.review > :nth-last-child(-n+2) { border-bottom: 0; }
@@ -219,9 +222,8 @@ dialog form { position: relative; padding: 34px; }dialog h2 { margin: 18px 0 9px
 .contact-row small { margin-left: 12px; }
 .contact-row code, .payment-result code { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; user-select: text; }
 .contact-row code, .payment-result > code { display: block; margin-top: 7px; }
-.send-layout .form-panel, .send-layout form, .send-layout label, .send-layout input, .send-layout select { min-width: 0; }
-.send-layout select { text-overflow: ellipsis; }
-.send-layout .form-panel input:focus-visible, .send-layout select:focus-visible, #qr-text:focus-visible { outline: 2px solid var(--accent); }
+.send-layout .form-panel, .send-layout form, .send-layout label, .send-layout input { min-width: 0; }
+.send-layout .form-panel input:focus-visible, .send-layout [data-slot="select-trigger"]:focus-visible, #qr-text:focus-visible { outline: 2px solid var(--accent); }
 .send-layout [role="status"], .payment-result, .authorize-payment p { color: var(--muted); font-size: 14px; line-height: 1.55; }
 .send-layout p, .authorize-payment label { overflow-wrap: anywhere; }
 .send-layout .review > span { color: var(--muted); }
@@ -245,3 +247,8 @@ dialog form { position: relative; padding: 34px; }dialog h2 { margin: 18px 0 9px
 [data-recovery] p:empty { display: none; }
 [data-recovery] .transfer-detail { max-width: 62ch; padding-bottom: 8px; }
 [data-recovery] [role="status"] { color: var(--ink); }
+
+:root { line-height: normal; --background: var(--bg); --foreground: var(--ink); --ring: var(--accent); }
+body { line-height: normal; }
+h1, h2, h3 { font-weight: 700; }
+.button, .text-button { height: auto; }

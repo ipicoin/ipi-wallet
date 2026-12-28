@@ -198,6 +198,13 @@ it("keeps the first card fee visible even when the initial deposit leaves no res
   expect(state.posts).toHaveLength(0);
 });
 
+it("budgets a purchase against the listing price even with an unrelated amount", async () => {
+  const { state, status, review } = await setup();
+  await status();
+  state.price = "3000000000000000001";
+  await expect(review({ ...buy, price: state.price, amount: "1" })).rejects.toThrow("Insufficient shared balance");
+});
+
 it("refuses stale offers, sequence races, locked sessions and removed members before signing", async () => {
   const { card, signatures, state, status, review, unlock, execute, invoke } = await setup();
   await status();

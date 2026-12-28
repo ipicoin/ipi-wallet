@@ -1,10 +1,12 @@
+import tailwindcss from "@tailwindcss/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { relative } from "node:path";
 import { defineConfig } from "vite";
 import { checkAssetPath, checkAssetTree } from "./scripts/production-assets.mjs";
 
 export default defineConfig({
   base: "./",
-  plugins: [{
+  plugins: [svelte(), tailwindcss(), {
     name: "ipi-production-assets",
     enforce: "pre",
     configResolved({ publicDir }) {

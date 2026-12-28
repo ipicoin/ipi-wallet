@@ -1,4 +1,5 @@
-import { CHAIN, PAYMENT_RELAY } from "./config.js";
+import { relayProof } from "./contract-info.js";
+import { CHAIN } from "./config.js";
 
 type RelayReview = {
   contractAddress: string | null;
@@ -46,37 +47,27 @@ function readAttributes(attributes: unknown): Map<string, string> {
 }
 
 export function verifyRelayPaymentEvents(events: unknown[], review: RelayReview): void {
-  const { count } = PAYMENT_RELAY;
   const { contractAddress, signer, target, amount, paymentId, route, routeSlots } = review;
-  if (!contractAddress || !signer || !target || !amount || !paymentId ||
-    !route || route.length !== count || new Set(route).size !== count ||
-    !routeSlots || routeSlots.length !== count || new Set(routeSlots).size !== count ||
-    !routeSlots.every((slot) => Number.isInteger(slot) && slot >= 0 && slot < count)) {
+  if (!contractAddress || !signer || !target || !amount || !paymentId || !route || !routeSlots) {
     throw new Error("Reviewed relay payment is incomplete");
   }
-
-  const matched = new Set<string>();
+  const aliases = new Map<string, string>();
+  function alias(value: string) {
+    if (!value) return "";
+    if (!aliases.has(value)) aliases.set(value, String(aliases.size));
+    return aliases.get(value)!;
+  }
+  const publicValues = new Set(["slot", "action", "remaining_hops", "amount", "denom"]);
+  const rows = [];
   for (const raw of events) {
     if (!raw || typeof raw !== "object" || !("type" in raw)) continue;
     if (raw.type !== "wasm-ipi_payment_relay" && raw.type !== "ipi_payment_relay") continue;
     const fields = readAttributes("attributes" in raw ? raw.attributes : undefined);
-    const relay = fields.get("relay");
-    if (!relay || matched.has(relay)) throw new Error("Missing or repeated relay in payment events");
-    const index = route.indexOf(relay);
-    const last = index === count - 1;
-    if (index < 0 ||
-      (fields.has("_contract_address") && fields.get("_contract_address") !== relay) ||
-      (fields.has("contract_address") && fields.get("contract_address") !== relay) ||
-      fields.get("slot") !== String(routeSlots[index]) ||
-      fields.get("action") !== (last ? "relay_deliver" : "relay_forward") ||
-      fields.get("remaining_hops") !== String(count - index - 1) ||
-      fields.get("next") !== (last ? target : route[index + 1]) ||
-      fields.get("payment_id") !== paymentId || fields.get("vault") !== contractAddress ||
-      fields.get("controller") !== signer || fields.get("recipient") !== target ||
-      fields.get("amount") !== amount || fields.get("denom") !== CHAIN.baseDenom) {
-      throw new Error("Confirmed payment relay route differs from the reviewed operation");
-    }
-    matched.add(relay);
+    for (const [k,v] of fields) if (!publicValues.has(k)) fields.set(k, alias(v));
+    rows.push(Object.fromEntries(fields));
   }
-  if (matched.size !== count) throw new Error("Confirmed transaction did not report the complete payment relay route");
+  relayProof("review", { events: rows, relays: route.map(alias), slots: routeSlots, expected: {
+    vault: alias(contractAddress), controller: alias(signer), recipient: alias(target),
+    payment_id: alias(paymentId), amount, denom: CHAIN.baseDenom,
+  } });
 }

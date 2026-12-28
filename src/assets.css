@@ -7,7 +7,7 @@
 .network-layout .form-panel { width: 100%; min-width: 0; }
 .network-layout .network-browser { padding: 18px; }
 .network-browser label { margin-bottom: 12px; }
-.network-layout select, .network-layout input { min-width: 0; text-overflow: ellipsis; }
+.network-layout input { min-width: 0; text-overflow: ellipsis; }
 .network-search-field { position: relative; display: grid; align-items: center; }
 .network-search-field .glyph { position: absolute; margin-left: 13px; width: 17px; color: var(--faint); }
 #network-search { padding-left: 39px; font-family: inherit; font-weight: 450; }

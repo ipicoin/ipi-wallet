@@ -1,3 +1,4 @@
+import { decide, Rom } from "@ipi/rom";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,15 +37,34 @@ export function contact(input: unknown, create = false): Contact {
 }
 
 export function checkDuplicates(rows: Contact[]): void {
-  const names = new Set<string>();
-  const addresses = new Set<string>();
-  for (const row of rows) {
-    const name = row.asset + ":" + row.name.toLowerCase();
-    const address = row.asset + ":" + row.address;
-    if (names.has(name) || addresses.has(address)) throw new Error("That name or address is already saved on this network");
-    names.add(name);
-    addresses.add(address);
+  const aliases = new Map<string, number>();
+  const alias = (key: string) => {
+    if (!aliases.has(key)) aliases.set(key, aliases.size);
+    return aliases.get(key)!;
+  };
+  const { valid } = decide("contact-books", { valid: false }, "distinct", {
+    names: rows.map(row => alias(row.asset + ":" + row.name.toLowerCase())),
+    addresses: rows.map(row => alias(row.asset + ":" + row.address)),
+  });
+  if (!valid) throw new Error("That name or address is already saved on this network");
+}
+
+const books = new Rom<{ slots: Record<string, number>; choices: number[] }>(":memory:", "contact-slots");
+
+export function contactSlot(rows: Iterable<[number, Contact]>, id?: string, vacancies?: number[]) {
+  let choices = id === undefined ? vacancies : undefined;
+  if (!choices) {
+    const slots = Object.fromEntries(Array.from(rows, ([slot, row]) => [row.id, slot]));
+    try {
+      choices = books.decide("book", { slots, choices: [] }, "select", id ?? null).choices;
+    } catch (error) {
+      if (error instanceof Error && error.message === "IPI ROM: Conflict") throw new Error("Contact no longer exists");
+      throw error;
+    }
   }
+  const [slot, ...remaining] = choices;
+  if (slot === undefined) throw new Error("This address book already has 200 contacts");
+  return { slot, vacancies: id === undefined ? remaining : undefined };
 }
 
 // All paths are derived from the main process account. No renderer-provided filenames.
@@ -76,20 +96,17 @@ export class AddressBook {
   save(raw: unknown): Contact[] {
     const item = contact(raw, true);
     const rows = this.list();
-    const index = rows.findIndex(row => row.id === item.id);
-    if (index < 0 && (raw as Record<string, unknown>).id !== undefined) throw new Error("Contact no longer exists");
-    if (index < 0) rows.push(item);
-    else rows[index] = item;
+    const adding = (raw as Record<string, unknown>).id === undefined;
+    rows[contactSlot(rows.entries(), adding ? undefined : item.id).slot] = item;
     checkDuplicates(rows);
-    if (rows.length > contactLimit) throw new Error("This address book already has 200 contacts");
     return this.#store(rows.sort((a, b) => a.name.localeCompare(b.name)));
   }
 
   remove(id: unknown): Contact[] {
     const key = validateId(id);
     const rows = this.list();
-    if (!rows.some(row => row.id === key)) throw new Error("Contact no longer exists");
-    return this.#store(rows.filter(row => row.id !== key));
+    rows.splice(contactSlot(rows.entries(), key).slot, 1);
+    return this.#store(rows);
   }
 
   #store(rows: Contact[]): Contact[] {

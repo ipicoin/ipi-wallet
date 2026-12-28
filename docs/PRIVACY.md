@@ -134,9 +134,11 @@ are kept in memory for the card session.
 ## Shared wallet records
 
 [Card Vault V2](SHARED-WALLET.md) stores membership and controller actions
-publicly on the chain. Public wallet links and pending transaction hashes
-are also stored locally under `shared-wallets`. Anyone with access to this
-desktop account can read them. Logout cannot erase public history.
+publicly on the chain. The local `shared-wallets/links.sqlite` database can
+contain the vault address, transaction hash, timeout and invitee. The
+directory also retains imported JSON and acknowledged transaction files.
+Anyone with access to the profile can read this unencrypted data. Closing
+the session leaves these records in place. See [shared wallet recovery](../rom/README.md#shared-wallet-recovery).
 
 The configured REST operator sees the public card address in recent-wallet
 searches during setup and wallet switching. The desktop also queries recent

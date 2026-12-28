@@ -1,3 +1,4 @@
+import { decide } from "@ipi/rom";
 import { CHAIN, ENDPOINTS } from "./config.js";
 import { fetchJson } from "./network.js";
 
@@ -46,22 +47,35 @@ export async function queryVaultFeeGrant(granter: string, grantee: string): Prom
   return { limit, expiresAt };
 }
 
-function isActive(grant: VaultFeeGrant | null): grant is VaultFeeGrant {
-  return grant !== null && (grant.expiresAt === null || grant.expiresAt > Date.now());
+function decision(action: "fee" | "authorize", facts: unknown) {
+  const result = decide("vault-controllers", { invitation: false, covers: false, sponsored: false, issue: null }, action, facts);
+  if (result.issue) throw new Error(result.issue);
+  return result;
+}
+
+export function feeDecision(grant: VaultFeeGrant | null, fee: string, accepting: boolean,
+    payer: "select" | "vault" | "card" | null = null, controller: string | null = null, vault: string | null = null) {
+  return decision("fee", {
+    present: grant !== null, limit: grant?.limit?.toString() ?? null, expires: grant?.expiresAt ?? null, now: Date.now(),
+    fee, accepting, payer, controller, vault,
+  });
 }
 
 export function requireInvitationGrant(grant: VaultFeeGrant | null): void {
-  // Both acceptance and cancellation unconditionally revoke the invitee's
-  // bounded allowance, irrespective of who pays for the transaction.
-  if (!isActive(grant) || grant.limit === null) {
-    throw new Error("Cannot verify an active invitation fee grant for the invited card");
-  }
+  if (!feeDecision(grant, "0", true).invitation) throw new Error("Cannot verify an active invitation fee grant for the invited card");
 }
 
 export function coversVaultFee(grant: VaultFeeGrant | null, fee: string, acceptingInvitation: boolean): boolean {
-  if (!isActive(grant)) return false;
-  if (grant.limit === null) return true;
-  // Ante drops a fully spent grant. Acceptance still needs to revoke it
-  // before assigning the member allowance in the very same transaction.
-  return acceptingInvitation ? grant.limit > BigInt(fee) : grant.limit >= BigInt(fee);
+  return feeDecision(grant, fee, acceptingInvitation).covers;
+}
+
+export function authorizeVault(action: string, status: {
+  balance: string; memberCount: number; currentMember: unknown; currentInvitation: unknown;
+}, { confirming = false, active = false, invited = false, fee = "0", amount = null }: {
+  confirming?: boolean; active?: boolean; invited?: boolean; fee?: string; amount?: string | null;
+} = {}) {
+  decision("authorize", {
+    action, confirming, member: !!status.currentMember, invited: !!status.currentInvitation, members: status.memberCount,
+    balance: status.balance, fee, amount, active_target: active, invited_target: invited,
+  });
 }

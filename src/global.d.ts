@@ -15,12 +15,14 @@ interface Window {
     };
     cardContacts: import("../electron/wallet-types").CardContactsBridge;
     assets: import("../electron/evm-types").AssetsBridge;
+    portfolio: import("../electron/portfolio").PortfolioBridge;
     payments: import("../electron/wallet-types").PaymentBridge;
     getNetworkStatus(): Promise<NetworkStatus>;
     openExternal(url: string): Promise<void>;
     copyAddress(address: string): Promise<void>;
     getWalletStatus(): Promise<{ account: AccountStatus; chains: Record<"ethereum" | "bitcoin", ChainAccountStatus> }>;
     logout(): Promise<{ closed: boolean }>;
+    planProfiles: import("../electron/profile-plan").ProfilePlanner;
     verifyProfile(asset: "ipi" | "ethereum" | "bitcoin", credential: string, expectedSalt: string): Promise<void>;
     initializeChain(chain: "ethereum" | "bitcoin", credential: string, recoveryCredential: string, expectedSalt: string | null): Promise<ChainAccountStatus>;
     recoverChainPassword(chain: "ethereum" | "bitcoin", recoveryCredential: string, nextCredential: string, expectedSalt: string | null): Promise<ChainAccountStatus>;

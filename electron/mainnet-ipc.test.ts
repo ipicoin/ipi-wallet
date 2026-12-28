@@ -1,6 +1,6 @@
 import { cardFixture } from "./fixtures/card-ipc.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { base58 } from "@scure/base";
+import { base58, bech32 } from "@scure/base";
 import { computeAddress, hexlify, keccak256, Transaction } from "ethers";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import type { MainnetReview } from "./mainnet-types.js";
@@ -11,6 +11,22 @@ import { NATIVE_COINS } from "./native-coins.js";
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
+});
+
+it("combines Bitcoin chain and mempool amounts exactly and rejects either negative balance", async () => {
+  const { invoke } = cardFixture();
+  const address = bech32.encode("bc", [0, ...bech32.toWords(Buffer.alloc(20, 1))]);
+  const chain_stats = { funded_txo_sum: "9007199254740993", spent_txo_sum: "9007199254740990" };
+  const mempool_stats = { funded_txo_sum: 2, spent_txo_sum: 4 };
+  vi.doMock("./network.js", () => ({ fetchJson: async () => ({ chain_stats, mempool_stats }), fetchText: vi.fn() }));
+  await import("./main.js");
+  const balance = () => invoke("chains:balance", "bitcoin", address);
+  await expect(balance()).resolves.toMatchObject({ amount: "1" });
+  mempool_stats.spent_txo_sum = 6;
+  await expect(balance()).rejects.toThrow("Malformed Bitcoin balance");
+  mempool_stats.spent_txo_sum = 0;
+  chain_stats.funded_txo_sum = "9007199254740989";
+  await expect(balance()).rejects.toThrow("Malformed Bitcoin balance");
 });
 
 it("keeps the NFT inventory scoped to the current card and drops results after logout", async () => {
@@ -397,3 +413,40 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
     expect(await invoke("mainnet:history", "ethereum", { native: "osmosis" })).toEqual([]);
   },
 );
+
+it("reviews portfolio changes only for the open card and never accepts a renderer catalogue", async () => {
+  const { invoke, signatures, ethereum } = cardFixture();
+  const address = computeAddress(hexlify(ethereum.publicKey));
+  const contract = "0x" + "34".repeat(20);
+  const response = {
+    address, contract, chainId: 137, name: "Polygon", nativeSymbol: "POL", known: false, symbol: "DEMO", decimals: 8, balance: "1",
+  };
+  const earlier = Promise.withResolvers<typeof response>();
+  const balance = vi.spyOn(await import("./evm-assets.js"), "evmBalance")
+    .mockReturnValueOnce(earlier.promise).mockResolvedValue(response);
+  onTestFinished(() => { balance.mockRestore(); });
+  await import("./main.js");
+  const { account: { address: owner } } = await invoke("wallet:status") as { account: { address: string } };
+  const token = { operation: "add", entry: { networkKey: "evm-137", contract }, checked: "evm-137:" + contract };
+  await expect(invoke("assets:portfolio", owner, null, token)).rejects.toThrow("Check");
+  expect(balance).not.toHaveBeenCalled();
+  const other = "0x" + "56".repeat(20);
+  const pending = invoke("assets:evm-balance", owner, address, { chainId: 137, contract: other });
+  await invoke("assets:evm-balance", owner, address, { chainId: 137, contract });
+  earlier.resolve({ ...response, contract: other });
+  await pending;
+  await expect(invoke("assets:portfolio", owner, null, token)).resolves.toMatchObject({ accounts: [{ custom: true }] });
+  await expect(invoke("assets:portfolio", owner, null, {
+    operation: "add", entry: { networkKey: "evm-137", contract: other },
+  })).rejects.toThrow("Check");
+  const request = { operation: "add", entry: { networkKey: "xrp" } };
+  await expect(invoke("assets:portfolio", "other-card", null, request)).rejects.toThrow("changed");
+  await expect(invoke("assets:portfolio", owner, null, request)).resolves.toMatchObject({ entries: [request.entry] });
+  const unknown = { operation: "add", entry: { networkKey: "evm-123456789" } };
+  await expect(invoke("assets:portfolio", owner, null, unknown, { evm: [{ chainId: 123456789 }] })).rejects.toThrow("unavailable");
+  await invoke("wallet:logout");
+  await expect(invoke("assets:portfolio", owner, null, request)).rejects.toThrow("changed");
+  await invoke("wallet:status");
+  await expect(invoke("assets:portfolio", owner, null, token)).rejects.toThrow("Check");
+  expect(signatures).toEqual([]);
+});

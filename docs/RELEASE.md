@@ -1,5 +1,15 @@
 # Release procedure
 
+Before installing dependencies, prepare the [ROM inputs](../rom/README.md#build-inputs).
+On a clean standalone builder, verify the approved kit's SHA-256 and
+extract it with `tar --keep-old-files -xzf /path/to/kit.tar.gz -C ..`
+from the Wallet root. The CI and package workflows accept
+`IPI_ROM_KIT_URL` and `IPI_ROM_KIT_SHA256` as repository variables.
+Use a credential-free HTTPS URL and an archive cleared for the job's
+audience. Without a download, the builder needs the sibling files in place.
+Verify that `resources/ipi-rom` in the extracted package matches the
+approved executable.
+
 1. Run `npm ci`, `npm run validate:repo`, `npm run check`, `npm test`, `npm audit --audit-level=high` and `npm run package:linux` on a clean Linux builder.
 2. Save `npm run sbom` output next to `out/release-manifest.json`.
 3. Verify Electron fuses and inspect the `.deb` contents before installation testing.

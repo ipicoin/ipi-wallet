@@ -23,6 +23,16 @@ const record = manifest.artifacts.find(item => item.name === basename(file));
 assert.equal(createHash("sha256").update(readFileSync(file)).digest("hex"), record.sha256);
 JS
 dpkg-deb --extract "$deb" "$work"
+node --input-type=module - "$work/opt/ipi-wallet/resources/ipi-rom" <<'JS'
+import { verifyRom } from "@ipi/rom/stage.mjs";
+verifyRom(process.argv[2],
+  "checkout-terms", "contact-books", "contact-slots", "evm-fees", "evm-payments", "incoming-payments",
+  "native-payments", "payment-history", "payment-progress", "payment-receipts", "payment-recovery",
+  "payment-retention", "utxo-payments", "wallet-amounts", "wallet-asset-access", "wallet-operations",
+  "wallet-portfolios", "wallet-profiles", "wallet-reviews", "wallet-sessions", "vault-budgets",
+  "vault-controllers", "vault-inventory", "vault-links", "vault-plans", "vault-rosters", "vault-submissions",
+  "station-relays");
+JS
 for mode in personal shared; do
   timeout 45s bwrap --die-with-parent --unshare-all --clearenv \
     --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \

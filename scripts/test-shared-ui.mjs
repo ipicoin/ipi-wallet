@@ -1,3 +1,4 @@
+import { decide } from "@ipi/rom";
 // Offline renderer test. No PC/SC, transaction signing, RPC or hosted assets.
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync } from "node:fs";
@@ -30,11 +31,12 @@ try {
     failures.push("Unexpected request " + url);
     return route.abort();
   });
-  await page.addInitScript(({ a, b, recipient, vault, digital, physical }) => {
-    const amount = "1500000000000000000";
+  const amount = "1500000000000000000";
+  const budget = decide("vault-budgets", {create: "", standard: "", reserve: "", deposit: "", funded: false}, "budget", amount);
+  await page.addInitScript(({ a, b, recipient, vault, digital, physical, amount, budget }) => {
     const acquisition = { price: amount, timestamp: "2026-12-24T05:30:25Z", txHash: "D".repeat(64), height: "1670", sender: recipient, recipient: vault };
     const listing = { price: amount, seller: recipient, listingId: "7", expiresHeight: "1900" };
-    const previous = { tokenId: "card:1", purchase: null, listing: { ...listing, seller: a },
+    const previous = { tokenId: "card:1", purchase: null, listing: { ...listing, seller: a }, origin: "Created",
       acquisition: { ...acquisition, sender: a, recipient: a, mint: true, price: null } };
     const market = { tokenId: "edition:84", purchase: null, listing };
     const state = window.fixture = {
@@ -74,7 +76,7 @@ try {
           state.reads++;
           if (address) state.open = true;
           const role = !state.open ? "none" : state.members.includes(card) ? "member" : state.invitations.includes(card) ? "invited" : "none";
-          return { card, vault: role === "none" ? null : vault, role, digital, physical, chainId,
+          return { budget, card, vault: role === "none" ? null : vault, role, digital, physical, chainId,
             pendingHash: state.pendingHash, canAcknowledge: state.canAcknowledge,
             members: state.members, invitations: state.invitations, balance: state.balance, cardBalance: amount, height: "1700" };
         },
@@ -133,9 +135,9 @@ try {
           state.called.push(act);
           last = undefined;
           if (act.kind === "create") { state.members.push(a); state.open = true; }
-          if (act.kind === "buy") state.items.push({ tokenId: act.tokenId, listing: null, acquisition, purchase: { price: amount, height: "1670", controller: a } });
+          if (act.kind === "buy") state.items.push({ tokenId: act.tokenId, listing: null, origin: "Purchased", acquisition, purchase: { price: amount, height: "1670", controller: a } });
           if (act.kind === "migrate") {
-            state.items.push({ ...previous, listing: null, acquisition: { ...acquisition, sender: a, price: null, height: "1671" } });
+            state.items.push({ ...previous, listing: null, origin: "Received", acquisition: { ...acquisition, sender: a, price: null, height: "1671" } });
             state.personal = [];
           }
           if (act.kind === "invite") state.invitations.push(act.address);
@@ -153,7 +155,7 @@ try {
         copy: async (card, address) => { verify(card === state.card); state.copied = address; },
       },
     };
-  }, { a, b, recipient, vault, digital, physical });
+  }, { a, b, recipient, vault, digital, physical, amount, budget });
   await page.goto("https://wallet.test/index.html");
   const button = name => page.getByRole("button", { name, exact: true });
   const click = name => button(name).click();
@@ -205,7 +207,7 @@ try {
   await submit({ kind: "buy", tokenId: "edition:84", listingId: "7", price: "1500000000000000000" });
   await page.locator(".shared-token .tag").filter({ hasText: "Purchased" }).waitFor();
   await click("From card");
-  await page.locator(".shared-pick input").check();
+  await page.locator(".shared-pick").getByRole("checkbox").check();
   await preserve();
   await click("Review move (1)");
   await submit({ kind: "migrate", tokenIds: ["card:1"] });

@@ -209,6 +209,14 @@ describe("native settlement", () => {
     get.mockResolvedValueOnce({ checkout });
     await verifyCheckoutSettlement(r, "77");
     expect(get).toHaveBeenCalledWith(`${root}/checkouts/${checkout_id}`);
+    for (const ms of [r.created_at_ms - 30_000, r.expires_at_ms + 30_000]) {
+      get.mockResolvedValueOnce({ checkout: { ...checkout, settled_at_ms: ms } });
+      await verifyCheckoutSettlement(r, "77");
+    }
+    for (const ms of [r.created_at_ms - 30_001, r.expires_at_ms + 30_001]) {
+      get.mockResolvedValueOnce({ checkout: { ...checkout, settled_at_ms: ms } });
+      await expect(verifyCheckoutSettlement(r, "77")).rejects.toThrow(/differs/);
+    }
     for (const field of Object.keys(checkout)) {
       get.mockResolvedValueOnce({ checkout: { ...checkout, [field]: "different" } });
       await expect(verifyCheckoutSettlement(r, "77")).rejects.toThrow();

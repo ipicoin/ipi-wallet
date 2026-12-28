@@ -28,6 +28,9 @@ if [[ $(cat "$vault/candidate.sha256") != "$hash  artifacts/ipi_vault_v2.wasm" ]
   exit 1
 fi
 cp -a --reflink=auto node_modules "$work/"
+# Resolve the local client from this checkout when packaging in a temporary directory.
+mv "$work/node_modules/@ipi/rom" "$work/installed-rom"
+ln -s "$(realpath ../ipi-ecosystem-integration/rom/node)" "$work/node_modules/@ipi/rom"
 (
   cd "$work"
   export HOME="$work/home" npm_config_offline=true

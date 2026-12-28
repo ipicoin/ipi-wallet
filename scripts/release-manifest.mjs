@@ -11,6 +11,7 @@ const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest(
 const manifest = {
   schemaVersion: 1,
   generatedAt: new Date().toISOString(),
+  romSha256: sha256(join(outRoot, `ipi-wallet-linux-${process.arch === "x64" ? "amd64" : "arm64"}`, "resources/ipi-rom")),
   electron: JSON.parse(readFileSync(join(projectRoot, "package.json"), "utf8")).devDependencies.electron,
   artifacts: artifacts.sort().map((name) => ({ name, bytes: statSync(join(outRoot, name)).size, sha256: sha256(join(outRoot, name)) })),
 };

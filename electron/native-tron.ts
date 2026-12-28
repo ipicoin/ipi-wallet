@@ -4,12 +4,12 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { createBase58check } from "@scure/base";
 import { BinaryWriter, WireType } from "cosmjs-types/binary";
 import type { MainnetPlan } from "./mainnet.js";
+import { nativeAmount, nativePolicy } from "./native-policy.js";
 import { fetchJson } from "./network.js";
 
 const origin = "https://tron-rpc.publicnode.com";
 const genesis = "00000000000000001ebf88508a03865c71d452e25f4d51194196a1d22b6653dc";
 const base58check = createBase58check(sha256);
-const maxFee = 300_000n; // 0.3 TRX at review and revalidation, before any free bandwidth.
 const byte = WireType.Bytes;
 const integer = WireType.Varint;
 const bytes = (data: Uint8Array) => Buffer.from(data).toString("hex");
@@ -116,11 +116,10 @@ async function state(sender: string, recipient: string, reference?: Block) {
     post("/walletsolidity/getblock", { id_or_num: reference?.height.toString(), detail: false }).then(block),
     post("/wallet/getchainparameters", {}),
   ]);
-  const age = Date.now() - head.timestamp;
-  if (age < -10_000 || age > 30_000 || anchor.timestamp >= head.timestamp ||
-      head.timestamp - anchor.timestamp > (reference ? 240_000 : 120_000) ||
-      anchor.height >= head.height || head.height - anchor.height > 100 ||
-      (reference && !reference.id.equals(anchor.id))) throw new Error("Stale or changed TRON reference block");
+  const blockPlan = nativePolicy("tron-block", {
+    now: Date.now(), timestamp: head.timestamp, height: head.height, anchor_time: anchor.timestamp,
+    anchor_height: anchor.height, same_anchor: reference ? reference.id.equals(anchor.id) : null,
+  });
   const params = costs.chainParameter;
   if (!Array.isArray(params)) throw new Error("Missing TRON chain parameters");
   const fees = params.map(record).filter(p => p.key === "getTransactionFee");
@@ -130,7 +129,7 @@ async function state(sender: string, recipient: string, reference?: Block) {
     account(sender, false, true), account(sender, true, true),
     account(recipient, false, false), account(recipient, true, false),
   ]);
-  return { anchor, head, price, balance: available < confirmed ? available : confirmed };
+  return { anchor, head, price, available, confirmed, expiration: Number(blockPlan.deadline) };
 }
 
 // Build the only allowed contract and all protobuf envelopes locally. No node
@@ -169,17 +168,22 @@ export async function prepareTron(
   const from = accountBytes(sender);
   const to = accountBytes(recipient);
   if (typeof recipient !== "string" || recipient === sender) throw new Error("Unsupported TRON recipient");
-  if (typeof amount !== "bigint" || amount < 1n || amount > 0x7fffffffffffffffn) throw new Error("Invalid TRX amount");
-  const { anchor, head, balance, price } = await state(sender, recipient);
-  const expiration = head.timestamp + 120_000;
-  const expiresAtMs = expiration - 30_000;
+  nativeAmount("tron", amount);
+  const initial = await state(sender, recipient);
+  const { anchor, head, price, expiration } = initial;
   const raw = transfer(from, to, amount, anchor, head.timestamp, expiration);
   const digest = sha256(raw);
   const txHash = bytes(digest);
-  const bandwidth = envelope(raw, new Uint8Array(65)).length + 64;
-  const fee = BigInt(bandwidth) * price;
-  if (fee > maxFee) throw new Error("TRON bandwidth cost exceeds the wallet limit");
-  if (balance < amount + fee) throw new Error("Insufficient TRX for the amount and estimated bandwidth cost");
+  const length = envelope(raw, new Uint8Array(65)).length;
+  const quote = (current: typeof initial, prior: bigint | null) => nativePolicy("tron", {
+    bytes: length, amount: String(amount), price: String(current.price),
+    available: String(current.available), confirmed: String(current.confirmed),
+    prior_price: prior === null ? null : String(prior),
+    expiration, height: current.head.height, timestamp: current.head.timestamp,
+    initial_height: head.height, initial_timestamp: head.timestamp,
+  });
+  const plan = quote(initial, null);
+  const bandwidth = plan.gas, fee = BigInt(plan.fee), expiresAtMs = Number(plan.deadline);
   function checkTime() {
     if (Date.now() >= expiresAtMs) throw new Error("TRON transfer review expired");
   }
@@ -197,9 +201,8 @@ export async function prepareTron(
     async revalidate() {
       checkTime();
       const current = await state(sender, recipient, anchor);
+      quote(current, price);
       checkTime();
-      if (current.head.height < head.height || current.head.timestamp < head.timestamp ||
-          current.price !== price || current.balance < amount + fee) throw new Error("TRON state changed. Review again.");
     },
     finalize(signature) {
       checkTime();

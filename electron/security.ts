@@ -1,5 +1,5 @@
+import { decide } from "@ipi/rom";
 const CREDENTIAL_BYTES = 32;
-const UINT128_MAX = (1n << 128n) - 1n;
 const REVIEW_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function hardenedPythonEnvironment(packaged: boolean, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -71,17 +71,21 @@ export function assertUnsignedDecimal(value: unknown, label: string): string {
   return normalized;
 }
 
+function amountDecision(action: "convert" | "quote", input: unknown) {
+  const result = decide("wallet-amounts", { amount: "", total: "", gas: "", fee: "", issue: null }, action, input);
+  if (result.issue) throw new Error(result.issue);
+  return result;
+}
+
 export function displayAmountToUint128(raw: unknown, decimals = 18): string {
-  if (typeof raw !== "string" || raw.length > 80 || !/^\d+(?:\.\d+)?$/.test(raw.trim())) {
-    throw new Error("Amount must be a positive decimal number");
-  }
-  if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 38) throw new Error("Amount precision is unsupported");
-  const [whole, fraction = ""] = raw.trim().split(".");
-  if (fraction.length > decimals) throw new Error(`Amount supports at most ${decimals} decimals`);
-  const amount = BigInt(whole) * 10n ** BigInt(decimals) + BigInt((fraction + "0".repeat(decimals)).slice(0, decimals));
-  if (amount <= 0n) throw new Error("Amount must be greater than zero");
-  if (amount > UINT128_MAX) throw new Error("Amount exceeds the supported range");
-  return amount.toString();
+  return amountDecision("convert", {
+    text: typeof raw === "string" && raw.length <= 80 && !/\p{Cs}/u.test(raw) ? raw.trim() : "",
+    decimals: Number.isSafeInteger(decimals) ? decimals : -1,
+  }).amount;
+}
+
+export function quotePayment(amount: string, balance: string, chain: { feeBase: string; gasLimit: bigint }, products?: number) {
+  return amountDecision("quote", { amount, balance, base_fee: chain.feeBase, base_gas: Number(chain.gasLimit), products: products ?? null });
 }
 
 export function validateReviewId(raw: unknown, label: string): string {

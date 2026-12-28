@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bech32 } from "@scure/base";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { expirePayments, PaymentRecovery, retentionMs } from "./payment-recovery.js";
+import { expirePayments, PaymentRecovery } from "./payment-recovery.js";
 import type { CardTransfer } from "./transfer-types.js";
 
 const address = (seed: number) => bech32.encode("ipi", bech32.toWords(Buffer.alloc(20, seed)));
 const owner = address(1);
 const other = address(2);
+const retentionMs = 30 * 86_400_000;
 const now = Date.UTC(2026, 11, 14);
 const row: CardTransfer = {
   txHash: "AD".repeat(32), sender: owner, recipient: other, createdAt: now,
@@ -138,4 +139,33 @@ it("refuses another sender and leaves the previous checkpoint intact on failure"
   expect(() => recovery.save({ transfers: [{ ...row, sender: other }], checkouts: [] })).toThrow();
   expect(new PaymentRecovery(home, owner, keyring).open()).toEqual(snapshot);
   expect(readdirSync(folder)).toHaveLength(1);
+});
+
+it("blocks access during host failure without modifying a valid recovery checkpoint", () => {
+  const keyring = testKeyring();
+  const recovery = new PaymentRecovery(home, owner, keyring);
+  recovery.enable(snapshot);
+  const bytes = readFileSync(file());
+  try {
+    vi.stubEnv("IPI_ROM_BIN", "/dev/null/missing-ipi-rom");
+    expect(recovery.open()).toEqual({ transfers: [], checkouts: [] });
+    expect(recovery.mode).toBe("blocked");
+    expect(() => recovery.assertReady()).toThrow();
+    expect(() => recovery.save(snapshot)).toThrow();
+    expect(() => expirePayments(home, now + retentionMs)).toThrow();
+    expect(readFileSync(file())).toEqual(bytes);
+  } finally { vi.unstubAllEnvs(); }
+  expect(recovery.open()).toEqual(snapshot);
+  expect(recovery.mode).toBe("on");
+});
+
+it("refuses final transfers and unsafe timestamps before replacing a checkpoint", () => {
+  const keyring = testKeyring();
+  const recovery = new PaymentRecovery(home, owner, keyring);
+  recovery.enable(snapshot);
+  for (const invalid of [{ state: "confirmed" as const }, { createdAt: Number.MAX_SAFE_INTEGER }]) {
+    expect(() => recovery.save({ transfers: [{ ...row, ...invalid }], checkouts: [] })).toThrow();
+    expect(recovery.mode).toBe("blocked");
+    expect(recovery.open()).toEqual(snapshot);
+  }
 });

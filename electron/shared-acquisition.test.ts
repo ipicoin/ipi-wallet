@@ -60,11 +60,11 @@ it("keeps a personal purchase and a subsequent shared deposit distinct", async (
   const paid = tx(40, { ...sale, recipient: card });
   const personal = fixture([paid], null);
   expect((await personal.page("personal")).items[0]).toMatchObject({
-    purchase: null, acquisition: { recipient: card, price: "100", height: "40" },
+    origin: "Purchased", purchase: null, acquisition: { recipient: card, price: "100", height: "40" },
   });
   const deposited = fixture([tx(41, { ...transfer, sender: card }), paid], null);
   expect((await deposited.page()).items[0]).toMatchObject({
-    purchase: null, acquisition: { recipient: vault, price: null, height: "41" },
+    origin: "Received", purchase: null, acquisition: { recipient: vault, price: null, height: "41" },
   });
 });
 
@@ -79,12 +79,12 @@ it("keeps an earlier vault purchase separate from a later return, including with
 
 it("reports the initial minter and owner without attributing another account's work to the holder", async () => {
   const created = fixture([tx(35, mint)], null);
-  expect((await created.page("personal")).items[0].acquisition).toMatchObject({
-    mint: true, sender: card, recipient: card, price: null,
+  expect((await created.page("personal")).items[0]).toMatchObject({
+    origin: "Created", acquisition: { mint: true, sender: card, recipient: card, price: null },
   });
   const gifted = fixture([tx(35, { ...mint, minter: seller, owner: vault })], null);
-  expect((await gifted.page()).items[0].acquisition).toMatchObject({
-    mint: true, sender: seller, recipient: vault, price: null,
+  expect((await gifted.page()).items[0]).toMatchObject({
+    origin: "Received", acquisition: { mint: true, sender: seller, recipient: vault, price: null },
   });
   expect((await gifted.net.itemHistory(card, vault, "art:1", 1)).entries).toEqual([]);
 });

@@ -49,8 +49,11 @@ async function personal(page) {
     return image.currentSrc;
   }), "ipi-wallet://desktop/ipi-wallet.png");
   assert.ok(await page.locator("#logout").isHidden());
-  for (const asset of ["bitcoin", "ethereum", "ipi"]) {
-    await page.locator("#asset-select").selectOption(asset);
+  const picker = page.getByRole("combobox", { name: "Select asset" });
+  for (const [asset, label] of [["bitcoin", "BTC · Mainnet"], ["ethereum", "ETH · Mainnet"], ["ipi", "IPI R1 Finance"]]) {
+    await picker.click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+    assert.equal((await picker.innerText()).trim(), label);
     assert.ok(await page.locator(".personal .card-emblem." + asset).isVisible());
   }
   assert.doesNotMatch(await page.innerText("body"), /testnet|42424|faucet/i);

@@ -1,3 +1,6 @@
+import { decide } from "@ipi/rom";
+import { profilePlan } from "./profile-plan.js";
+import { reviewDeadline, reviewValid } from "./reviews.js";
 import { app, BrowserWindow, clipboard, ipcMain, powerMonitor, protocol, safeStorage, session, shell, type IpcMainInvokeEvent } from "electron";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
@@ -15,7 +18,7 @@ import { AuthInfo, Fee, ModeInfo, SignDoc, SignerInfo, TxBody, TxRaw } from "cos
 import { SignMode } from "cosmjs-types/cosmos/tx/signing/v1beta1/signing";
 import { financeHeight, verifyFinanceNode } from "./finance-node.js";
 import { CARD_VAULT, CHAIN, CHECKOUT_AVAILABLE, ENDPOINTS, PAYMENT_RELAY } from "./config.js";
-import { verifiedRelaySlot, verifyContractInfo } from "./contract-info.js";
+import { relayProof, verifiedRelaySlots, verifyContractInfo } from "./contract-info.js";
 import { validateBitcoinMainnetAddress, validateIpiAddress } from "./addresses.js";
 import { CardContactStore, type ContactsAction } from "./card-contacts.js";
 import { AddressBook } from "./contacts.js";
@@ -30,7 +33,7 @@ import { TOKEN_PRESETS } from "./erc20.js";
 import { evmBalance, evmTarget, sameTarget, transferCurrency } from "./evm-assets.js";
 import { supportsTransfers } from "./evm-fees.js";
 import { EVM_NETWORKS } from "./evm-networks.js";
-import type { AssetCatalog } from "./evm-types.js";
+import { assetCatalog, portfolio, supportsReview } from "./portfolio.js";
 import type { PaymentTarget } from "./mainnet-types.js";
 import { isNative, nativeAddress, samePaymentTarget } from "./native-assets.js";
 import { NATIVE_COINS, nativeCoin, nativeTarget, type NativeAddresses, type NativeCoin } from "./native-coins.js";
@@ -43,9 +46,9 @@ import { financeDigital, nftPage, readNftDeployment } from "./nft-inventory.js";
 import { WATCH_NETWORKS, watchAddress, watchBalance } from "./watch-networks.js";
 import { checkedRpc, quantity } from "./evm-rpc.js";
 import { fetchJson } from "./network.js";
-import { coversVaultFee, queryVaultFeeGrant, requireInvitationGrant } from "./vault-feegrant.js";
+import { authorizeVault, feeDecision, queryVaultFeeGrant, requireInvitationGrant } from "./vault-feegrant.js";
 import { verifyRelayPaymentEvents } from "./relay-events.js";
-import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, hardenedPythonEnvironment, validateCredential, validateReviewId, withCredentialHex } from "./security.js";
+import { assertUnsignedDecimal, CredentialSession, displayAmountToUint128, quotePayment, hardenedPythonEnvironment, validateCredential, validateReviewId, withCredentialHex } from "./security.js";
 import { broadcastAndConfirm, CardTransfers } from "./transactions.js";
 import { walletAsset, walletEntry } from "./wallet-protocol.js";
 import { PublicWalletSession, type SessionChainStatus } from "./wallet-session.js";
@@ -91,7 +94,6 @@ const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e
 const cardBridgePath = app.isPackaged
   ? join(process.resourcesPath, "card_bridge.py")
   : join(currentDir, "card_bridge.py");
-const REVIEW_TTL_MS = 300_000;
 
 type CardSecurity = { supported: boolean; state: string; triesRemaining: number | null; retryLimit: number | null; recoverySupported: boolean; recoveryTriesRemaining: number | null; recoveryRetryLimit: number | null };
 type CardBridgeStatus = { connected: boolean; initialized: boolean; publicKey: string | null; reader: string; profile: string; credentialSalt: string | null; authCounter: number | null; security: CardSecurity };
@@ -482,12 +484,14 @@ async function queryEthereumBalance(address: string): Promise<string> {
 
 async function queryBitcoinBalance(address: string): Promise<string> {
   const payload = await fetchJson(`${ENDPOINTS.bitcoinMainnet}/address/${encodeURIComponent(address)}`) as Record<string, any>;
-  const confirmed = BigInt(assertUnsignedDecimal(payload?.chain_stats?.funded_txo_sum ?? "0", "Bitcoin funded balance"))
-    - BigInt(assertUnsignedDecimal(payload?.chain_stats?.spent_txo_sum ?? "0", "Bitcoin spent balance"));
-  const pending = BigInt(assertUnsignedDecimal(payload?.mempool_stats?.funded_txo_sum ?? "0", "Bitcoin mempool funded balance"))
-    - BigInt(assertUnsignedDecimal(payload?.mempool_stats?.spent_txo_sum ?? "0", "Bitcoin mempool spent balance"));
-  if (confirmed < 0n || confirmed + pending < 0n) throw new Error("Malformed Bitcoin balance response");
-  return (confirmed + pending).toString();
+  const result = decide("wallet-amounts", { amount: "", total: "", gas: "", fee: "", issue: null }, "bitcoin", {
+    funded: assertUnsignedDecimal(payload?.chain_stats?.funded_txo_sum ?? "0", "Bitcoin funded balance"),
+    spent: assertUnsignedDecimal(payload?.chain_stats?.spent_txo_sum ?? "0", "Bitcoin spent balance"),
+    incoming: assertUnsignedDecimal(payload?.mempool_stats?.funded_txo_sum ?? "0", "Bitcoin mempool funded balance"),
+    outgoing: assertUnsignedDecimal(payload?.mempool_stats?.spent_txo_sum ?? "0", "Bitcoin mempool spent balance"),
+  });
+  if (result.issue) throw new Error(result.issue);
+  return result.amount;
 }
 
 async function queryAccount(address: string): Promise<{ accountNumber: bigint; sequence: bigint }> {
@@ -623,7 +627,6 @@ function makeRelayPaymentSignDoc(
   sequence: bigint,
   feeGranter: string | null,
 ) {
-  if (route.length !== PAYMENT_RELAY.count) throw new Error("Exactly five payment relays are required");
   const messages = [
     vaultExecuteAny(sender, vault, { transfer: { recipient: sender, amount } }),
     vaultExecuteAny(
@@ -695,29 +698,22 @@ async function queryVaultSmart(contractAddress: string, message: unknown): Promi
   return decodeSmartData(payload);
 }
 
-async function verifyPaymentRelay(rawAddress: unknown, expectedVault?: string): Promise<PaymentRelay> {
-  if (!PAYMENT_RELAY.codeId) throw new Error("IPI Payment Relay code ID is not configured");
-  const address = validateIpiAddress(rawAddress, "Payment relay");
-  const payload = await fetchJson(`${ENDPOINTS.rest}/cosmwasm/wasm/v1/contract/${encodeURIComponent(address)}`);
-  verifyContractInfo(payload, address, PAYMENT_RELAY.codeId);
-  const config = await queryVaultSmart(address, { config: {} });
-  const vault = validateIpiAddress(config?.vault, "Relay vault");
-  const slot = verifiedRelaySlot(config);
-  if (expectedVault && vault !== expectedVault) throw new Error("Payment relay belongs to a different vault");
-  return { address, vault, slot, codeId: PAYMENT_RELAY.codeId };
-}
-
-async function validatePaymentRelayPool(rawRelays: unknown, rawVault: unknown): Promise<PaymentRelay[]> {
-  if (!Array.isArray(rawRelays) || rawRelays.length !== PAYMENT_RELAY.count) {
-    throw new Error(`Exactly ${PAYMENT_RELAY.count} payment relays are required`);
-  }
+async function validatePaymentRelayPool(rawRelays: unknown, rawVault: unknown, expected: number[] | null = null): Promise<PaymentRelay[]> {
+  const { codeId } = PAYMENT_RELAY;
+  if (!codeId) throw new Error("IPI Payment Relay code ID is not configured");
+  if (!Array.isArray(rawRelays)) throw new Error("Invalid payment relay pool");
   const vault = validateIpiAddress(rawVault, "Vault");
-  const addresses = rawRelays.map((address) => validateIpiAddress(address, "Payment relay"));
-  if (new Set(addresses).size !== PAYMENT_RELAY.count) throw new Error("Payment relay addresses must be unique");
-  const relays = await Promise.all(addresses.map((address) => verifyPaymentRelay(address, vault)));
-  const slots = relays.map((relay) => relay.slot).sort((left, right) => left - right);
-  if (slots.some((slot, index) => slot !== index)) throw new Error("Payment relay slots must cover 0 through 4 exactly once");
-  return relays;
+  const addresses = Array.from(rawRelays, address => validateIpiAddress(address, "Payment relay"));
+  relayProof("pool", { count: addresses.length, distinct: new Set(addresses).size });
+  const configs = await Promise.all(addresses.map(async address => {
+    const payload = await fetchJson(`${ENDPOINTS.rest}/cosmwasm/wasm/v1/contract/${encodeURIComponent(address)}`);
+    verifyContractInfo(payload, address, codeId);
+    const config = await queryVaultSmart(address, { config: {} });
+    if (validateIpiAddress(config?.vault, "Relay vault") !== vault) throw new Error("Payment relay belongs to a different vault");
+    return config;
+  }));
+  const slots = verifiedRelaySlots(configs, expected);
+  return addresses.map((address, i) => ({ address, vault, slot: slots[i], codeId }));
 }
 
 function shuffledRelayRoute(relays: PaymentRelay[]): PaymentRelay[] {
@@ -848,18 +844,18 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
   if (!trusted) throw new Error("IPC request came from an untrusted origin");
 }
 
+// The launch mode and registered channels are immutable once the window opens.
+const channels: string[] = [];
+let blocked: Record<string, string> | undefined;
 function handleIpc(channel: string, listener: (event: IpcMainInvokeEvent, ...arguments_: any[]) => unknown): void {
+  channels.push(channel);
+  blocked = undefined;
   ipcMain.handle(channel, (event, ...arguments_) => {
     assertTrustedSender(event);
-    if (sharedPath !== undefined && /^(vault:|send:|checkout:|account:balance|network:status|assets:nfts|payments:incoming)/.test(channel)) {
-      throw new Error("Legacy IPI operations are disabled in shared mode");
-    }
-    if (channel.startsWith("vault:") && channel !== "vault:configuration" && !CARD_VAULT.codeId) {
-      throw new Error("Card Vault V1 is unavailable on IPI R1 Finance");
-    }
-    if (!CHECKOUT_AVAILABLE && (channel === "checkout:review" || channel === "checkout:execute")) {
-      throw new Error("Terminal Checkout V2 is unavailable on IPI R1 Finance");
-    }
+    blocked ??= decide("wallet-operations", { blocked: {} as Record<string, string> }, "mode", {
+      channels, shared: sharedPath !== undefined, vault: !!CARD_VAULT.codeId, checkout: CHECKOUT_AVAILABLE,
+    }).blocked;
+    if (blocked[channel]) throw new Error(blocked[channel]);
     return listener(event, ...arguments_);
   });
 }
@@ -924,8 +920,10 @@ handleIpc("clipboard:write-tx-hash", (_event, owner, hash: unknown) => {
 });
 
 handleIpc("wallet:status", async () => walletSummary());
+handleIpc("wallet:plan-profiles", (_, facts) => profilePlan(facts));
 
 handleIpc("wallet:logout", async () => {
+  publicWalletSession.clear();
   resetCardSession();
   setImmediate(() => app.quit());
   return { closed: true };
@@ -1189,9 +1187,7 @@ async function currentMainnetCard(chain: ChainSelector): Promise<MainnetIdentity
   const personal = await accountSummary();
   if (!personal.cardConnected || !personal.exists) throw new Error("Connect the initialized IPI Card");
   const account = await chainAccountSummary(chain, true);
-  if (!account.initialized || !account.address || !account.publicKey || account.reader !== personal.reader ||
-      !account.security.supported || account.security.state === "blocked" || !account.security.recoverySupported ||
-      !account.credentialSalt || account.profile !== chain + "-mainnet-v2") {
+  if (!supportsReview(account, personal.reader)) {
     throw new Error("This transfer requires the corresponding recovery-enabled card profile");
   }
   return { chain, address: account.address, publicKey: account.publicKey, credentialSalt: account.credentialSalt };
@@ -1215,11 +1211,17 @@ async function signCardDigest(
   return signature;
 }
 
-handleIpc("assets:catalog", (): AssetCatalog => ({
+// Only a successful balance read in this session can attest to a custom token.
+const checkedToken = new WeakMap<CardTransfers, { id?: string }>();
+handleIpc("assets:portfolio", (_, owner, raw, request) => portfolio(ownerAddress(owner), raw, request, {
+  evm: EVM_NETWORKS, tokens: TOKEN_PRESETS, watch: WATCH_NETWORKS,
+}, checkedToken.get(cardTransfers)?.id));
+
+handleIpc("assets:catalog", () => assetCatalog({
   evm: EVM_NETWORKS.map(({ name, chainId, symbol }) => ({ name, chainId, symbol, transfers: supportsTransfers(chainId) })),
   tokens: [...TOKEN_PRESETS],
   watch: [...WATCH_NETWORKS],
-}));
+}, publicWalletSession.account()?.reader, publicWalletSession.chain("ethereum"), publicWalletSession.chain("bitcoin")));
 
 if (sharedPath !== undefined) {
   let load: Promise<SharedWallet> | undefined;
@@ -1373,9 +1375,14 @@ function walletEvmAddress(owner: unknown, expected: unknown): string {
 
 handleIpc("assets:evm-balance", async (_, owner, address, target) => {
   const session = cardTransfers;
-  const result = await evmBalance(walletEvmAddress(owner, address), target);
+  const account = walletEvmAddress(owner, address);
+  // A late reply can only update its own slot, never a newer token check.
+  const check: { id?: string } = {};
+  checkedToken.set(session, check);
+  const result = await evmBalance(account, target);
   requireCurrentSession(session);
   walletEvmAddress(owner, address);
+  if (result.contract) check.id = "evm-" + result.chainId + ":" + result.contract.toLowerCase();
   return result;
 });
 
@@ -1480,13 +1487,9 @@ async function checkoutPlan(request: CheckoutRequest, buyer: string, key: string
   settlements.assertAvailable(request);
   await financeHeight();
   const [balance, info] = await Promise.all([queryBalance(buyer), queryAccount(buyer), verifyCheckout(request, buyer)]);
-  // The one-item plan matches Tokenomy's reference fee. Add 50k gas per extra item.
-  const gas = CHAIN.gasLimit + BigInt(request.products.length - 1) * 50_000n;
-  const fee = BigInt(CHAIN.feeBase) * gas / CHAIN.gasLimit;
-  const total = BigInt(request.total_amount) + fee;
-  if (total > BigInt(balance)) throw new Error("Checkout total including fee exceeds the card balance");
-  const signDoc = makeMessageSignDoc(checkoutMessage(request), Buffer.from(key, "hex"), info.accountNumber, info.sequence, fee.toString(), gas);
-  return { signDoc, fee: fee.toString(), total: total.toString() };
+  const { gas, fee, total } = quotePayment(request.total_amount, balance, CHAIN, request.products.length);
+  const signDoc = makeMessageSignDoc(checkoutMessage(request), Buffer.from(key, "hex"), info.accountNumber, info.sequence, fee, BigInt(gas));
+  return { signDoc, fee, total };
 }
 
 handleIpc("checkout:review", async (_, raw) => {
@@ -1497,8 +1500,8 @@ handleIpc("checkout:review", async (_, raw) => {
   if (!account.credentialSalt || account.security.state === "blocked") throw new Error("Checkout requires a protected and unblocked IPI profile");
   const request = decodeCheckout(raw, account.address);
   const plan = await checkoutPlan(request, account.address, account.publicKey);
-  const expiresAt = Math.min(Date.now() + REVIEW_TTL_MS, request.expires_at_ms);
-  if (generation !== authorizationGeneration || Date.now() >= expiresAt) throw new Error("Checkout expired or wallet changed");
+  const expiresAt = reviewDeadline("checkout", request.expires_at_ms);
+  if (!reviewValid(expiresAt, generation === authorizationGeneration)) throw new Error("Checkout expired or wallet changed");
   const review: CheckoutReview = { reviewId: randomUUID(), request, expiresAt, total: plan.total, fee: plan.fee };
   pendingCheckout = { review, signDoc: plan.signDoc, publicKey: account.publicKey, salt: account.credentialSalt };
   return review;
@@ -1508,7 +1511,7 @@ handleIpc("checkout:execute", async (_, rawId, rawCredential, expectedSalt) => {
   if (sendInProgress) throw new Error("Another transaction is already in progress");
   const id = validateReviewId(rawId, "checkout");
   const pending = pendingCheckout;
-  if (!pending || pending.review.reviewId !== id || pending.review.expiresAt <= Date.now()) throw new Error("Review the checkout again");
+  if (!pending || !reviewValid(pending.review.expiresAt, true, pending.review.reviewId === id)) throw new Error("Review the checkout again");
   const generation = authorizationGeneration;
   const session = cardTransfers;
   pendingCheckout = null;
@@ -1523,7 +1526,7 @@ handleIpc("checkout:execute", async (_, rawId, rawCredential, expectedSalt) => {
     const current = await accountSummary();
     if (!current.cardConnected || !current.security.supported || current.security.state === "blocked" || current.address !== request.buyer ||
         current.publicKey !== publicKey || current.credentialSalt !== salt || salt !== expectedSalt ||
-        generation !== authorizationGeneration || Date.now() >= review.expiresAt) {
+        !reviewValid(review.expiresAt, generation === authorizationGeneration)) {
       throw new Error("Card changed or checkout expired. Review it again.");
     }
     clearUnlockCredential();
@@ -1532,7 +1535,7 @@ handleIpc("checkout:execute", async (_, rawId, rawCredential, expectedSalt) => {
     try {
       signature = await signCardDigest("ipi", publicKey, salt, keccak_256(SignDoc.encode(signDoc).finish()), credential);
     } finally { credential.fill(0); }
-    if (generation !== authorizationGeneration || Date.now() >= review.expiresAt) throw new Error("Authorization expired before submission");
+    if (!reviewValid(review.expiresAt, generation === authorizationGeneration)) throw new Error("Authorization expired before submission");
     const txBytes = TxRaw.encode({ bodyBytes: signDoc.bodyBytes, authInfoBytes: signDoc.authInfoBytes, signatures: [signature] }).finish();
     const outcome = await settlements.submit(request, txBytes, bytesToHex(sha256(txBytes)).toUpperCase());
     requireCurrentSession(session);
@@ -1590,7 +1593,7 @@ handleIpc("send:review", async (_event, rawRecipient: unknown, rawAmount: unknow
   await financeHeight();
   requireCurrentSession(session);
   const [balance, chainAccount] = await Promise.all([queryBalance(account.address), queryAccount(account.address)]);
-  if (BigInt(amount) + BigInt(CHAIN.feeBase) > BigInt(balance)) throw new Error("Amount plus fee exceeds wallet balance");
+  quotePayment(amount, balance, CHAIN);
   const signDoc = makeSignDoc(
     account.address,
     recipient,
@@ -1600,7 +1603,7 @@ handleIpc("send:review", async (_event, rawRecipient: unknown, rawAmount: unknow
     chainAccount.sequence,
   );
   const reviewId = randomUUID();
-  const expiresAt = Date.now() + REVIEW_TTL_MS;
+  const expiresAt = reviewDeadline("transfer");
   const review: SendReview = {
     reviewId,
     expiresAt: new Date(expiresAt).toISOString(),
@@ -1625,7 +1628,7 @@ handleIpc("send:execute", async (_event, rawReviewId: unknown) => {
   sendInProgress = true;
   try {
     const pending = pendingReviews.get(reviewId);
-    if (!pending || pending.expiresAt <= Date.now()) {
+    if (!pending || !reviewValid(pending.expiresAt)) {
       pendingReviews.delete(reviewId);
       throw new Error("Transfer review expired; review the transaction again");
     }
@@ -1645,10 +1648,10 @@ handleIpc("send:execute", async (_event, rawReviewId: unknown) => {
       pendingReviews.delete(reviewId);
       throw new Error("Account or network changed. Review the transfer again.");
     }
-    if (BigInt(pending.review.amount) + BigInt(CHAIN.feeBase) > BigInt(balanceBefore)) throw new Error("Amount plus fee exceeds wallet balance");
+    quotePayment(pending.review.amount, balanceBefore, CHAIN);
     if (!unlockSession?.matches(pending.publicKey)) throw new Error("Unlock the IPI Card in Security before signing");
     requireCurrentSession(session);
-    if (pendingReviews.get(reviewId) !== pending || pending.expiresAt <= Date.now()) {
+    if (!reviewValid(pending.expiresAt, pendingReviews.get(reviewId) === pending)) {
       throw new Error("Review this transfer again before signing");
     }
     paymentStore(account.address).assertReady();
@@ -1677,7 +1680,7 @@ function storeVaultReview(
   if (!CARD_VAULT.codeId) throw new Error("IPI Card Vault code ID is not configured");
   pendingVaultReviews.clear();
   const reviewId = randomUUID();
-  const expiresAt = Date.now() + REVIEW_TTL_MS;
+  const expiresAt = reviewDeadline("vault");
   const complete: VaultReview = {
     ...review,
     reviewId,
@@ -1711,16 +1714,8 @@ async function vaultSigningContext(
     vaultAddress ? queryBalance(vaultAddress) : Promise.resolve("0"),
     vaultAddress && feePolicy !== "controller" ? queryVaultFeeGrant(vaultAddress, account.address) : null,
   ]);
-  if (feePolicy === "accept") requireInvitationGrant(grant);
-  const feeGranter = vaultAddress && coversVaultFee(grant, fee, feePolicy === "accept") && BigInt(vaultBalance) >= BigInt(fee)
-    ? vaultAddress
-    : null;
-  if (!feeGranter && BigInt(controllerBalance) < BigInt(fee)) {
-    if (!vaultAddress) {
-      throw new Error("This card address needs at least 0.00225 IPI to create the shared account");
-    }
-    throw new Error("The shared wallet and active card address cannot pay the network fee");
-  }
+  const { sponsored } = feeDecision(grant, fee, feePolicy === "accept", "select", controllerBalance, vaultAddress ? vaultBalance : null);
+  const feeGranter = sponsored ? vaultAddress : null;
   return { account, controllerBalance, chainAccount, feeGranter };
 }
 
@@ -1743,7 +1738,7 @@ handleIpc("vault:relay-pool-status", async (_event, rawContractAddress: unknown,
   const account = await accountSummary();
   requireIpiAccount(account);
   const status = await queryVaultStatus(rawContractAddress, account.address);
-  if (!status.currentMember) throw new Error("Only an active vault card can use its payment relays");
+  authorizeVault("relay-pool", status);
   const relays = await validatePaymentRelayPool(rawRelays, status.contractAddress);
   return {
     vault: status.contractAddress,
@@ -1781,13 +1776,9 @@ handleIpc("vault:review-invite", async (_event, rawContractAddress: unknown, raw
     queryVaultSmart(validateIpiAddress(rawContractAddress, "Vault"), { member: { address: cardAddress } }),
     queryVaultSmart(validateIpiAddress(rawContractAddress, "Vault"), { invitation: { address: cardAddress } }),
   ]);
-  if (!status.currentMember) throw new Error("Only an active vault card can invite another card");
-  if (member?.member) throw new Error("This card is already active in the vault");
-  if (invitation?.invitation) throw new Error("This card already has a pending invitation");
-  const requiredVaultBalance = BigInt(feeGranter ? CARD_VAULT.executeFeeBase : "0") + 1n;
-  if (BigInt(status.balance) < requiredVaultBalance) {
-    throw new Error("The shared wallet needs enough IPI to initialize the invited card controller");
-  }
+  authorizeVault("invite", status, {
+    active: !!member?.member, invited: !!invitation?.invitation, fee: feeGranter ? CARD_VAULT.executeFeeBase : "0",
+  });
   const signDoc = makeVaultExecuteSignDoc(
     account.address,
     status.contractAddress,
@@ -1813,8 +1804,7 @@ handleIpc("vault:review-invite", async (_event, rawContractAddress: unknown, raw
 handleIpc("vault:review-accept", async (_event, rawContractAddress: unknown) => {
   const { account, controllerBalance, chainAccount, feeGranter } = await vaultSigningContext(CARD_VAULT.executeFeeBase, rawContractAddress, "accept");
   const status = await queryVaultStatus(rawContractAddress, account.address);
-  if (status.currentMember) throw new Error("This card is already active in the vault");
-  if (!status.currentInvitation) throw new Error("This card has no pending invitation");
+  authorizeVault("accept", status);
   const signDoc = makeVaultExecuteSignDoc(
     account.address,
     status.contractAddress,
@@ -1850,7 +1840,7 @@ handleIpc("vault:review-cancel", async (_event, rawContractAddress: unknown, raw
   const cardAddress = validateCardAddress(rawCardAddress, "Invited card");
   const { account, controllerBalance, chainAccount, feeGranter } = await vaultSigningContext(CARD_VAULT.executeFeeBase, rawContractAddress);
   const status = await queryVaultStatus(rawContractAddress, account.address);
-  if (!status.currentMember) throw new Error("Only an active vault card can cancel an invitation");
+  authorizeVault("cancel", status);
   await requireCancelableInvitation(status.contractAddress, cardAddress);
   const signDoc = makeVaultExecuteSignDoc(
     account.address,
@@ -1878,10 +1868,8 @@ handleIpc("vault:review-remove", async (_event, rawContractAddress: unknown, raw
   const cardAddress = validateCardAddress(rawCardAddress, "Removed card");
   const { account, controllerBalance, chainAccount, feeGranter } = await vaultSigningContext(CARD_VAULT.executeFeeBase, rawContractAddress);
   const status = await queryVaultStatus(rawContractAddress, account.address);
-  if (!status.currentMember) throw new Error("Only an active vault card can remove a card");
-  if (status.memberCount <= 1) throw new Error("The final active card cannot be removed");
   const member = await queryVaultSmart(status.contractAddress, { member: { address: cardAddress } });
-  if (!member?.member) throw new Error("This card is no longer active in the vault");
+  authorizeVault("remove", status, { active: !!member?.member });
   const signDoc = makeVaultExecuteSignDoc(
     account.address,
     status.contractAddress,
@@ -1913,7 +1901,7 @@ handleIpc("vault:review-setup-relays", async (_event, rawContractAddress: unknow
   );
   if (feeGranter) throw new Error("Payment relay setup must be paid by the active card address");
   const status = await queryVaultStatus(rawContractAddress, account.address);
-  if (!status.currentMember) throw new Error("Only an active vault card can create its payment relays");
+  authorizeVault("setup-relays", status);
   const signDoc = makeRelaySetupSignDoc(
     account.address,
     status.contractAddress,
@@ -1950,12 +1938,10 @@ handleIpc("vault:review-relay-transfer", async (
     validatePaymentRelayPool(rawRelays, rawContractAddress),
   ]);
   const status = await queryVaultStatus(rawContractAddress, account.address);
-  if (!status.currentMember) throw new Error("Only an active vault card can transfer shared funds");
   if (recipient === status.contractAddress || recipient === account.address || relays.some((relay) => relay.address === recipient)) {
     throw new Error("Recipient must differ from the vault, active card and payment relays");
   }
-  const spendableBalance = BigInt(status.balance) - BigInt(feeGranter ? PAYMENT_RELAY.paymentFeeBase : "0");
-  if (BigInt(amount) > spendableBalance) throw new Error("Amount plus the network fee exceeds the shared vault balance");
+  authorizeVault("relay-transfer", status, { amount, fee: feeGranter ? PAYMENT_RELAY.paymentFeeBase : "0" });
   const orderedRelays = shuffledRelayRoute(relays);
   const route = orderedRelays.map((relay) => relay.address);
   const paymentId = randomBytes(32).toString("hex");
@@ -1994,7 +1980,7 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
   sendInProgress = true;
   try {
     const pending = pendingVaultReviews.get(reviewId);
-    if (!pending || pending.expiresAt <= Date.now()) {
+    if (!pending || !reviewValid(pending.expiresAt)) {
       pendingVaultReviews.delete(reviewId);
       throw new Error("Vault review expired; review the operation again");
     }
@@ -2011,40 +1997,15 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
     }
     if (pending.review.contractAddress) {
       const status = await queryVaultStatus(pending.review.contractAddress, account.address);
-      if (pending.review.action === "invite" && !status.currentMember) throw new Error("The active card is no longer a vault member");
-      if (pending.review.action === "invite") {
-        const requiredVaultBalance = BigInt(pending.review.feeGranter ? pending.review.fee : "0") + 1n;
-        if (BigInt(status.balance) < requiredVaultBalance) throw new Error("The shared wallet can no longer initialize the invited card controller");
-      }
-      if (pending.review.action === "accept" && !status.currentInvitation) throw new Error("The invitation is no longer valid");
-      if (pending.review.action === "cancel") {
-        if (!status.currentMember) throw new Error("The active card is no longer a vault member");
-        if (!pending.review.target) throw new Error("The reviewed invitation target is missing");
-        await requireCancelableInvitation(status.contractAddress, pending.review.target);
-      }
-      if (pending.review.action === "remove") {
-        if (!status.currentMember) throw new Error("The active card is no longer a vault member");
-        if (status.memberCount <= 1) throw new Error("The final active card cannot be removed");
-        if (!pending.review.target) throw new Error("The reviewed card target is missing");
-        const member = await queryVaultSmart(status.contractAddress, { member: { address: pending.review.target } });
-        if (!member?.member) throw new Error("The card is no longer a vault member");
-      }
-      if (pending.review.action === "setup-relays" && !status.currentMember) {
-        throw new Error("The active card is no longer a vault member");
-      }
-      if (pending.review.action === "relay-transfer") {
-        if (!status.currentMember) throw new Error("The active card is no longer a vault member");
-        if (!pending.review.route || pending.review.route.length !== PAYMENT_RELAY.count) {
-          throw new Error("The reviewed payment relay route is incomplete");
-        }
-        const currentPool = await validatePaymentRelayPool(pending.review.route, status.contractAddress);
-        if (currentPool.some((relay, index) => pending.routeSlots?.[index] !== relay.slot)) {
-          throw new Error("Payment relay slot configuration changed after review");
-        }
-        const spendableBalance = BigInt(status.balance) - BigInt(pending.review.feeGranter ? pending.review.fee : "0");
-        if (!pending.review.amount || BigInt(pending.review.amount) > spendableBalance) {
-          throw new Error("The vault balance changed after review");
-        }
+      const { action, target, amount } = pending.review;
+      if ((action === "remove" || action === "cancel") && !target) throw new Error("The reviewed card target is missing");
+      const member = action === "remove" ? await queryVaultSmart(status.contractAddress, { member: { address: target } }) : null;
+      authorizeVault(action, status, {
+        confirming: true, active: !!member?.member, fee: pending.review.feeGranter ? pending.review.fee : "0", amount,
+      });
+      if (action === "cancel") await requireCancelableInvitation(status.contractAddress, target!);
+      if (action === "relay-transfer") {
+        await validatePaymentRelayPool(pending.review.route, status.contractAddress, pending.routeSlots ?? []);
       }
     }
     const { feeGranter, fee, action } = pending.review;
@@ -2056,17 +2017,11 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
       pending.review.contractAddress && (feeGranter || action === "accept")
         ? queryVaultFeeGrant(pending.review.contractAddress, account.address) : null,
     ]);
-    if (action === "accept") requireInvitationGrant(grant);
-    if (feeGranter && !coversVaultFee(grant, fee, action === "accept")) {
-      throw new Error("The shared wallet fee grant is no longer available");
-    }
-    if (BigInt(feeBalance) < BigInt(fee)) {
-      throw new Error(feeGranter ? "The shared wallet can no longer pay the network fee"
-        : "The active card address cannot pay the network fee");
-    }
+    feeDecision(grant, fee, action === "accept", feeGranter ? "vault" : "card",
+      feeGranter ? null : feeBalance, feeGranter ? feeBalance : null);
     if (!unlockSession?.matches(pending.publicKey)) throw new Error("Unlock the IPI Card in Security before signing");
     requireCurrentSession(session);
-    if (pendingVaultReviews.get(reviewId) !== pending || pending.expiresAt <= Date.now()) {
+    if (!reviewValid(pending.expiresAt, pendingVaultReviews.get(reviewId) === pending)) {
       throw new Error("Review this vault operation again before signing");
     }
     pendingVaultReviews.delete(reviewId);
@@ -2082,9 +2037,6 @@ handleIpc("vault:execute", async (_event, rawReviewId: unknown) => {
     if (pending.review.action === "setup-relays") {
       try {
         const created = instantiatedContractAddresses(signed.events, "Created payment relay");
-        if (created.length !== PAYMENT_RELAY.count) {
-          throw new Error("relay setup transaction did not report exactly five contracts");
-        }
         const relays = await validatePaymentRelayPool(created, contractAddress);
         relayAddresses = relays.sort((left, right) => left.slot - right.slot).map((relay) => relay.address);
       } catch (error) {

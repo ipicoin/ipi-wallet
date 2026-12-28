@@ -1,3 +1,4 @@
+import { feeRate, inputCurrent, selectInput } from "./utxo-policy.js";
 import { setTimeout as pause } from "node:timers/promises";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -78,15 +79,7 @@ async function state(chain: Chain, sender: string) {
   const metadata = await read(chain.api);
   const height = metadata.height;
   check(metadata.name === chain.symbol + ".main" && whole(height, 1), "Unexpected UTXO network");
-  let rate: bigint;
-  if (chain === chains.dogecoin) {
-    // Dogecoin Core recommends 0.01 DOGE per 1000 bytes, prorated by byte.
-    rate = 1_000n;
-  } else {
-    const quote = metadata.medium_fee_per_kb;
-    check(whole(quote, 1) && quote <= 100_000, chain.symbol + " fee quote outside wallet limits");
-    rate = (BigInt(quote) + 999n) / 1000n;
-  }
+  const rate = feeRate(chain.symbol, metadata.medium_fee_per_kb);
   const wallet = await read(chain.api + "/addrs/" + sender + "?unspentOnly=true");
   check(wallet.address === sender, "Unexpected UTXO address");
   check(Array.isArray(wallet.txrefs) && wallet.txrefs.length, "No confirmed outputs available");
@@ -105,17 +98,6 @@ async function state(chain: Chain, sender: string) {
     coins.push({ txid, vout, height: block, value: BigInt(value) });
   }
   return { coins, rate };
-}
-
-function select(chain: Chain, coins: Coin[], amount: bigint, rate: bigint) {
-  for (const input of coins.sort((a, b) => Number(a.value - b.value))) {
-    const remaining = input.value - amount;
-    const size = remaining === rate * BigInt(chain.oneOutput) ? chain.oneOutput : chain.twoOutputs;
-    const fee = rate * BigInt(size);
-    const change = remaining - fee;
-    if (size === chain.oneOutput || change >= chain.minimum) return { input, size, fee, change };
-  }
-  throw new Error("One confirmed " + chain.symbol + " input must cover the amount and fee without dust change");
 }
 
 async function verifyFunding(chain: Chain, input: Coin, script: Uint8Array) {
@@ -180,7 +162,7 @@ export async function prepareUtxo(
   check(typeof amount === "bigint" && amount >= chain.minimum && amount <= chain.maximum,
     `Amount must be between ${chain.minimum} and ${chain.maximum} ${chain.unit}`);
   const { coins, rate } = await state(chain, sender);
-  const { input, size, fee, change } = select(chain, coins, amount, rate);
+  const { input, size, fee, change } = selectInput(chain, coins, amount, rate);
   const raw = await verifyFunding(chain, input, owner.script);
   const tx = new Transaction({ version: chain.version });
   tx.addInput({
@@ -201,8 +183,8 @@ export async function prepareUtxo(
     ],
     async revalidate() {
       const current = await state(chain, sender);
-      check(current.rate <= rate && current.coins.some(row => row.txid === input.txid &&
-        row.vout === input.vout && row.value === input.value && row.height === input.height),
+      check(inputCurrent(chain.symbol, rate, current.rate, current.coins.some(row => row.txid === input.txid &&
+        row.vout === input.vout && row.value === input.value && row.height === input.height)),
         "Funding output or fees changed. Review again.");
       await verifyFunding(chain, input, owner.script);
     },

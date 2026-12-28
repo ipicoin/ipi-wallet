@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { lookupResult, transferRow } from "./card-transfers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render } from "svelte/server";
+import type { TransferLookup } from "../electron/transfer-types";
+import TransferResult from "./TransferResult.svelte";
+import TransferRow from "./TransferRow.svelte";
+import { hasOlder, outgoing } from "./card-transfers";
 import { formatIpi } from "./format";
+
+const lookupResult = (result: TransferLookup) => render(TransferResult, { props: { result } }).body;
+const transferRow = (transfer: CardTransfer, open: boolean) =>
+  render(TransferRow, { props: { transfer, open, refreshBalance: () => {} } }).body;
 
 describe("IPI amounts", () => {
   it.each([
@@ -55,6 +63,26 @@ describe("personal transfer receipts", () => {
     code: null, height: null, state: "pending",
   };
 
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("only exposes local receipts and older pages belonging to the active card", async () => {
+    const other = { ...entry, sender: "another-card" };
+    const listCardTransfers = vi.fn().mockResolvedValueOnce([entry, other]).mockResolvedValueOnce([other]);
+    vi.stubGlobal("window", { ipiDesktop: { listCardTransfers } });
+    expect(await outgoing(entry.sender, 0)).toEqual([entry]);
+    expect(await hasOlder(entry.sender, 0)).toBe(false);
+    expect(listCardTransfers.mock.calls).toEqual([[entry.sender, 0], [entry.sender, 1]]);
+  });
+
+  it("preserves the latest local receipt if history fails without leaking it to another card", async () => {
+    const listCardTransfers = vi.fn().mockRejectedValue(new Error("Local history unavailable"));
+    vi.stubGlobal("window", { ipiDesktop: { listCardTransfers } });
+    expect(await outgoing(entry.sender, 0, entry)).toEqual([entry]);
+    expect(await outgoing("another-card", 0, entry)).toEqual([]);
+    await expect(outgoing(entry.sender, 0)).rejects.toThrow("Local history unavailable");
+    expect(await hasOlder(entry.sender, 0)).toBe(true);
+  });
+
   it("offers a read-only check for an ambiguous result and shows the exact amount", () => {
     const row = transferRow(entry, true);
     expect(row).toContain("Unconfirmed");
@@ -80,6 +108,6 @@ describe("personal transfer receipts", () => {
   it("escapes addresses before interpolating receipt markup", () => {
     const row = transferRow({ ...entry, recipient: "<img src=x>" }, false);
     expect(row).not.toContain("<img");
-    expect(row).toContain("&lt;img src=x&gt;");
+    expect(row).toContain("<code>&lt;img src=x></code>");
   });
 });

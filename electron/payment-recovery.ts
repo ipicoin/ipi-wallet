@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { validateIpiAddress } from "./addresses.js";
 import { checkoutEvidence } from "./checkout.js";
 import { CHAIN } from "./config.js";
+import { access, restore, retention } from "./recovery-plan.js";
 import type { CheckoutEntry } from "./settlement.js";
 import type { CardTransfer, RecoveryMode } from "./transfer-types.js";
 
@@ -14,7 +15,6 @@ type Pending = { transfers: CardTransfer[]; checkouts: CheckoutEntry[] };
 type Row = { expires: number; sealed: string };
 type FileData = { version: 1; key: string; rows: Row[] };
 const directory = "payment-recovery";
-export const retentionMs = 30 * 24 * 60 * 60 * 1000;
 const maxBytes = 24 * 1024 * 1024;
 const invalid = "Payment recovery unavailable. Check your desktop keyring and recovery settings before sending.";
 const hashPattern = /^[0-9A-F]{64}$/;
@@ -74,7 +74,7 @@ function replace(folder: string, path: string, file: FileData) {
 // for cards that never return, without unlocking any other account's key.
 export function expirePayments(userData: string, now = Date.now()): number {
   const folder = join(userData, directory);
-  let next = now + 60 * 60 * 1000;
+  let next = retention("sweep", [], now).next;
   if (!checkDirectory(folder, false)) return next;
   for (const name of readdirSync(folder)) {
     const path = join(folder, name);
@@ -82,9 +82,11 @@ export function expirePayments(userData: string, now = Date.now()): number {
       if (/^[a-f0-9]{64}\.json\.[a-f0-9-]{36}\.tmp$/.test(name)) unlinkSync(path);
       if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
       const file = read(path);
-      const rows = file.rows.filter(row => row.expires > now);
-      if (rows.length !== file.rows.length) replace(folder, path, { ...file, rows });
-      for (const row of rows) next = Math.min(next, row.expires);
+      const plan = retention("sweep", file.rows.map(row => row.expires), now);
+      if (plan.live.length !== file.rows.length) {
+        replace(folder, path, { ...file, rows: plan.live.map(i => file.rows[i]) });
+      }
+      next = Math.min(next, plan.next);
     } catch { /* Leave unreadable accounts intact. Opening one will block submission. */ }
   }
   return next;
@@ -96,16 +98,16 @@ function transfer(row: CardTransfer, owner: string): CardTransfer {
   for (const value of [amount, fee]) {
     requireValid(typeof value === "string" && /^[1-9]\d{0,38}$/.test(value) && BigInt(value) < (1n << 128n));
   }
-  requireValid(row.state === "pending" && row.height === null && row.code === null);
-  return { sender, recipient, amount, fee, createdAt, txHash, state: "pending", height: null, code: null };
+  requireValid(row.height === null && row.code === null);
+  return { sender, recipient, amount, fee, createdAt, txHash, state: row.state, height: null, code: null };
 }
 
 function checkout(row: CheckoutEntry, owner: string): CheckoutEntry {
   const request = checkoutEvidence(row.request, owner);
   const { txHash, state, checkoutId, height, code } = row.result;
   requireValid(checkoutId === request.checkout_id && (
-    (state === "pending" && height === null && code === null) ||
-    (state === "unverified" && typeof height === "string" && /^[1-9]\d{0,18}$/.test(height) &&
+    (height === null && code === null) ||
+    (typeof height === "string" && /^[1-9]\d{0,18}$/.test(height) &&
       BigInt(height) <= 0x7fff_ffff_ffff_ffffn && code === 0)
   ));
   return { createdAt: row.createdAt, request, result: { txHash, state, checkoutId, height, code } };
@@ -116,14 +118,14 @@ function checkout(row: CheckoutEntry, owner: string): CheckoutEntry {
 function validate(input: Pending, owner: string): Pending {
   const transfers = input.transfers.map(row => transfer(row, owner));
   const checkouts = input.checkouts.map(row => checkout(row, owner));
+  restore(transfers.map(row => row.state), checkouts.map(row => row.result.state), checkouts.map(row => row.result.height !== null));
   const seen = new Set<string>();
   for (const row of [...transfers, ...checkouts]) {
     const hash = "result" in row ? row.result.txHash : row.txHash;
-    requireValid(typeof hash === "string" && hashPattern.test(hash) && !seen.has(hash) &&
-      Number.isSafeInteger(row.createdAt) && row.createdAt > 0 && Number.isSafeInteger(row.createdAt + retentionMs));
+    requireValid(typeof hash === "string" && hashPattern.test(hash) && !seen.has(hash));
     seen.add(hash);
   }
-  requireValid(checkouts.length <= 100 && new Set(checkouts.map(row => row.result.checkoutId)).size === checkouts.length);
+  requireValid(new Set(checkouts.map(row => row.result.checkoutId)).size === checkouts.length);
   return { transfers, checkouts };
 }
 
@@ -147,8 +149,18 @@ export class PaymentRecovery {
 
   get mode(): RecoveryMode { return this.#mode; }
 
+  #access(event: Parameters<typeof access>[1]) {
+    try {
+      return access(this.#mode, event);
+    } catch {
+      // If the host disappears, no local decision may allow submission.
+      this.#mode = "blocked";
+      throw new Error(invalid);
+    }
+  }
+
   assertReady(): void {
-    requireValid(this.#mode !== "blocked");
+    requireValid(this.#access("check").ready);
   }
 
   #checkKeyring(): void {
@@ -165,53 +177,60 @@ export class PaymentRecovery {
         try {
           requireValid(key.length === 32);
           const pending: Pending = { transfers: [], checkouts: [] };
-          const live: Row[] = [];
-          const now = Date.now();
-          for (const { expires, sealed } of file.rows) {
+          const decoded = file.rows.map(({ expires, sealed }) => {
             const bytes = Buffer.from(sealed, "base64");
             const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
             decipher.setAAD(Buffer.from(this.#scope + expires));
             decipher.setAuthTag(bytes.subarray(12, 28));
-            const row = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"));
-            requireValid(row.createdAt + retentionMs === expires);
-            if (expires <= now) continue;
-            live.push({ expires, sealed });
+            return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"));
+          });
+          const plan = retention("index", decoded.map(row => row.createdAt));
+          requireValid(file.rows.every((row, i) => row.expires === plan.expires[i]));
+          for (const i of plan.live) {
+            const row = decoded[i];
             if ("result" in row) pending.checkouts.push(row);
             else pending.transfers.push(row);
           }
           const data = validate(pending, this.owner);
-          if (live.length !== file.rows.length) replace(this.#folder, this.#path, { ...file, rows: live });
-          this.#mode = "on";
+          if (plan.live.length !== file.rows.length) {
+            replace(this.#folder, this.#path, { ...file, rows: plan.live.map(i => file.rows[i]) });
+          }
+          this.#mode = this.#access("restored").mode;
           return data;
         } finally { key.fill(0); }
       }
-      this.#mode = "off";
-    } catch { this.#mode = "blocked"; }
+      this.#mode = this.#access("absent").mode;
+    } catch {
+      try { this.#mode = this.#access("failure").mode; } catch { /* #access already closed the session. */ }
+    }
     return { transfers: [], checkouts: [] };
   }
 
   enable(data: Pending): void {
-    this.assertReady();
-    this.#mode = "on";
+    const plan = this.#access("enable");
+    requireValid(plan.ready);
+    this.#mode = plan.mode;
     try { this.save(data); } catch {
-      if (!lstatSync(this.#path, { throwIfNoEntry: false })) this.#mode = "off";
+      if (!lstatSync(this.#path, { throwIfNoEntry: false })) this.#mode = this.#access("absent").mode;
       throw new Error(invalid);
     }
   }
 
   disable(): void {
+    const plan = this.#access("deleted");
     try {
       if (checkDirectory(this.#folder, false) && lstatSync(this.#path, { throwIfNoEntry: false })) {
         unlinkSync(this.#path);
         syncDirectory(this.#folder);
       }
-      this.#mode = "off";
+      this.#mode = plan.mode;
     } catch { throw new Error("Could not delete the payment recovery file"); }
   }
 
   save(data: Pending): void {
-    if (this.#mode === "off") return;
-    this.assertReady();
+    const policy = this.#access("check");
+    requireValid(policy.ready);
+    if (!policy.write) return;
     const key = randomBytes(32);
     try {
       this.#checkKeyring();
@@ -219,9 +238,11 @@ export class PaymentRecovery {
       const wrapped = keyringBytes(this.keyring.encryptString(key.toString("base64")));
       requireValid(this.keyring.decryptString(wrapped) === key.toString("base64"));
       const rows: Row[] = [];
-      for (const row of [...transfers, ...checkouts]) {
-        const expires = row.createdAt + retentionMs;
-        if (expires <= Date.now()) continue;
+      const records = [...transfers, ...checkouts];
+      const plan = retention("index", records.map(row => row.createdAt));
+      for (const i of plan.live) {
+        const row = records[i];
+        const expires = plan.expires[i];
         const iv = randomBytes(12);
         const cipher = createCipheriv("aes-256-gcm", key, iv);
         cipher.setAAD(Buffer.from(this.#scope + expires));
@@ -231,7 +252,7 @@ export class PaymentRecovery {
       checkDirectory(this.#folder, true);
       replace(this.#folder, this.#path, { version: 1, key: wrapped.toString("base64"), rows });
     } catch {
-      this.#mode = "blocked";
+      this.#mode = this.#access("failure").mode;
       throw new Error(invalid);
     } finally { key.fill(0); }
   }

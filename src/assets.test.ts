@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import type { AssetCatalog } from "../electron/evm-types";
-import { networkResults, supportsReview } from "./assets";
+import { assetCatalog, supportsReview } from "../electron/portfolio";
+import { networkResults } from "./assets";
 
 it.each(["ethereum", "bitcoin"] as const)("requires a usable recovery-enabled %s profile", chain => {
   const account: ChainAccountStatus = {
@@ -9,15 +9,16 @@ it.each(["ethereum", "bitcoin"] as const)("requires a usable recovery-enabled %s
     security: { supported: true, state: "locked", triesRemaining: 10, retryLimit: 10,
       recoverySupported: true, recoveryTriesRemaining: 10, recoveryRetryLimit: 10 },
   };
-  expect(supportsReview(account)).toBe(true);
+  expect(supportsReview(account, account.reader)).toBe(true);
+  expect(supportsReview(account, "other")).toBe(false);
   for (const change of [{ publicKey: null }, { credentialSalt: null }, { installed: false }, { initialized: false }, { address: null },
     { profile: chain + "-mainnet-v1" }, { security: { ...account.security, state: "blocked" } },
     { security: { ...account.security, recoverySupported: false } }, { security: { ...account.security, supported: false } }]) {
-    expect(supportsReview({ ...account, ...change })).toBe(false);
+    expect(supportsReview({ ...account, ...change }, account.reader)).toBe(false);
   }
 });
 
-const example: AssetCatalog = {
+const example = assetCatalog({
   evm: [
     { chainId: 10, name: "View", symbol: "ETH", transfers: false },
     { chainId: 1, name: "Ethereum", symbol: "ETH", transfers: true },
@@ -32,7 +33,15 @@ const example: AssetCatalog = {
     { chainId: 10, symbol: "USDC", contract: "0x" + "cd".repeat(20), decimals: 6 },
     { chainId: 100, symbol: "USDC", contract: "0x" + "ef".repeat(20), decimals: 6 },
   ],
-};
+});
+
+it("limits previews to approved networks and their exact preset contracts", () => {
+  expect(example.base).toEqual(["bitcoin", "evm-1"]);
+  expect(example.transfers).toEqual(expect.arrayContaining(["bitcoin", "xrp", "evm-1", "evm-100",
+    "evm-1:" + example.tokens[0].contract, "evm-100:" + example.tokens[2].contract]));
+  expect(example.transfers).toHaveLength(6);
+  expect(example.reviews).toEqual({ ethereum: false, bitcoin: false });
+});
 
 it("lists card accounts first and keeps external and balance-only networks distinct", () => {
   const all = networkResults(example, "all", "");

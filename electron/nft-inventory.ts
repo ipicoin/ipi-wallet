@@ -1,3 +1,4 @@
+import { decide } from "@ipi/rom";
 import { IPI_CHAIN_ID, ipiRestOrigin } from "./ipi-network.js";
 import { ENDPOINTS } from "./config.js";
 import { sharedRelease } from "./shared-release.js";
@@ -10,9 +11,23 @@ import { validateIpiAddress } from "./addresses.js";
 import { verifyContractInfo } from "./contract-info.js";
 import type { NftPage } from "./evm-types.js";
 
-const PAGE_SIZE = 8;
 const MANIFEST_LIMIT = 8192;
 export type Deployment = Readonly<{ chainId: string; rest: string; collection: string; codeId: string; wasmSha256: string }>;
+
+export function inventory(action: string, facts: unknown) {
+  const result = decide("vault-inventory", { route: "", physical: false, limit: 0, slots: [] as number[], more: false, issue: null }, action, facts);
+  if (result.issue) throw new Error(result.issue);
+  return result;
+}
+
+// Preserve the lexical order of local IDs without sending the inventory to the host.
+export function pageOrder(kind: "market" | "owned" | "controllers", ids: string[], cursor = "", next?: string | null) {
+  const sorted = [...new Set([cursor, ...ids, ...(next ? [next] : [])])].sort();
+  return inventory("rows", {
+    kind, cursor: sorted.indexOf(cursor), ranks: ids.map(id => sorted.indexOf(id)),
+    next: next ? sorted.indexOf(next) : null,
+  });
+}
 
 export function record(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid NFT response");
@@ -54,11 +69,12 @@ export async function readNftDeployment(override: string | undefined, fallback: 
 }
 
 export async function readManifest(override: string | undefined, fallback: string | null) {
-  const path = override ?? fallback;
-  if (path === null) return null;
+  const { route } = inventory("source", { explicit: override !== undefined, fallback: fallback !== null });
+  if (route === "default") return null;
+  const path = route === "override" ? override! : fallback!;
   if (!isAbsolute(path)) throw new Error("Use an absolute NFT deployment path");
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
-    if (override === undefined && error.code === "ENOENT") return null;
+    if (route === "fallback" && error.code === "ENOENT") return null;
     throw new Error("Cannot open the NFT deployment");
   });
   if (!file) return null;
@@ -132,10 +148,11 @@ export function verifyCode(code: Record<string, unknown>, d: Pick<Deployment, "c
   const codeInfo = record(code.code_info);
   const hash = codeInfo.data_hash;
   const checksum = typeof hash === "string" && /^[0-9a-f]{64}$/i.test(hash) ? hash.toLowerCase() : base64(hash).toString("hex");
-  if (codeInfo.code_id !== d.codeId || checksum !== d.wasmSha256 ||
-      createHash("sha256").update(base64(code.data)).digest("hex") !== d.wasmSha256) {
-    throw new Error("NFT code mismatch");
-  }
+  const result = decide("nft-readers", { error: null }, "code", {
+    code: d.codeId, code_id: typeof codeInfo.code_id === "string" ? codeInfo.code_id : "",
+    wasm: d.wasmSha256, checksum, digest: createHash("sha256").update(base64(code.data)).digest("hex"),
+  });
+  if (result.error) throw new Error("NFT code mismatch");
 }
 
 export async function verifyDigital(d: Deployment, { get, query }: ReturnType<typeof nftRest>) {
@@ -145,10 +162,9 @@ export async function verifyDigital(d: Deployment, { get, query }: ReturnType<ty
     get("/cosmos/base/tendermint/v1beta1/node_info", 1024 * 1024), get(contract),
     get(`/cosmwasm/wasm/v1/code/${d.codeId}`, 4 * 1024 * 1024), query({ contract_info: {} }),
   ]);
-  if (record(node.default_node_info).network !== d.chainId) throw new Error("NFT chain mismatch");
+  inventory("digital", { network: record(node.default_node_info).network === d.chainId, name: collection.name, symbol: collection.symbol });
   verifyInstance(info, d);
   verifyCode(code, d);
-  if (collection.name !== "IPI Digital" || collection.symbol !== "IPID") throw new Error("Unexpected NFT collection");
 }
 
 // Separate from payment network permissions. All requests are GETs to the pinned REST origin.
@@ -163,19 +179,15 @@ export async function nftPage(d: Deployment, owner: string, startAfter: unknown,
 export async function ownedPage(d: Deployment, owner: string, cursor: string | undefined, requireSession: () => void,
     query: (message: unknown) => Promise<Record<string, unknown>>): Promise<NftPage> {
   requireSession();
-  const { tokens } = await query({ tokens: { owner, start_after: cursor, limit: PAGE_SIZE + 1 } });
-  if (!Array.isArray(tokens) || tokens.length > PAGE_SIZE + 1) throw new Error("Invalid NFT page");
+  const { limit } = inventory("window", "owned");
+  const { tokens } = await query({ tokens: { owner, start_after: cursor, limit } });
+  if (!Array.isArray(tokens) || tokens.length > limit) throw new Error("Invalid NFT page");
   const ids = tokens.map(tokenId);
-  let previous = cursor ?? "";
-  for (const id of ids) {
-    if (id <= previous) throw new Error("Unexpected NFT ordering");
-    previous = id;
-  }
+  const plan = pageOrder("owned", ids, cursor);
   requireSession();
-  const displayed = ids.slice(0, PAGE_SIZE);
-  await Promise.all(displayed.map(async id => {
-    if ((await query({ owner_of: { token_id: id } })).owner !== owner) throw new Error("NFT ownership changed");
-  }));
+  const displayed = plan.slots.map(slot => ids[slot]);
+  const matches = await Promise.all(displayed.map(async id => (await query({ owner_of: { token_id: id } })).owner === owner));
+  inventory("ownership", { market: false, matches });
   requireSession();
-  return { owner, chainId: d.chainId, collection: d.collection, tokens: displayed, next: ids.length > PAGE_SIZE ? displayed[PAGE_SIZE - 1] : null };
+  return { owner, chainId: d.chainId, collection: d.collection, tokens: displayed, next: plan.more ? displayed.at(-1)! : null };
 }
