@@ -9,7 +9,7 @@ import type { OpenSend } from "./recipients";
 import { IPI_NETWORK_NAME, IPI_CHAIN_ID } from "../electron/ipi-network";
 import { ipiRequest } from "./payment-qr";
 import { deriveCardCredential } from "./card-kdf";
-import { initializeProfiles, planProfiles, type WalletStatus } from "./card-initialization";
+import { cardIndicator, initializeProfiles, planProfiles, type WalletStatus } from "./card-initialization";
 import QRCode from "qrcode";
 
 type ThemeName = "dark" | "light";
@@ -566,11 +566,10 @@ async function refreshAccount(): Promise<void> {
   account = wallet.account;
   chainAccounts = wallet.chains;
   const cardStatus = document.querySelector<HTMLElement>("#card-status")!;
-  const ready = [account.exists, chainAccounts.ethereum.initialized, chainAccounts.bitcoin.initialized].filter(Boolean).length;
+  const indicator = cardIndicator(wallet);
   cardStatus.dataset.connected = String(account.cardConnected);
-  cardStatus.textContent = account.cardConnected
-    ? `Card connected · ${ready}/3 keys`
-    : account.exists ? "View only · Insert card to sign" : "No card connected";
+  cardStatus.dataset.warning = String(indicator.warning);
+  cardStatus.textContent = indicator.text;
   document.querySelector<HTMLButtonElement>("#logout")!.hidden = !account.exists;
   // Publish the new addresses together, before any balance endpoint can reply.
   if (checkingCard || changed || !viewRoot.hasChildNodes()) {
@@ -680,7 +679,7 @@ async function submitAccountForm(event: SubmitEvent): Promise<void> {
     initializationDialog.close();
   } catch (cause) {
     const message = friendlyError(cause, "Error: Card initialization stopped");
-    error.textContent = reviewedInitialization ? message : `${message}. Close this dialog and review the card before retrying.`;
+    error.textContent = reviewedInitialization ? message : `${message} Close this dialog to review the card.`;
     recoveryConfirmation.checked = false;
   } finally {
     if (!reviewedInitialization) {
@@ -755,6 +754,7 @@ window.ipiDesktop.onCardChanged(monitorStopped => {
   viewRoot.textContent = "Checking card…";
   const indicator = document.querySelector<HTMLElement>("#card-status")!;
   indicator.dataset.connected = "false";
+  delete indicator.dataset.warning;
   indicator.textContent = "Checking card";
   if (initializationDialog.open && !initializing) initializationDialog.close();
   window.clearTimeout(cardRefreshTimer);

@@ -1,6 +1,6 @@
 // Local software cards for offline experiments. Only the public identity may
 // cross the UI boundary. Keep signing behind a typed, reviewed operation.
-import { createCipheriv, createDecipheriv, randomBytes, scrypt } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt } from "node:crypto";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bech32 } from "@scure/base";
@@ -93,7 +93,15 @@ export async function generateCard(name: string, password: string): Promise<stri
   let secret: Uint8Array | undefined;
   try {
     secret = secp256k1.utils.randomSecretKey();
-    const meta = header(identity(name, secp256k1.getPublicKey(secret)), salt, iv);
+    const card = identity(name, secp256k1.getPublicKey(secret));
+    // Exercise the same signing path as a reopened card before encrypting
+    // anything. This local challenge never reaches the UI or a transaction.
+    const digest = createHash("sha256").update("ipi-virtual-lab/card-create/v1\0").update(randomBytes(32)).digest();
+    const proof = signDigest(secret, digest);
+    if (!secp256k1.verify(proof, digest, Buffer.from(card.publicKey, "hex"), { prehash: false, lowS: true })) {
+      throw new Error("Cannot verify the new virtual card key pair.");
+    }
+    const meta = header(card, salt, iv);
     const cipher = createCipheriv(algorithm, key, iv, { authTagLength });
     cipher.setAAD(Buffer.from(JSON.stringify(meta)));
     const ciphertext = Buffer.concat([cipher.update(secret), cipher.final()]);
@@ -131,9 +139,12 @@ export async function verifyCard(text: string, password: string): Promise<Card> 
   return withSecret(text, password, card => card);
 }
 
+function signDigest(secret: Uint8Array, message: Uint8Array) {
+  return secp256k1.sign(message, secret, { format: "compact", lowS: true, prehash: false });
+}
+
 export async function signWithCard(text: string, password: string, digest: Uint8Array): Promise<Uint8Array> {
   if (!(digest instanceof Uint8Array) || digest.length !== 32) throw new Error("Expected a 32-byte digest.");
   const message = new Uint8Array(digest);
-  return withSecret(text, password, (_, secret) =>
-    secp256k1.sign(message, secret, { format: "compact", lowS: true, prehash: false }));
+  return withSecret(text, password, (_, secret) => signDigest(secret, message));
 }

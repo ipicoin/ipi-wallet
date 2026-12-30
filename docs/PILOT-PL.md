@@ -37,13 +37,29 @@ profilu. Do próby wymiany plików użyj dwóch różnych kont lub komputerów.
    Podpisz zaproszenie kartą A.
 4. Na tym samym urządzeniu otwórz B i przejdź do **Vault**. Na drugim
    urządzeniu najpierw użyj **Eksportuj grupę .ipivault** na A,
-   przenieś ten plik i wybierz **Wczytaj grupę** na B.
-5. Porównaj adres grupy. Wybierz **Dołącz do grupy** i podpisz kartą B.
+   przenieś ten plik i wybierz **Wczytaj grupę** na B. Na ekranie
+   **Porównaj grupę** porównaj SHA-256 z eksportem na A, adres grupy,
+   operacje i rolę swojej karty. **Wróć do grup** anuluje import bez zapisu.
+   Jeśli wszystko się zgadza, potwierdź wczytanie. Przy aktualizacji wybierz
+   **Dopisz operacje**. Starszy plik pozwoli otworzyć nowszy lokalny zapis.
+   Przy rozbieżności zachowaj oba pliki i wstrzymaj podpisy.
+5. Wybierz **Dołącz do grupy**. Porównaj adres grupy i pole **Karta
+   zapraszająca** z danymi na urządzeniu A. Jeśli się zgadzają, podpisz kartą B.
    Widać dwie aktywne karty. Jeśli A działa na innym urządzeniu, wyeksportuj
    nową wersję z B i wczytaj ją na A.
 6. Sprawdź odebranie uprawnień. Po podpisaniu zmiany przez jedną kartę
    druga musi wczytać aktualizację, aby zobaczyć usunięcie. Ostatniej
    karty nie można usunąć. Można tworzyć osobne grupy dla różnych potrzeb.
+
+Licznik pokazuje otwarte zaproszenia wysłane z bieżącej karty. Przy 32
+zaproszeniach poczekaj na przyjęcie lub cofnij jedno ze swoich. Historia
+grupy mieści 64 operacje. Przy jednej wolnej pozycji można jeszcze przyjąć
+lub anulować zaproszenie. Nowe wymaga miejsca na wysłanie i przyjęcie.
+Inne operacje też zajmują miejsce. Uzgodnij kolejność między urządzeniami.
+
+Do zapisu plików użyj systemu plików z obsługą dowiązań twardych, np.
+ext4. Jeżeli po błędzie plik już istnieje, zachowaj oryginał. Sprawdź kopię
+na osobnym profilu przed usunięciem jakichkolwiek danych.
 
 **Każda przyjęta karta ma pełne uprawnienia.** W wersji sieciowej może
 również wydać całe wspólne saldo. W laboratorium okno Vault testuje

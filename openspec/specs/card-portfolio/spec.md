@@ -64,6 +64,18 @@ observed profiles. Before using the plan, Wallet SHALL require the reviewed
 reader, profile salts and existing public keys to match the current card.
 Only the card adapter SHALL perform the planned writes.
 
+#### Scenario: The public key changes after a write
+
+- **WHEN** a new IPI, Ethereum or Bitcoin key differs from the subsequent live read
+- **THEN** the main process refuses to confirm initialization
+- **AND** the setup flow never retries that write automatically
+
+#### Scenario: Two profiles have the same public key
+
+- **WHEN** setup finds a repeated public key among reviewed or newly initialized profiles
+- **THEN** Wallet locks the session and stops before the next profile write
+- **AND** a later status read still warns about repeated keys even when all three profiles are initialized
+
 #### Scenario: An existing profile fails verification
 
 - **WHEN** IPI and Bitcoin already exist, Ethereum is empty and Bitcoin verification fails

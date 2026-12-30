@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { sharedRelease } from "../electron/shared-release.js";
 import { generateCard, inspectCard } from "./card.js";
 import { type Group, type GroupAction, Groups } from "./groups.js";
+import { invitations } from "./invitations.js";
 import { saveCard } from "./storage.js";
 
 async function card(name: string) {
@@ -64,6 +65,10 @@ async function replay(input: string) {
 }
 const vm = vi.fn<(input: string) => Promise<unknown>>(replay);
 const session = (who: Card, directory = profile) => new Groups(directory, path(who), who.text, vm);
+async function importGroup(groups: Groups, path: string) {
+  const review = await groups.preview(path);
+  return groups.confirmImport(review.id!);
+}
 async function change(groups: Groups, sender: Card, action: GroupAction, target?: Card) {
   const review = groups.review(action, target?.address);
   expect(review).toMatchObject({ action, address: target?.address ?? "", id: expect.stringMatching(/^[a-f0-9]{48}$/) });
@@ -113,14 +118,20 @@ describe("signed local groups", { timeout: 20_000 }, () => {
     expect(() => second.review("accept_invitation", b.address)).toThrow();
     const joined = await change(second, b, "accept_invitation");
     expect(joined.members).toEqual([a.address, b.address].sort());
-    await change(second, b, "invite_card", c);
+    const offered = await change(second, b, "invite_card", c);
+    expect(invitations(offered, b.address).own).toBe(1);
+    expect(invitations(offered, a.address).own).toBe(0);
     expect(await session(c).list()).toHaveLength(1);
     await first.openLocal(created.vault);
     const removed = await change(first, a, "remove_card", b);
     expect(removed).toMatchObject({ members: [a.address], invitations: [] });
     expect(await second.list()).toEqual([]);
     expect(await session(c).list()).toEqual([]);
-    await change(first, a, "invite_card", c);
+    const renewed = await change(first, a, "invite_card", c);
+    const recipient = session(c);
+    await recipient.openLocal(created.vault);
+    expect(recipient.review("accept_invitation").inviter).toBe(a.address);
+    expect(invitations(renewed, a.address).issuers.get(c.address)).toBe(a.address);
     const final = await change(first, a, "cancel_invitation", c);
     expect(final.history.map(row => row.action)).toEqual([
       "instantiate", "invite_card", "accept_invitation", "invite_card", "remove_card", "invite_card", "cancel_invitation",
@@ -136,17 +147,67 @@ describe("signed local groups", { timeout: 20_000 }, () => {
     await change(first, a, "invite_card", b);
     await first.save(file("invited"));
     const second = session(b, other);
-    expect((await second.open(file("invited"))).invitations).toEqual([b.address]);
+    expect((await importGroup(second, file("invited"))).invitations).toEqual([b.address]);
     const joined = await change(second, b, "accept_invitation");
     await second.save(file("joined"));
-    expect(await first.open(file("joined"))).toEqual(joined);
-    expect(await first.open(file("genesis"))).toEqual(joined);
+    expect(await importGroup(first, file("joined"))).toEqual(joined);
+    expect(await importGroup(first, file("genesis"))).toEqual(joined);
     const latest = await change(first, a, "invite_card", c);
     await change(second, b, "remove_card", a);
     await second.save(file("fork"));
-    await expect(first.open(file("fork"))).rejects.toThrow();
+    const fork = await first.preview(file("fork"));
+    expect(fork).toMatchObject({ status: "conflict", common: 3, local: latest });
+    expect(fork.id).toBeUndefined();
+    await expect(first.confirmImport("")).rejects.toThrow();
+    await expect(importGroup(first, file("fork"))).rejects.toThrow();
     expect(await session(a).openLocal(created.vault)).toEqual(latest);
     await expect(first.save(file("wrong"))).rejects.toThrow();
+  });
+
+  it("shows a verified diff without persisting it and consumes only the reviewed plan", async () => {
+    const source = session(a), target = session(b, other);
+    const created = await change(source, a, "instantiate");
+    await source.save(file("old"));
+    const invited = await change(source, a, "invite_card", b);
+    const sha256 = await source.save(file("offer"));
+    const first = await target.preview(file("offer"));
+    expect(first).toMatchObject({ status: "new", common: 0, sha256, incoming: invited });
+    await expect(stat(join(other, "virtual-history"))).rejects.toMatchObject({ code: "ENOENT" });
+    target.cancel();
+    await expect(target.confirmImport(first.id!)).rejects.toThrow();
+    await importGroup(target, file("old"));
+    const next = await target.preview(file("offer"));
+    expect(next).toMatchObject({ status: "advance", common: 1, incoming: invited, local: created });
+    next.incoming.members.push(c.address);
+    expect(await target.confirmImport(next.id!)).toEqual(invited);
+    await expect(target.confirmImport(next.id!)).rejects.toThrow();
+    expect((await target.preview(file("offer"))).status).toBe("current");
+    const older = await target.preview(file("old"));
+    expect(older).toMatchObject({ status: "older", common: 1, local: invited, incoming: created });
+    expect(await target.confirmImport(older.id!)).toEqual(invited);
+  });
+
+  it("rejects replaced files, card swaps, expired imports and concurrent local changes", async () => {
+    const source = session(a), target = session(b, other);
+    await change(source, a, "instantiate");
+    await source.save(file("old"));
+    await change(source, a, "invite_card", b);
+    await source.save(file("offer"));
+    const old = await target.preview(file("old"));
+    await writeFile(file("old"), await readFile(file("offer")));
+    await expect(target.confirmImport(old.id!)).rejects.toThrow();
+    const cardSwap = await target.preview(file("offer"));
+    await writeFile(path(b), a.text);
+    await expect(target.confirmImport(cardSwap.id!)).rejects.toThrow();
+    await writeFile(path(b), b.text);
+    const expired = await target.preview(file("offer"));
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 180_000);
+    await expect(target.confirmImport(expired.id!)).rejects.toThrow();
+    now.mockRestore();
+    await expect(stat(join(other, "virtual-history"))).rejects.toMatchObject({ code: "ENOENT" });
+    const concurrent = await target.preview(file("offer"));
+    await importGroup(session(b, other), file("offer"));
+    await expect(target.confirmImport(concurrent.id!)).rejects.toThrow();
   });
 
   it("consumes cancelled, replaced, expired and failed previews and verifies the selected card again", async () => {
@@ -239,20 +300,35 @@ describe("signed local groups", { timeout: 20_000 }, () => {
         sign("invite_card", bech32.encode("ipi", bech32.toWords(hash(String(i)).subarray(0, 20))));
       }
       await writeFile(file("full"), pretty({ nonce, actions }));
-      await expect(second.open(file("full"))).rejects.toThrow();
+      await expect(importGroup(second, file("full"))).rejects.toThrow();
       expect(vm).not.toHaveBeenCalled();
       actions.length = history.length = 1;
       for (let i = 0; i < 31; i++) {
         sign("invite_card", b.address);
         sign("cancel_invitation", b.address);
       }
+      // At 63 actions the owner still has room for one change, but a
+      // new invitation could never be accepted in the same journal.
+      expect(actions).toHaveLength(63);
+      vi.spyOn(secp256k1.utils, "randomSecretKey").mockReturnValueOnce(secret.slice());
+      const owner = await card("Owner");
+      expect(owner.address).toBe(controller);
+      await saveCard(path(owner), owner.text);
+      const creator = session(owner);
+      await writeFile(file("last-slot"), pretty({ nonce, actions }));
+      vm.mockResolvedValueOnce({ vault, history, members: [controller], invitations: [],
+        chainId, wasmvm: "2.3.7", wasmSha256: sharedRelease.vault });
+      const almostFull = await importGroup(creator, file("last-slot"));
+      expect(invitations(almostFull, controller).remaining).toBe(1);
+      expect(() => creator.review("invite_card", b.address)).toThrow();
+      // Historical snapshots using that last slot still import.
       sign("invite_card", b.address);
     } finally { secret.fill(0); }
     const expected = { vault, history, members: [controller], invitations: [b.address] };
     vm.mockResolvedValue({ ...expected, chainId, wasmvm: "2.3.7", wasmSha256: sharedRelease.vault });
     const input = pretty({ nonce, actions });
     await writeFile(file("full"), input);
-    expect(await second.open(file("full"))).toEqual(expected);
+    expect(await importGroup(second, file("full"))).toEqual(expected);
     expect(() => second.review("accept_invitation")).toThrow();
     expect(await session(b, other).openLocal(vault)).toEqual(expected);
     await second.save(file("copy"));
@@ -278,7 +354,7 @@ describe("signed local groups", { timeout: 20_000 }, () => {
       await expect(first.save(path)).rejects.toThrow();
     }
     expect(await readFile(original, "utf8")).toEqual(text);
-    for (const path of [symlinked, join(alias, "original.ipivault")]) await expect(second.open(path)).rejects.toThrow();
+    for (const path of [symlinked, join(alias, "original.ipivault")]) await expect(importGroup(second, path)).rejects.toThrow();
     const doc = JSON.parse(text);
     const entry = doc.actions[0];
     for (const data of [
@@ -288,11 +364,11 @@ describe("signed local groups", { timeout: 20_000 }, () => {
       pretty({ ...doc, actions: [{ ...entry, signature: "0".repeat(128) }] }),
     ]) {
       await writeFile(file("bad"), data);
-      await expect(second.open(file("bad"))).rejects.toThrow();
+      await expect(importGroup(second, file("bad"))).rejects.toThrow();
     }
     vm.mockImplementationOnce(async input => ({ ...await replay(input), wasmSha256: "a".repeat(64) }));
-    await expect(second.open(original)).rejects.toThrow();
+    await expect(importGroup(second, original)).rejects.toThrow();
     expect(await second.list()).toEqual([]);
-    expect(await second.open(original)).toEqual(created);
+    expect(await importGroup(second, original)).toEqual(created);
   });
 });

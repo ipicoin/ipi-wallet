@@ -29,6 +29,7 @@
     "browser:fix": "bash scripts/host/ipi-browser-guard.sh apply",
     "browser:restore": "bash scripts/host/ipi-browser-guard.sh restore",
     "test:contacts-sim": "npm run build:electron && node scripts/test-contacts-sim.mjs",
+    "test:dev-ui": "node scripts/test-dev-ui.mjs",
     "test:payments-ui": "node scripts/test-payments-ui.mjs",
     "test:shared-ui": "node scripts/test-shared-ui.mjs",
     "check:r1": "npm run build:electron && node scripts/verify-r1.mjs",

@@ -49,7 +49,7 @@ export class Pilot {
     if (!contractEnabled()) throw new Error("Contract required");
     const pending = this.pending;
     this.pending = undefined;
-    if (request.op !== "sign") this.groups.cancel();
+    if (request.op !== "sign" && request.op !== "apply-group") this.groups.cancel();
     if ("password" in request && (typeof request.password !== "string" ||
         request.password.length < 12 || request.password.length > 256)) throw new Error("Invalid password");
     switch (request.op) {
@@ -71,7 +71,11 @@ export class Pilot {
       case "open": {
         const path = await this.choose("Wybierz zapis grupy Vault V2", "ipivault");
         if (!path) return cancelled;
-        this.group = await this.groups.open(path);
+        this.group = undefined;
+        return { view: "group-preview", data: await this.groups.preview(path) };
+      }
+      case "apply-group": {
+        this.group = await this.groups.confirmImport(request.id);
         return { view: "group", group: this.group };
       }
       case "review": {
@@ -94,8 +98,8 @@ export class Pilot {
         if (!this.group) throw new Error("No group selected");
         const path = await this.save("Zapisz podpisaną historię grupy", "ipivault");
         if (!path) return cancelled;
-        await this.groups.save(path);
-        return { view: "group", group: this.group, saved: true };
+        const saved = await this.groups.save(path);
+        return { view: "group", group: this.group, saved };
       }
       case "export": {
         if (!["full", "sync"].includes(request.mode)) throw new Error("Unknown mode");
@@ -140,6 +144,7 @@ export function pilotError(op: PilotRequest["op"]): string {
     case "review": return "Nie można przygotować operacji. Sprawdź adres, skład grupy i swoje uprawnienia.";
     case "copy-card": return "Sprawdź hasło i plik karty. Zapisz kopię pod nową nazwą.";
     case "sign": return "Nie potwierdzono operacji. Otwórz ponownie grupę i sprawdź stan przed kolejną próbą.";
+    case "apply-group": return "Wybierz plik ponownie. Podgląd wygasł lub zmienił się plik, karta albo historia grupy.";
     case "open": case "local": case "list":
       return "Nie udało się potwierdzić grupy. Sprawdź podpisy i zgodność z lokalną historią.";
     case "preview": return "Nie potwierdzono kopii. Sprawdź kartę, hasło NFT, plik i wybrany folder.";

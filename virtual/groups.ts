@@ -1,8 +1,7 @@
 import { replayRoster } from "../electron/roster.js";
 import { reviewDeadline, reviewValid } from "../electron/reviews.js";
 import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { link, open, unlink } from "node:fs/promises";
+import { groupLimit } from "./invitations.js";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
@@ -11,7 +10,7 @@ import { bech32 } from "@scure/base";
 import { sharedRelease } from "../electron/shared-release.js";
 import { inspectCard, signWithCard } from "./card.js";
 import { appendHistory, compareHistory, readHistory } from "./history.js";
-import { inDirectory, loadCard, readText } from "./storage.js";
+import { inDirectory, loadCard, publishFile, readText } from "./storage.js";
 
 export type GroupAction = "instantiate" | "invite_card" | "accept_invitation" | "remove_card" | "cancel_invitation";
 type Change = { action: GroupAction; address: string };
@@ -23,13 +22,25 @@ export type Group = {
   invitations: string[];
   history: { id: string; height: string; action: GroupAction; controller: string; address: string | null }[];
 };
-export type GroupReview = Change & { id: string; vault: string };
+export type GroupPreview = {
+  status: ReturnType<typeof compareHistory>["status"];
+  id?: string;
+  sha256: string;
+  common: number;
+  local?: Group;
+  incoming: Group;
+};
+type ImportPlan = {
+  path: string; id: string; deadline: number;
+  current?: Document; incoming: Document; result: Group;
+};
+export type GroupReview = Change & { id: string; vault: string; inviter?: string };
 
 const chain = "ipi-virtual-lab-1";
 const domain = "ipi-virtual-lab/vault/v1\0";
 const registry = domain + "registry";
 const maxBytes = 32 * 1024;
-const limit = 64;
+const registryLimit = 64;
 const hash = (text: string) => createHash("sha256").update(text).digest();
 const encode = (bytes: Uint8Array) => bech32.encode("ipi", bech32.toWords(bytes));
 const vaultId = (creator: string, nonce: string) => encode(hash(chain + "/vault/" + creator + "/" + nonce));
@@ -53,7 +64,7 @@ function digest(doc: Document, { action, address }: Change) {
 function parse(text: string, genesis = false): Document {
   const { nonce, actions } = JSON.parse(text);
   if (typeof nonce !== "string" || !/^[a-f0-9]{64}$/.test(nonce) || !Array.isArray(actions) ||
-      !actions.length || actions.length > (genesis ? 1 : limit)) throw invalid();
+      !actions.length || actions.length > (genesis ? 1 : groupLimit)) throw invalid();
   const doc = { nonce, actions: actions.map(({ publicKey, signature, action, address }) =>
     ({ publicKey, signature, action, address })) };
   if ((genesis ? JSON.stringify(doc) : json(doc)) !== text) throw invalid();
@@ -116,26 +127,16 @@ async function local(profile: string, vault: string, groups: Map<string, Documen
   return parse(json({ nonce: genesis.nonce, actions }));
 }
 
-async function publish(path: string, text: string) {
-  if (!path.endsWith(".ipivault") || Buffer.byteLength(text) > maxBytes) throw invalid();
-  await inDirectory(dirname(path), async (base, dir) => {
-    const staged = join(base, ".stage-" + randomBytes(16).toString("hex"));
-    const file = await open(staged, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-    try {
-      try {
-        await file.writeFile(text);
-        await file.sync();
-      } finally { await file.close(); }
-      await link(staged, join(base, basename(path)));
-      await dir.sync();
-    } finally { await unlink(staged); }
-  });
+function readGroup(path: string) {
+  if (!path.endsWith(".ipivault")) throw invalid();
+  return inDirectory(dirname(path), base => readText(join(base, basename(path)), maxBytes));
 }
 
 export class Groups {
   private readonly account;
   private readonly fingerprint;
   private selected?: { doc: Document; vault: string };
+  private importing?: ImportPlan;
   private pending?: { review: GroupReview; doc: Document; deadline: number };
 
   constructor(private readonly profile: string, private readonly cardPath: string, cardText: string,
@@ -144,7 +145,7 @@ export class Groups {
     this.fingerprint = hash(cardText);
   }
 
-  cancel() { this.pending = undefined; }
+  cancel() { this.importing = undefined; this.pending = undefined; }
 
   private async card() {
     const text = await loadCard(this.cardPath);
@@ -185,22 +186,45 @@ export class Groups {
     return group;
   }
 
-  async open(path: string): Promise<Group> {
+  async preview(path: string): Promise<GroupPreview> {
     this.cancel();
     this.selected = undefined;
-    if (!path.endsWith(".ipivault")) throw invalid();
-    const text = await inDirectory(dirname(path), base => readText(join(base, basename(path)), maxBytes));
+    const text = await readGroup(path);
     const incoming = parse(text);
-    const vault = vaultId(controller(incoming.actions[0].publicKey), incoming.nonce);
+    const candidate = await this.verify(incoming);
     const { entries, groups } = await catalog(this.profile);
-    const current = await local(this.profile, vault, groups);
-    // An older public copy may identify a newer local history. Neither branch
-    // may replace the other if they disagree on any shared position.
+    const current = await local(this.profile, candidate.vault, groups);
+    if (!current && entries.length >= registryLimit) throw stale();
     const entriesOf = (doc: Document) => doc.actions.map(action => JSON.stringify(action));
-    const { status } = compareHistory(current ? entriesOf(current) : [], entriesOf(incoming));
-    if (status === "conflict") throw stale();
-    const doc = current && status === "older" ? current : incoming;
-    const group = await this.verify(doc);
+    const before = current ? entriesOf(current) : [], after = entriesOf(incoming);
+    const { status } = compareHistory(before, after);
+    const previous = current && (status === "current" ? candidate : await this.verify(current));
+    let common = 0;
+    while (common < before.length && before[common] === after[common]) common++;
+    const data = { status, common, sha256: hash(text).toString("hex"), local: previous, incoming: candidate };
+    // Never issue an import capability for a fork, even for an identical final roster.
+    if (status === "conflict") return data;
+    await this.card();
+    const id = randomBytes(24).toString("hex");
+    this.importing = { path, id, deadline: reviewDeadline("lab"), current, incoming,
+      result: status === "older" && previous ? previous : candidate };
+    return structuredClone({ ...data, id });
+  }
+
+  async confirmImport(id: string): Promise<Group> {
+    const plan = this.importing;
+    this.cancel();
+    if (!plan || !reviewValid(plan.deadline, true, plan.id === id)) throw stale();
+    const { path, current, incoming, result } = plan;
+    const { vault } = result;
+    // The verified documents stay in the main process. Recheck both snapshots
+    // and the selected card before publishing the first missing record.
+    if (await readGroup(path) !== json(incoming)) throw stale();
+    await this.card();
+    const { entries, groups } = await catalog(this.profile);
+    if (!isDeepStrictEqual(await local(this.profile, vault, groups), current) ||
+        (!current && entries.length >= registryLimit) || !reviewValid(plan.deadline)) throw stale();
+    const doc = current && current.actions.length >= incoming.actions.length ? current : incoming;
     if (!current) await appendHistory(this.profile, registry, entries,
       JSON.stringify({ nonce: doc.nonce, actions: [doc.actions[0]] }));
     const next = rows(doc);
@@ -208,15 +232,23 @@ export class Groups {
       await appendHistory(this.profile, domain + vault, next.slice(0, i), next[i]);
     }
     this.selected = { doc, vault };
-    return group;
+    return result;
   }
 
   review(action: GroupAction, address = ""): GroupReview {
     this.cancel();
     const doc = action === "instantiate" ? { nonce: randomBytes(32).toString("hex"), actions: [] } : this.selected?.doc;
     if (!doc) throw invalid();
+    // A new invitation needs space for a later acceptance. Historical
+    // documents remain readable even when the last action was an invite.
+    if (action === "invite_card" && doc.actions.length >= groupLimit - 1) throw invalid();
     const { vault } = replay(doc, { sender: this.account.address, change: { action, address } });
-    const review = { id: randomBytes(24).toString("hex"), vault, action, address };
+    const review: GroupReview = { id: randomBytes(24).toString("hex"), vault, action, address };
+    if (action === "accept_invitation") {
+      const offer = doc.actions.slice().reverse().find(entry => entry.action === "invite_card" && entry.address === this.account.address);
+      if (!offer) throw invalid();
+      review.inviter = controller(offer.publicKey);
+    }
     this.pending = { review, doc, deadline: reviewDeadline("lab") };
     return { ...review };
   }
@@ -224,7 +256,7 @@ export class Groups {
   private async current(vault: string, doc: Document) {
     const { entries, groups } = await catalog(this.profile);
     const current = await local(this.profile, vault, groups);
-    if (doc.actions.length ? !isDeepStrictEqual(current, doc) : current || entries.length >= limit) throw stale();
+    if (doc.actions.length ? !isDeepStrictEqual(current, doc) : current || entries.length >= registryLimit) throw stale();
     return entries;
   }
 
@@ -248,11 +280,14 @@ export class Groups {
     return group;
   }
 
-  async save(path: string): Promise<void> {
+  async save(path: string): Promise<string> {
     this.cancel();
     if (!this.selected) throw invalid();
     const { vault, doc } = this.selected;
     await this.current(vault, doc);
-    await publish(path, json(doc));
+    const bytes = Buffer.from(json(doc));
+    if (!path.endsWith(".ipivault") || bytes.length > maxBytes) throw invalid();
+    await publishFile(path, bytes, async () => { await this.current(vault, doc); });
+    return hash(json(doc)).toString("hex");
   }
 }

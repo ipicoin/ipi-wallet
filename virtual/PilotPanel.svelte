@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { Button, Input } from "rom-ui/controls";
   import { icon } from "../src/icons.js";
-  import type { GroupAction } from "./groups.js";
+  import { groupLimit, invitationLimit, invitations } from "./invitations.js";
+  import type { Group, GroupAction } from "./groups.js";
   import type { PilotRequest, PilotResult } from "./pilot-api.js";
 
   type Screen = Exclude<PilotResult, { view: "cancelled" }> | { view: "copies" | "failed" };
@@ -14,6 +15,10 @@
     copies: () => void;
   } = $props();
 
+  const events: Record<GroupAction, string> = {
+    instantiate: "Utworzenie grupy", invite_card: "Zaproszenie karty", accept_invitation: "Przyjęcie zaproszenia",
+    remove_card: "Odebranie dostępu", cancel_invitation: "Cofnięcie zaproszenia",
+  };
   const actions: Record<GroupAction, [string, string]> = {
     instantiate: ["Utwórz Vault", "Ta karta będzie pierwszym członkiem grupy. Nowa grupa otrzyma własny adres testowy."],
     invite_card: ["Zaproś kartę", "Porównaj adres z drugą kartą. Po przyjęciu zaproszenia obie karty uzyskają takie same prawa."],
@@ -30,10 +35,22 @@
   type Mode = keyof typeof forms;
   let mode = $state<Mode>();
   let address = $state("");
+  function role(group?: Group) {
+    if (!group) return "Brak grupy";
+    return group.members.includes(account) ? "Pełny dostęp" : group.invitations.includes(account) ? "Zaproszenie" : "Brak dostępu";
+  }
+
   const heading = $derived.by(() => {
     switch (screen.view) {
-      case "failed": return ["Sprawdź grupę", "Każda próba podpisu wymaga nowego potwierdzenia."];
+      case "failed": return ["Sprawdź grupę", "Wybierz grupę lub plik ponownie i sprawdź stan przed potwierdzeniem."];
       case "list": return ["Grupy kart", "Jeden Vault łączy karty tej samej osoby. Każda przyjęta karta ma pełne uprawnienia. Testujemy członkostwo bez środków."];
+      case "group-preview": return ["Porównaj grupę", {
+        new: "Nowa grupa na tym urządzeniu. Wczytanie pliku nie oznacza przyjęcia zaproszenia.",
+        advance: "Plik zawiera nowe operacje. Sprawdź, kto zyska lub straci dostęp.",
+        current: "Oba zapisy są identyczne. Możesz otworzyć lokalną grupę.",
+        older: "Plik jest starszy. Możesz otworzyć nowszą wersję z tego urządzenia.",
+        conflict: "Historie są rozbieżne. Import zablokowany. Porównaj operacje z drugim urządzeniem.",
+      }[screen.data.status]];
       case "group": return ["Vault V2", screen.saved ? "Zapisano plik .ipivault. Przenieś go na drugie urządzenie i wybierz „Wczytaj grupę”."
         : screen.signed ? "Kontrakt v2 potwierdził zmianę w lokalnej grupie. Wyeksportuj aktualizację dla pozostałych urządzeń."
         : screen.group.members.includes(account) ? "Twoja karta ma pełne uprawnienia w tej grupie testowej."
@@ -113,17 +130,51 @@
     {:else}
       <p>Ta karta nie należy jeszcze do żadnej lokalnej grupy.</p>
     {/each}
+  {:else if screen.view === "group-preview"}
+    {@const { incoming, local, common, status, sha256, id } = screen.data}
+    {@const update = status === "advance" || status === "new"}
+    {@render field("Adres grupy testowej", incoming.vault)}
+    <h2>Twoja karta · urządzenie → plik</h2>
+    <p id="vaultRole">{role(local)} → {role(incoming)}</p>
+    <p>Operacje · {local?.history.length ?? 0} → {incoming.history.length} · wspólne {common}</p>
+    <p>Aktywne karty · {local?.members.length ?? 0} → {incoming.members.length}</p>
+    <p>Zaproszenia · {local?.invitations.length ?? 0} → {incoming.invitations.length}</p>
+    {#each [incoming, local] as version, side}
+      {#if version && version.history.length > common}
+        <details open={version.history.length - common <= 4}>
+          <summary>{side ? "Tylko na urządzeniu" : "Tylko w pliku"} · {version.history.length - common}</summary>
+          {#each version.history.slice(common) as row}
+            {@render field(row.id + " · " + events[row.action], row.address ?? row.controller)}
+            {#if row.address && row.address !== row.controller}
+              {@render field("Podpisano kartą", row.controller)}
+            {/if}
+          {/each}
+        </details>
+      {/if}
+    {/each}
+    {@render field("SHA-256 pliku · porównaj z eksportem", sha256)}
+    {#if id}
+      <Button id="applyVault" class="primary" disabled={busy} onclick={() => send({ action: "pilot", op: "apply-group", id })}>
+        {update ? (local ? "Dopisz operacje" : "Wczytaj grupę") : "Otwórz lokalną grupę"}
+      </Button>
+    {/if}
   {:else if screen.view === "group"}
     {@const group = screen.group}
     {@const member = group.members.includes(account)}
-    {@const full = group.history.length >= 64}
+    {@const offers = invitations(group, account)}
+    {@const full = offers.remaining <= 0}
     {@render field("Adres grupy testowej", group.vault)}
+    {#if screen.saved}{@render field("SHA-256 wyeksportowanego pliku", screen.saved)}{/if}
+    {#if member}
+      <p id="inviteCount">Otwarte zaproszenia z tej karty · {offers.own} / {invitationLimit}</p>
+    {/if}
     {#each [group.members, group.invitations] as people, index}
       {@const pending = index === 1}
       {#if people.length}<h2>{pending ? "Zaproszenia" : "Aktywne karty"} · {people.length}</h2>{/if}
       {#each people as person, i}
         <div class="pilot-field">
           <small>{person === account ? "Otwarta karta" : "Karta " + (i + 1)}</small><code>{person}</code>
+          {#if pending && offers.issuers.get(person) === account}<small>Twoje zaproszenie</small>{/if}
           {#if !full && member && (pending || people.length > 1)}
             <Button class="minor" variant="ghost" id={(pending ? "revoke-" : "remove-") + i} disabled={busy}
               onclick={() => review(pending ? "cancel_invitation" : "remove_card", person)}>{pending ? "Cofnij" : "Usuń"}</Button>
@@ -132,9 +183,13 @@
       {/each}
     {/each}
     {#if full}
-      <p>Osiągnięto limit 64 operacji w grupie testowej.</p>
+      <p>Osiągnięto limit {groupLimit} operacji w grupie testowej.</p>
     {:else if group.invitations.includes(account)}
       <Button id="acceptVault" class="primary" disabled={busy} onclick={() => review("accept_invitation")}>{actions.accept_invitation[0]}</Button>
+    {:else if member && offers.remaining === 1}
+      <p class="notice">Została jedna operacja. Nowe zaproszenie wymaga dwóch miejsc w historii, po jednym na wysłanie i przyjęcie.</p>
+    {:else if member && offers.own >= invitationLimit}
+      <p class="notice">Limit zaproszeń tej karty został wyczerpany. Cofnij jedno ze swoich zaproszeń lub zaczekaj na przyjęcie.</p>
     {:else if member}
       <form onsubmit={event => { event.preventDefault(); review("invite_card", address.trim()); }}>
         <Input id="inviteAddress" placeholder="Wklej adres ipi1… lub wybierz plik" autocomplete="off"
@@ -143,9 +198,9 @@
       </form>
     {/if}
     <details>
-      <summary>Historia grupy · {group.history.length} / 64</summary>
+      <summary>Historia grupy · {group.history.length} / {groupLimit}</summary>
       {#each group.history.slice().reverse() as row}
-        {@render field(row.id + " · " + actions[row.action][0], row.controller)}
+        {@render field(row.id + " · " + events[row.action], row.controller)}
         {#if row.address && row.address !== row.controller}{@render field("Wybrana karta", row.address)}{/if}
       {/each}
     </details>
@@ -153,6 +208,9 @@
   {:else if screen.view === "review"}
     {@render field("Adres grupy testowej", screen.review.vault)}
     {@render field("Podpisująca karta", account)}
+    {#if screen.review.inviter}
+      <div class="pilot-field"><small>Karta zapraszająca</small><code id="inviter">{screen.review.inviter}</code></div>
+    {/if}
     {#if screen.review.address}{@render field("Wybrana karta", screen.review.address)}{/if}
     <p class="notice">Sprawdź adresy. Potwierdzenie jest ważne przez 3 minuty.</p>
     {@render passwordForm("Hasło otwartej karty", "Podpisz i potwierdź")}
@@ -183,7 +241,7 @@
     {#if screen.view !== "card-copy"}{@render field("Liczba transferów", String(screen.count))}{/if}
     <Button id="copyAgain" class="secondary" variant="secondary" disabled={busy} onclick={copies}>Wróć do kopii</Button>
   {/if}
-  {#if screen.view === "group" || screen.view === "review" || screen.view === "failed"}
+  {#if screen.view === "group" || screen.view === "group-preview" || screen.view === "review" || screen.view === "failed"}
     <Button id="backVault" class="secondary" variant="secondary" disabled={busy} onclick={() => send({ action: "pilot", op: "list" })}>Wróć do grup</Button>
   {/if}
 </div>

@@ -43,4 +43,5 @@ jobs:
       - run: npm run validate:repo
       - run: npm run check
       - run: npm test
+      - run: CHROMIUM="$(command -v google-chrome)" npm run test:dev-ui
       - run: npm run build

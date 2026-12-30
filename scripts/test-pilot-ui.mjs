@@ -1,5 +1,5 @@
 import { _electron } from "playwright-core";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { strict as assert } from "node:assert";
 import { mkdir, readFile, stat } from "node:fs/promises";
 
@@ -48,10 +48,19 @@ async function sign(card) {
   await title("Vault V2");
   assert.match(await text("lead"), /potwierdził zmianę/);
 }
+const checksum = async path => createHash("sha256").update(await readFile(path)).digest("hex");
+async function inspectGroup(path, role) {
+  await choose(path);
+  await click("openVault");
+  await title("Porównaj grupę");
+  assert.equal(await text("vaultRole"), role);
+  assert((await text("pilotPanel")).includes(await checksum(path)));
+}
 async function saveGroup(path) {
   await choose(path);
   await click("saveVault");
   await page.locator("#lead").filter({ hasText: "Zapisano plik" }).waitFor();
+  assert((await text("pilotPanel")).includes(await checksum(path)));
   assert.equal((await stat(path)).mode & 0o777, 0o600);
 }
 const group = () => page.locator("#pilotPanel code").first().innerText();
@@ -64,12 +73,14 @@ try {
   await click("newVault");
   await sign(a);
   const original = await group();
+  assert.match(await text("inviteCount"), /0 \/ 32/);
   assert.match(original, /^ipi1[a-z0-9]{58}$/);
   await choose(b.file);
   await click("inviteVault");
   await title("Zaproś kartę");
   assert.ok((await text("pilotPanel")).includes(b.address));
   await sign(a);
+  assert.match(await text("inviteCount"), /1 \/ 32/);
   await saveGroup("/tmp/invite.ipivault");
   await click("copies");
   await picture("copies");
@@ -116,18 +127,52 @@ try {
     if (path.endsWith("ipisync")) assert(!bytes.includes("ciphertext") && !bytes.includes("bundle"));
   }
 
+  // A second offline copy of A cancels the invitation while B accepts it.
+  await boot({ ...a, home: "/home/fork" });
+  await select(a);
+  await click("vault");
+  await inspectGroup("/tmp/invite.ipivault", "Brak grupy → Pełny dostęp");
+  await click("applyVault");
+  await title("Vault V2");
+  await click("revoke-0");
+  await sign(a);
+  await saveGroup("/tmp/fork.ipivault");
+
   await boot(b);
   await select(b);
   await click("vault");
-  await choose("/tmp/invite.ipivault");
-  await click("openVault");
+  await inspectGroup("/tmp/invite.ipivault", "Brak grupy → Zaproszenie");
+  await picture("preview-vault");
+  await click("copies");
+  await title("Kopie i synchronizacja");
+  await click("vault");
+  await inspectGroup("/tmp/invite.ipivault", "Brak grupy → Zaproszenie");
+  await click("backVault");
+  await title("Grupy kart");
+  assert.equal(await page.locator("#group-0").count(), 0);
+  await inspectGroup("/tmp/invite.ipivault", "Brak grupy → Zaproszenie");
+  await click("applyVault");
   await title("Vault V2");
   assert.equal(await group(), original);
   await click("acceptVault");
+  assert.equal(await text("inviter"), a.address);
+  await picture("inviter");
   await sign(b);
   assert.match(await text("pilotPanel"), /Aktywne karty · 2/);
   await picture("vault");
   await saveGroup("/tmp/joined.ipivault");
+  await click("backVault");
+  await inspectGroup("/tmp/fork.ipivault", "Pełny dostęp → Brak dostępu");
+  assert.match(await text("lead"), /Import zablokowany/);
+  assert.match(await text("pilotPanel"), /wspólne 2/);
+  assert.equal(await page.locator("#applyVault").count(), 0);
+  await picture("conflict-vault");
+  await click("backVault");
+  await inspectGroup("/tmp/invite.ipivault", "Pełny dostęp → Zaproszenie");
+  assert.equal(await text("applyVault"), "Otwórz lokalną grupę");
+  await click("applyVault");
+  await title("Vault V2");
+  assert.match(await text("pilotPanel"), /Aktywne karty · 2/);
   await click("backVault");
   await click("newVault");
   await sign(b);
@@ -180,8 +225,8 @@ try {
   await boot(a);
   await select(a);
   await click("vault");
-  await choose("/tmp/joined.ipivault");
-  await click("openVault");
+  await inspectGroup("/tmp/joined.ipivault", "Pełny dostęp → Pełny dostęp");
+  await click("applyVault");
   await title("Vault V2");
   assert.equal(await group(), original);
   assert.match(await text("pilotPanel"), /Aktywne karty · 2/);
@@ -192,8 +237,8 @@ try {
   await boot(b);
   await select(b);
   await click("vault");
-  await choose("/tmp/revoked.ipivault");
-  await click("openVault");
+  await inspectGroup("/tmp/revoked.ipivault", "Pełny dostęp → Brak dostępu");
+  await click("applyVault");
   await title("Vault V2");
   assert.match(await text("lead"), /nie jest członkiem/);
   assert.equal(await page.locator("#inviteVault").count(), 0);
@@ -201,7 +246,7 @@ try {
   await page.locator("#group-0").waitFor();
   assert.equal(await page.locator("#group-1").count(), 0);
   assert.deepEqual(problems, []);
-  console.log("Two-profile pilot passed. Vault V2 invitation, acceptance, second group, update and removal, card and NFT backup, restore, sync and rollback refusal.");
+  console.log("Offline pilot passed. Two primary profiles and a conflicting copy. Vault V2 preview, cancellation, acceptance, fork refusal, older import, second group, update and removal, card and NFT backup, restore, sync and rollback refusal.");
 } catch (error) {
   if (page && !page.isClosed()) console.error((await text("title")) + " / " + await text("status"));
   throw error;

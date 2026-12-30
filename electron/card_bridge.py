@@ -63,7 +63,10 @@ def candidate_readers(available=None):
     """Resolve the optional source-mode slot before opening any connections."""
     name = os.environ.get("IPI_WALLET_READER")
     if name is None:
-        return list(readers() if available is None else available)
+        candidates = list(readers() if available is None else available)
+        if len({str(reader) for reader in candidates}) != len(candidates):
+            raise RuntimeError("Duplicate PC/SC reader names. Disconnect the extra reader and scan again.")
+        return candidates
     if not name or name.strip() != name or not name.isprintable():
         raise RuntimeError("Invalid PC/SC reader selection")
     try:
@@ -105,6 +108,19 @@ def transmit(connection, apdu):
     return data, (sw1 << 8) | sw2
 
 
+class InterfaceChanged(RuntimeError):
+    """Stop the operation instead of trying an unrelated card."""
+
+
+def confirm_interface(connection, expected):
+    try:
+        actual = bytes(connection.getATR())
+    except Exception:
+        raise InterfaceChanged("Cannot confirm card interface. Scan again.") from None
+    if actual != expected:
+        raise InterfaceChanged("Card interface changed. Scan again.")
+
+
 def connect(requested_profile=None):
     available = candidate_readers()
     if not available:
@@ -114,12 +130,13 @@ def connect(requested_profile=None):
     # applet can be selected over a contact or ISO 14443-4 interface when the
     # physical card supports it.
     present, attempts = present_interfaces(available)
-    for reader, _atr in present:
+    for reader, atr in present:
         connection = None
         matched = False
         try:
             connection = reader.createConnection()
             connection.connect()
+            confirm_interface(connection, atr)
             for profile, aid in APPLETS:
                 if requested_profile is not None and profile != requested_profile:
                     continue
@@ -128,6 +145,8 @@ def connect(requested_profile=None):
                     matched = True
                     return connection, str(reader), profile
             attempts.append(f"{reader}: no supported IPI applet")
+        except InterfaceChanged:
+            raise
         except Exception as error:
             attempts.append(f"{reader}: {error}")
         finally:
@@ -449,10 +468,11 @@ def card_contacts(action, arguments):
         raise ContactsError("Present exactly one card to change card contacts")
     secure_aid = dict(APPLETS)["secure"]
     select_contacts = [0x00, 0xA4, 0x04, 0x00, len(CONTACTS_AID), *CONTACTS_AID, 0x00]
-    for reader, _ in present:
+    for reader, expected_atr in present:
         connection = reader.createConnection()
         try:
             connection.connect()
+            confirm_interface(connection, expected_atr)
             # With IPI already selected, a J3R180 can route an unknown SELECT
             # to that applet (6E00). Probe absence on the fresh connection,
             # then bind even the missing result to the expected IPI identity.

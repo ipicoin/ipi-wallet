@@ -1,11 +1,11 @@
 import { decide } from "@ipi/rom";
-import { createHash, randomBytes } from "node:crypto";
-import { link, mkdir, mkdtemp, rename, rm, rmdir, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rename, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { appendHistory, compareHistory, readHistory } from "./history.js";
 import { verifyNft } from "./nft.js";
 import { rehearse } from "./rehearsal.js";
-import { bundleWriter, inDirectory, loadBundle, readText, writeNew } from "./storage.js";
+import { bundleWriter, inDirectory, loadBundle, publishFile, readText } from "./storage.js";
 import { historyState, type Transfer } from "./transfer.js";
 
 type Bundle = Awaited<ReturnType<typeof loadBundle>>;
@@ -104,15 +104,8 @@ export async function exportBackup(
   profile: string, account: string, directory: string, password: string, file: string,
 ): Promise<BackupPreview> {
   const { review, bytes, data, local } = await validate(profile, account, file, password, directory, true);
-  await inDirectory(dirname(file), async (base, dir) => {
-    const suffix = isFull(file) ? ".ipibackup" : ".ipisync";
-    const stage = join(base, ".stage-" + randomBytes(16).toString("hex") + suffix);
-    await writeNew(stage, Buffer.from(bytes));
-    try {
-      if (!same(local, await readHistory(profile, data.mint))) throw stale();
-      await link(stage, join(base, basename(file)));
-      await dir.sync();
-    } finally { await unlink(stage); }
+  await publishFile(file, Buffer.from(bytes), async () => {
+    if (!same(local, await readHistory(profile, data.mint))) throw stale();
   });
   return review;
 }

@@ -168,6 +168,26 @@ class CardPresenceTests(unittest.TestCase):
         self.assertTrue(connection.connected)
         self.assertTrue(connection.disconnected)
 
+    def test_automatic_selection_rejects_duplicate_names_before_connecting(self):
+        readers = [self.Reader(self.Connection()), self.Reader(self.Connection())]
+        with patch.object(card_bridge, "readers", return_value=readers):
+            for check in (card_bridge.detect_card, card_bridge.connect):
+                with self.assertRaisesRegex(RuntimeError, "Duplicate"):
+                    check()
+        self.assertFalse(any(reader.connection.connected for reader in readers))
+
+    def test_changed_interface_stops_before_select_without_fallback(self):
+        for second in ([0x3B, 0x01], OSError("Reader disappeared")):
+            first, other = self.Connection(), self.Connection()
+            first.getATR = Mock(side_effect=[[0x3B, 0x00], second])
+            first.transmit = other.transmit = Mock(return_value=([], 0x90, 0))
+            available = [self.Reader(first), self.Reader(other, "Other")]
+            with patch.object(card_bridge, "readers", return_value=available):
+                with self.assertRaises(card_bridge.InterfaceChanged):
+                    card_bridge.connect("secure")
+            first.transmit.assert_not_called()
+            self.assertTrue(first.disconnected)
+
     def test_presence_requires_a_reader(self):
         with self.assertRaisesRegex(RuntimeError, "No PC/SC reader"):
             card_bridge.detect_card([])

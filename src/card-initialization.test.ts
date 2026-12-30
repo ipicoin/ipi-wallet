@@ -1,6 +1,6 @@
 import { profilePlan, type ProfileFacts } from "../electron/profile-plan";
 import { describe, expect, it, vi } from "vitest";
-import { initializeProfiles, type WalletStatus } from "./card-initialization";
+import { cardIndicator, initializeProfiles, type WalletStatus } from "./card-initialization";
 
 vi.mock(import("./card-kdf"), async (importOriginal) => ({
   ...await importOriginal(),
@@ -45,6 +45,7 @@ function fixture(active: Asset[]) {
   const api = {
     planProfiles: async (facts: ProfileFacts) => profilePlan(facts),
     getWalletStatus: vi.fn(async () => structuredClone(review)),
+    lockCard: vi.fn(async () => review.account),
     verifyProfile: vi.fn(async (asset: Asset, primary: string, expectedSalt: string) => {
       calls.push(`verify ${asset}`);
       check(asset, primary, expectedSalt);
@@ -128,6 +129,37 @@ describe("Wallet v3 initialization", () => {
     api.getWalletStatus.mockResolvedValueOnce(review).mockResolvedValueOnce(replacement);
     await expect(run()).rejects.toThrow(/changed/);
     expect(calls).toEqual(["verify ipi"]);
+  });
+
+  it("stops before verification if two existing profiles share one public key", async () => {
+    const { review, api, run, calls } = fixture(["ipi", "ethereum"]);
+    review.chains.ethereum.publicKey = review.account.publicKey;
+    await expect(run()).rejects.toThrow(/same public key/);
+    expect(api.lockCard).toHaveBeenCalledOnce();
+    expect(calls).toEqual([]);
+  });
+
+  it.each([true, false])("stops after a duplicate new key, resumed=%s", async resumed => {
+    const { api, run, calls } = fixture(resumed ? ["ipi"] : []);
+    api.initializeChain.mockResolvedValueOnce({ ...wallet(["ethereum"]).chains.ethereum,
+      publicKey: wallet(["ipi"]).account.publicKey });
+    await expect(run()).rejects.toThrow(/same public key/);
+    expect(api.lockCard).toHaveBeenCalledOnce();
+    expect(calls).toEqual([resumed ? "verify ipi" : "initialize ipi"]);
+    expect(api.initializeChain).toHaveBeenCalledOnce();
+    expect(api.initializeChain.mock.calls[0][0]).toBe("ethereum");
+  });
+
+  it("keeps a duplicate warning after the third write and a fresh status read", async () => {
+    const { api, run } = fixture(["ipi", "ethereum"]);
+    const complete = wallet([...assets]);
+    expect(cardIndicator(complete)).toEqual({ warning: false, text: "Card connected · 3/3 keys" });
+    complete.chains.bitcoin.publicKey = complete.chains.ethereum.publicKey;
+    api.initializeChain.mockResolvedValueOnce(complete.chains.bitcoin);
+    await expect(run()).rejects.toThrow(/same public key/);
+    expect(api.lockCard).toHaveBeenCalledOnce();
+    expect(api.initializeChain).toHaveBeenCalledOnce();
+    expect(cardIndicator(structuredClone(complete))).toEqual({ warning: true, text: "Duplicate key · Check card" });
   });
 
   it("stops if initialization cannot be confirmed after a card disconnect", async () => {

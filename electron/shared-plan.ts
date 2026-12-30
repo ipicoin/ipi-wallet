@@ -132,6 +132,8 @@ export async function planShared(net: SharedNetwork, status: SharedStatus, actio
         if (!target) throw new Error("Invalid controller address");
         detail("Controller", target);
         if (action.kind === "invite") {
+          const limit = await net.checkInvitationCapacity(vault, card, members, invitations);
+          detail("Pending invitation limit", limit + " per card");
           warnings.push("After acceptance this card can spend all funds, move every digital NFT and remove your card.");
           invitee = target;
           call({ invite_card: { address: target } });

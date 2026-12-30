@@ -114,6 +114,7 @@ code { font-family: var(--mono); }
 .card-indicator { display: flex; align-items: center; gap: 10px; color: var(--muted); font-weight: 550; font-size: 13px; }
 .card-indicator .glyph { color: var(--faint); }
 .card-indicator:has([data-connected="true"]) .glyph { color: var(--green); }
+.card-indicator:has([data-warning="true"]) .glyph, .card-indicator [data-warning="true"] { color: var(--bad); }
 .top-actions, .window-controls { display: flex; align-items: center; gap: 4px; app-region: no-drag; }
 .topbar button {
   display: grid;

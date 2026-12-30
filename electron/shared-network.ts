@@ -294,6 +294,42 @@ export class SharedNetwork {
   async history(card: string, vault: string, start?: string) {
     const cursor = start === undefined ? undefined : uint(start);
     await this.member(card, vault);
+    return this.historyPage(vault, cursor);
+  }
+
+  // Called only after planShared checks membership and the target against a
+  // fresh roster. History can attribute an open invite, never grant access.
+  async checkInvitationCapacity(vault: string, card: string, members: string[], invitations: string[]) {
+    let own = 0, others = 0;
+    const check = () => inventory("invitations", { members: members.length, pending: invitations.length, own, others });
+    const { more, limit } = check();
+    if (!more) return limit;
+    const unresolved = new Set(invitations);
+    const active = new Set(members);
+    const changed = "Invitation history changed. Refresh the wallet.";
+    let cursor: string | undefined;
+    // At most 300 entries under the same REST deadline as the fresh roster.
+    // Visit newest first so a cancelled and reissued invite is counted once.
+    for (let page = 0; page < 30; page++) {
+      const { entries, next } = await this.historyPage(vault, cursor);
+      for (const entry of entries) {
+        if (cursor && BigInt(entry.id) + 1n !== BigInt(cursor)) throw new Error(changed);
+        cursor = entry.id;
+        if (entry.action === "remove_card") active.delete(address(entry.address, 20));
+        if (!["invite_card", "accept_invitation", "cancel_invitation"].includes(entry.action)) continue;
+        const target = address(entry.address, 20);
+        if (!unresolved.delete(target)) continue;
+        if (entry.action !== "invite_card" || !active.has(entry.controller)) throw new Error(changed);
+        if (entry.controller === card) own++;
+        else others++;
+      }
+      if (!check().more) return limit;
+      if (!next) break;
+    }
+    throw new Error("Cannot verify this card's invitation limit from recent history. Refresh or cancel an invitation first.");
+  }
+
+  private async historyPage(vault: string, cursor?: string) {
     const { limit } = inventory("window", "history");
     const { entries } = await this.rest.query({ history: { start_after: cursor, limit } }, vault);
     if (!Array.isArray(entries) || entries.length > limit) throw new Error("Invalid wallet history");

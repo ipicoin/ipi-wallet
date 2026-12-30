@@ -383,14 +383,18 @@ Run the following from the repository root with the Python environment active.
 ```sh
 npm run check
 npm test
+npm run test:dev-ui
 npm run build
 npm run test:payments-ui
 npm start
 ```
 
-The UI test uses synthetic profiles, blocks external requests and writes
-screenshots to `out/preview`. It requires Chromium at `/usr/bin/chromium`
-or the path in `CHROMIUM`. `npm start` launches the built app in production mode.
+The development UI check starts a temporary Vite server and exercises the
+browser preview, recovery checkbox and navigation with Svelte's development
+diagnostics enabled. The payment UI test uses synthetic profiles and writes
+screenshots to `out/preview`. Both tests block external requests and require
+Chromium at `/usr/bin/chromium` or the path in `CHROMIUM`. `npm start` launches
+the built app in production mode.
 
 Run `openspec validate --all --strict --no-interactive` from the Wallet root.
 The five specifications cover the [card portfolio](openspec/specs/card-portfolio/spec.md),

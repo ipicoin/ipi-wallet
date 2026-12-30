@@ -18,7 +18,7 @@
   let message = $state(""), warning = $state(false);
   let form: HTMLFormElement;
 
-  const vault = $derived(panel && ["list", "group", "review", "failed"].includes(panel.view));
+  const vault = $derived(panel && ["list", "group", "group-preview", "review", "failed"].includes(panel.view));
   const [title, lead, submit] = $derived(active
     ? existing
       ? ["Sprawdź pakiet NFT", "Podaj hasło NFT i wskaż folder zawierający private i public. Sprawdzimy grafikę, podpisy i aktualnego właściciela w tym profilu.", "Wybierz folder NFT"]
@@ -48,6 +48,21 @@
     status();
   }
 
+  async function switchPanel(open: boolean, screen?: Panel) {
+    if (busy) return;
+    if (panel && ["review", "preview", "group-preview"].includes(panel.view)) {
+      busy = true;
+      try {
+        const reply = await window.virtualWallet.run({ action: "pilot", op: "clear" });
+        if (reply.kind !== "pilot" || reply.result.view !== "cancelled") throw new Error();
+      } catch {
+        status("Nie udało się anulować podglądu. Zamknij kartę.", true);
+        return;
+      } finally { busy = false; }
+    }
+    reset(open, screen);
+  }
+
   async function run(request: Request) {
     if (busy) return;
     busy = true;
@@ -61,7 +76,7 @@
       } else if (reply.kind === "error") {
         if (request.action === "pilot") {
           if (request.op === "restore") reset(false, { view: "copies" });
-          if (request.op === "sign") reset(false, { view: "failed" });
+          if (request.op === "sign" || request.op === "apply-group" || request.op === "clear") reset(false, { view: "failed" });
         }
         if (request.action === "transfer") review = undefined;
         status(reply.message, true);
@@ -166,15 +181,15 @@
   </aside>
   <section>
     <nav aria-label="Wybór operacji" hidden={sending}>
-      <Button id="first" disabled={busy} aria-pressed={!panel && !existing} onclick={() => reset(false)}>{active ? "Nowe NFT" : "Nowa karta"}</Button>
-      <Button id="second" disabled={busy} aria-pressed={!panel && existing} onclick={() => reset(true)}>{active ? "Otwórz NFT" : "Otwórz kartę"}</Button>
+      <Button id="first" disabled={busy} aria-pressed={!panel && !existing} onclick={() => switchPanel(false)}>{active ? "Nowe NFT" : "Nowa karta"}</Button>
+      <Button id="second" disabled={busy} aria-pressed={!panel && existing} onclick={() => switchPanel(true)}>{active ? "Otwórz NFT" : "Otwórz kartę"}</Button>
       {#if active && contract}
         <Button id="vault" disabled={busy} aria-pressed={!!vault} onclick={() => run({ action: "pilot", op: "list" })}>Vault</Button>
-        <Button id="copies" disabled={busy} aria-pressed={!!panel && !vault} onclick={() => reset(false, { view: "copies" })}>Kopie</Button>
+        <Button id="copies" disabled={busy} aria-pressed={!!panel && !vault} onclick={() => switchPanel(false, { view: "copies" })}>Kopie</Button>
       {/if}
     </nav>
     {#if active && panel}
-      {#key panel}<PilotPanel screen={panel} account={active.address} {busy} send={run} copies={() => reset(false, { view: "copies" })} />{/key}
+      {#key panel}<PilotPanel screen={panel} account={active.address} {busy} send={run} copies={() => switchPanel(false, { view: "copies" })} />{/key}
     {:else if active && token && image}
       <Ownership {token} {active} {review} {image} {existing} {sending} {transferred} {busy} {run} {destination}
         again={() => reset(false)} onerror={() => status("Nie udało się wyświetlić grafiki. Dane pakietu są dostępne powyżej.", true)} />

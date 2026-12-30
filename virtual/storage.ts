@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { type FileHandle, mkdir, mkdtemp, open, rm, unlink } from "node:fs/promises";
+import { type FileHandle, link, mkdir, mkdtemp, open, rm, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 type Bundle = { key: string; mint: string; metadata: string; image: Uint8Array };
@@ -42,12 +43,13 @@ function encode(text: string, max: number) {
   return Buffer.from(text);
 }
 
-export async function writeNew(path: string, data: Uint8Array) {
+async function writeNew(path: string, data: Uint8Array) {
   const file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
     await file.chmod(0o600);
     await file.writeFile(data);
     await file.sync();
+    await verifyBytes(path, data);
   } catch (error) {
     await unlink(path);
     throw error;
@@ -75,6 +77,26 @@ async function read(path: string, max: number) {
   } finally { await file.close(); }
 }
 
+async function verifyBytes(path: string, data: Uint8Array) {
+  if (!(await read(path, data.length)).equals(data)) throw new Error("Export failed readback.");
+}
+
+// Keep the final name absent until the complete file has passed readback.
+// A concurrent winner owns the destination, even when our link fails.
+export async function publishFile(path: string, data: Uint8Array, beforeLink?: () => Promise<void>) {
+  await inDirectory(dirname(path), async (base, dir) => {
+    const stage = join(base, ".stage-" + randomBytes(16).toString("hex"));
+    const target = join(base, basename(path));
+    await writeNew(stage, data);
+    try {
+      await beforeLink?.();
+      await link(stage, target);
+    } finally { await unlink(stage); }
+    await dir.sync();
+    await verifyBytes(target, data);
+  });
+}
+
 export async function readText(path: string, max: number) {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await read(path, max));
 }
@@ -82,7 +104,7 @@ export async function readText(path: string, max: number) {
 export async function saveCard(path: string, text: string): Promise<void> {
   if (!path.endsWith(".ipicard")) throw new Error("Choose a filename ending in .ipicard.");
   const bytes = encode(text, limits.card);
-  await inDirectory(dirname(path), base => writeNew(join(base, basename(path)), bytes));
+  await publishFile(path, bytes);
 }
 
 export async function loadCard(path: string): Promise<string> {
@@ -120,10 +142,11 @@ export function bundleWriter(data: Bundle) {
 
 export async function saveBundle(parent: string, data: Bundle): Promise<string> {
   const write = bundleWriter(data);
-  return inDirectory(parent, async base => {
+  return inDirectory(parent, async (base, dir) => {
     const root = await mkdtemp(join(base, "ipi-nft-"));
     try {
       await write(root);
+      await dir.sync();
       return join(parent, basename(root));
     } catch (error) {
       await rm(root, { recursive: true, force: true });

@@ -73,6 +73,20 @@ Solana transaction builder. The [SOL and SPL reader](SOLANA.md) accepts
 public addresses only.
 There is no software key or seed phrase fallback.
 
+## Profile initialization
+
+Each of the three applets generates its own secp256k1 key on the card.
+Wallet compares the returned point with a fresh read of that profile,
+including the reader and credential salt. The setup flow also checks for
+repeated compressed points across new and previously initialized profiles.
+On a duplicate it locks the session and stops before the next write.
+Keep the original card aside for review. A completed write stays on the
+card and must never be retried by generating a replacement key.
+
+Readback establishes public identity continuity. It does not test the
+chip's entropy or prove possession of a private key. Hardware signing still
+requires explicit approval and local signature verification.
+
 ## Wallet identity session
 
 The main process starts without an account and creates a process-local identity
@@ -303,3 +317,11 @@ The application keeps the file-protocol privilege fuse disabled. Vite and
 unpacked development builds retain their own storage origins. A previous
 file-origin build's theme and remembered Vault addresses do not migrate
 automatically. Only link verified V2 addresses on Finance.
+
+### Reader changes during discovery
+
+Automatic selection refuses duplicate PC/SC slot names before probing.
+The Wallet bridge reads the ATR again on the connection used for applet
+selection and Contacts. If it differs or cannot be read, rescan before
+continuing. Matching ATR bytes alone cannot identify the account. Keep
+the profile, key and credential checks in place.

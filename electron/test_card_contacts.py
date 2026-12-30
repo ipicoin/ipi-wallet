@@ -187,10 +187,16 @@ class CardContactsTests(unittest.TestCase):
             self.rejected("list", AUTH, broken)
             self.assertEqual([a for _, a in broken.log], [SELECT_IPI, GET_KEY, SELECT_CONTACTS, INFO, GET_CHALLENGE])
 
+    def test_contacts_stop_before_commands_when_the_interface_changes(self):
+        reader = Reader()
+        with patch.object(Connection, "getATR", side_effect=[b"\x3b\x00", b"\x3b\x01"]):
+            self.rejected("info", AUTH[:1], reader)
+        self.assertFalse(reader.log)
+
     def test_init_contact_only_and_confirmed_on_same_card(self):
         init = bytes.fromhex("8010000040") + OWNER + KEY
         reader = Reader((INFO, FACTORY), (init, 0x9000), (INFO, metadata(revision=0)))
-        self.assertEqual(self.invoke("init", AUTH, Reader(atr=None), reader, Reader(atr=None)), {
+        self.assertEqual(self.invoke("init", AUTH, Reader(atr=None, name="Empty A"), reader, Reader(atr=None, name="Empty B")), {
             "state": "active", "salt": SALT.hex(), "revision": 0, "tries": 10, "contactless": False,
         })
         self.assertFalse(reader.commands)
@@ -205,7 +211,7 @@ class CardContactsTests(unittest.TestCase):
     def test_reject_ambiguous_writes_and_stale_preflight_without_challenge(self):
         for action, args in (("init", AUTH), ("put", AUTH + ["7", "199", BLOB.hex()]),
                              ("delete", AUTH + ["7", "199"])):
-            one, two = Reader(), Reader()
+            one, two = Reader(), Reader(name="Other reader")
             self.rejected(action, args, one, two)
             self.assertFalse(one.log + two.log)
         for data in (metadata(revision=8), metadata(salt=bytes(16)), metadata(owner=bytes(32)),

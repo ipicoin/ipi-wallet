@@ -1,6 +1,6 @@
 import { deriveCardCredential, normalizeCardPassword } from "./card-kdf";
 
-type InitializationApi = Pick<Window["ipiDesktop"], "getWalletStatus" | "planProfiles" | "verifyProfile" | "initializeCard" | "initializeChain">;
+type InitializationApi = Pick<Window["ipiDesktop"], "getWalletStatus" | "planProfiles" | "verifyProfile" | "initializeCard" | "initializeChain" | "lockCard">;
 export type WalletStatus = Awaited<ReturnType<InitializationApi["getWalletStatus"]>>;
 const assets = ["ipi", "ethereum", "bitcoin"] as const;
 
@@ -9,6 +9,21 @@ function targets({ account, chains }: WalletStatus) {
     const status = asset === "ipi" ? account : chains[asset];
     return { ...status, asset, initialized: "exists" in status ? status.exists : status.initialized };
   });
+}
+
+// All three points arrive as compressed secp256k1 hex from the main process.
+function repeatedKey(profiles: { publicKey: string | null }[]) {
+  const keys = profiles.map(p => p.publicKey).filter(Boolean);
+  return new Set(keys).size !== keys.length;
+}
+
+export function cardIndicator(wallet: WalletStatus) {
+  const rows = targets(wallet);
+  if (repeatedKey(rows)) return { warning: true, text: "Duplicate key · Check card" };
+  const ready = rows.filter(p => p.initialized).length;
+  const text = wallet.account.cardConnected ? `Card connected · ${ready}/3 keys`
+    : wallet.account.exists ? "View only · Insert card to sign" : "No card connected";
+  return { warning: false, text };
 }
 
 // Keep reader IDs, salts and key bytes out of the decision request.
@@ -33,6 +48,14 @@ export async function initializeProfiles(
   api: InitializationApi, reviewed: WalletStatus, password: string, recoveryPassword: string, originalRecoveryConfirmed: boolean,
 ): Promise<void> {
   const { verify, write } = await planProfiles(api, reviewed, "initialize", originalRecoveryConfirmed);
+  const profiles: { publicKey: string | null }[] = [...verify];
+  const checkKeys = async () => {
+    if (repeatedKey(profiles)) {
+      await api.lockCard();
+      throw new Error("Two card profiles have the same public key. Stop setup and keep the card for inspection.");
+    }
+  };
+  await checkKeys();
   if (normalizeCardPassword(password) === normalizeCardPassword(recoveryPassword)) throw new Error("Recovery Password and Card Password must be different");
 
   const check = async () => planProfiles(api, await api.getWalletStatus(), "initialize", originalRecoveryConfirmed, reviewed);
@@ -56,5 +79,7 @@ export async function initializeProfiles(
       || !("exists" in result ? result.exists && result.cardConnected : result.initialized)) {
       throw new Error("Profile initialization could not be confirmed. Check the card before continuing");
     }
+    profiles.push(result);
+    await checkKeys();
   }
 }

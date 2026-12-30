@@ -960,8 +960,23 @@ handleIpc("chains:initialize", async (_event, rawChain: unknown, rawCredential: 
   const recoveryCredential = validateCredential(rawRecoveryCredential);
   const expectedSalt = validateExpectedSalt(rawExpectedSalt, card);
   try {
-    await withCredentialHex(credential, (hex) => withCredentialHex(recoveryCredential, (recoveryHex) => cardBridge("initialize-profile", chain, hex, recoveryHex, expectedSalt)));
-    return await chainAccountSummary(chain);
+    const result = await withCredentialHex(credential, (hex) => withCredentialHex(recoveryCredential, (recoveryHex) => cardBridge("initialize-profile", chain, hex, recoveryHex, expectedSalt)));
+    if (!result?.initialized || result.reader !== card.reader || result.profile !== card.profile ||
+        typeof result.publicKey !== "string" || !/^04[0-9a-f]{128}$/i.test(result.publicKey)) {
+      throw new Error("Profile initialization could not be confirmed. Check the original card before continuing.");
+    }
+    const expectedKey = bytesToHex(secp256k1.Point.fromBytes(Buffer.from(result.publicKey, "hex")).toBytes(true));
+    // Require a new bridge read even when the last presence event was a reset.
+    const account = await chainAccountSummary(chain, true);
+    if (!account.initialized || account.publicKey !== expectedKey || account.reader !== card.reader ||
+        account.profile !== card.profile || account.credentialSalt !== card.credentialSalt) {
+      throw new Error("Profile initialization completed, but the card changed. Check the original card before continuing.");
+    }
+    return account;
+  } catch (error) {
+    publicWalletSession.forgetChain(chain);
+    clearAllUnlocks();
+    throw error;
   } finally {
     credential.fill(0);
     recoveryCredential.fill(0);

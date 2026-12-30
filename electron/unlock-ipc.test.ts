@@ -123,6 +123,38 @@ it.each([
   expect(actions).toEqual([operation]);
 });
 
+it("refuses a different IPI key on the first read after initialization", async () => {
+  const { invoke, card, waiting, resume, actions } = await wallet("initialize-profile");
+  const write = invoke("account:initialize-card", password, next, salt);
+  await waiting;
+  card.publicKey = key(2);
+  resume();
+  await expect(write).rejects.toThrow(/initialization/);
+  await expect(invoke("wallet:status")).resolves.toMatchObject({ account: { unlocked: false } });
+  expect(actions).toEqual(["initialize-profile"]);
+});
+
+for (const chain of ["ethereum", "bitcoin"]) {
+  it.each(["same", "key", "reader", "salt", "profile"])("checks the " + chain + " initialization readback (%s)", async change => {
+    const { invoke, card, waiting, resume, actions } = await wallet("initialize-profile");
+    card.profile = chain + "-mainnet-v2";
+    const write = invoke("chains:initialize", chain, password, next, salt);
+    await waiting;
+    if (change === "key") card.publicKey = key(2);
+    if (change === "reader") card.reader = "other";
+    if (change === "salt") card.credentialSalt = "04".repeat(16);
+    if (change === "profile") card.profile = "secure-v3";
+    resume();
+    if (change === "same") {
+      const expected = Buffer.from(secp256k1.getPublicKey(Buffer.alloc(32, 1))).toString("hex");
+      await expect(write).resolves.toMatchObject({ chain, initialized: true, publicKey: expected });
+    } else {
+      await expect(write).rejects.toThrow(/initialization/);
+    }
+    expect(actions).toEqual(["initialize-profile"]);
+  });
+}
+
 it("cancels a superseded unlock even if a newer request fails before verification", async () => {
   const { invoke, waiting, resume, actions } = await wallet();
   const original = invoke("security:unlock", password, salt);

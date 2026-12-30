@@ -18,6 +18,10 @@ use their existing hardware paths.
    12–128 characters, repeat it and save a new `.ipicard` in a private
    directory. Existing files are never replaced. Each new card creates
    a new account even when the name and password match another card.
+   Before encryption, Wallet signs a fresh local challenge and verifies it
+   against the compressed secp256k1 point that will go into the file.
+   A mismatch stops creation. This checks that the pair works together.
+   It cannot establish the quality of the system random number generator.
 2. Select **Nowe NFT**. Set a name and a token ID. IDs use 1–128 ASCII
    letters, digits or `._:-`. Keep the suggested ID or choose your own.
    The default artwork is the Wallet icon. Optional custom artwork must
@@ -153,10 +157,20 @@ including removal of another member. A group must retain at least one.
 
 Use `.ipivault` to carry the signed group log to another device. Export
 after each change, including acceptance, and use **Wczytaj grupę** on
-the other device. Earlier snapshots cannot replace newer local actions.
+the other device. Compare the SHA-256 with the export on the other
+screen, check the selected card's role and inspect the operations after
+the common prefix. Choosing a file leaves the profile unchanged. Import
+requires a separate one-use confirmation bound to the reviewed file,
+local history and open card. Joining still requires a signature.
+Earlier snapshots cannot replace newer local actions.
 Conflicting branches are rejected. The lab accepts 64 groups per profile,
 64 operations per group including creation, and 32 pending invitations
-per issuing card. Snapshots expose public membership and action history.
+per issuing card. The review identifies the signer of the most recent
+outstanding invitation to the accepting card. The count shown to members
+covers their own outstanding offers. With one history position left,
+Wallet allows acceptance and cancellation but refuses a new invitation.
+Another action may consume that position. Existing 64-action documents
+remain readable. Snapshots expose public membership and action history.
 They carry no keys. The profile uses the same local `virtual-history`
 root for groups with separate group-specific records.
 
@@ -199,3 +213,16 @@ Vault V2 using additional disposable accounts on an in-memory chain.
 The Linux archive includes Electron, the local runner and pinned VM.
 Packaging re-extracts it and tests both profiles without a host network.
 The archive is unsigned and intended for local acceptance testing.
+
+### Export checks on Linux
+
+Wallet writes a private staging file for each card, full backup, group or
+history export. It syncs the bytes, reads them back, links the complete file under
+the selected name without replacement, syncs the parent and checks the
+published bytes. Package members also pass readback before the directory
+is reported as saved. Use storage with hard links and directory sync.
+A late error can leave the destination present. Keep the original and
+verify the copy before relying on it. A power loss can leave a private
+`.stage-*` file. Treat it as sensitive and keep it out of shared folders.
+Readback detects immediate discrepancies. Repeat the restore exercise on
+independent media to check durability.

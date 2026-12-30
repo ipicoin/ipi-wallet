@@ -25,6 +25,13 @@ Wallet SHALL use the same address for receipt, balance, NFT queries and sales wh
 - **THEN** B can still operate on the original inventory
 - **AND** A cannot authorize spending or inspect the shared account through the linked view
 
+#### Scenario: A card reaches the invitation limit
+
+- **WHEN** an active card has 32 outstanding invitations at review or immediately before signing
+- **THEN** Wallet refuses to sign or broadcast a new invitation and still allows cancellation
+- **AND** invitations attributed to another member do not count against this card
+- **AND** if the roster and up to 300 recent contract history entries cannot establish room, the review stops
+
 ### Requirement: First card and device discovery
 
 Wallet SHALL show the initial fee and remaining card balance for review. It SHALL allow the user to enter an amount or reserve fees for ten standard actions. Recent indexed card events and local QR images SHALL supply only address hints. The desktop SHALL verify contract identity and current access before opening the selected wallet. Discovery SHALL neither change the saved link nor sign a transaction.

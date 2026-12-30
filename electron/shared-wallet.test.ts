@@ -22,6 +22,9 @@ const code = Buffer.from("shared"), nft = Buffer.from("digital");
 const chainId = "ipi-r1-finance-37905100-1";
 const rest = "https://finance.invalid";
 const buy = { kind: "buy", tokenId: "art:12", listingId: "8", price: "456" };
+const invitees = (count: number) => Array.from({ length: count }, (_, n) => account(n + 10, 20)).sort();
+const invite = { kind: "invite", address: account(230, 20) };
+const invitation = (controller: string, address: string, action = "invite_card") => ({ controller, address, action });
 
 async function setup(linked = true) {
   const { profile, invoke, signatures, credential, writeText } = cardFixture();
@@ -39,6 +42,7 @@ async function setup(linked = true) {
     admin: "", vaultAdmin: "", code, listingId: "8", price: "456", owners: new Map([["art:12",seller], ["old",card]]),
     missing: false, posts: [] as TxBody[], hash: "", drop: false, codeResult: 0, redirected: false,
     indexed: [] as unknown[],
+    history: [] as ReturnType<typeof invitation>[], historyPages: 0,
   };
   const fetch = vi.fn(async (url: string, options: RequestInit) => {
     const { pathname: path, origin } = new URL(url);
@@ -96,8 +100,12 @@ async function setup(linked = true) {
     const q = JSON.parse(Buffer.from(decodeURIComponent(path.split("/").at(-1)!), "base64").toString("utf8"));
     if (q.contract_info) return data({ name: "IPI Digital", symbol: "IPID" });
     if (q.config) return data({ version: "2", member_count: state.members.length, chain_id: chainId, denom: "aipi", digital, physical: null });
-    if (q.members) return data({ members: state.members.map(address => ({ address })) });
-    if (q.invitations) return data({ invitations: state.invitations.map(address => ({ address })) });
+    for (const key of ["members", "invitations"] as const) {
+      if (!q[key]) continue;
+      const { start_after, limit } = q[key];
+      const start = start_after ? state[key].indexOf(start_after) + 1 : 0;
+      return data({ [key]: state[key].slice(start, start + limit).map(address => ({ address })) });
+    }
     if (q.member) return data({ member: state.members.includes(q.member.address) ? { address: q.member.address } : null });
     if (q.invitation) return data({ invitation: state.invitations.includes(q.invitation.address) ? { address: q.invitation.address } : null });
     if (q.tokens) return data({ tokens: [...state.owners.keys()].filter(id => state.owners.get(id) === q.tokens.owner) });
@@ -106,7 +114,14 @@ async function setup(linked = true) {
     if (q.listing) return data({ listing: q.listing.token_id === buy.tokenId && state.listingId ? {
       token_id: buy.tokenId, seller: state.owners.get(buy.tokenId), price: state.price, listing_id: state.listingId, expires_height: "500",
     } : null });
-    if (q.history) return data({ entries: [{ id: "2", height: "102", action: "buy", amount: "456", controller: card, token_id: "old" }] });
+    if (q.history) {
+      state.historyPages++;
+      if (!state.history.length) return data({ entries: [{ id: "2", height: "102", action: "buy", amount: "456", controller: card, token_id: "old" }] });
+      const { start_after, limit } = q.history;
+      const end = start_after ? Number(start_after) - 1 : state.history.length;
+      return data({ entries: state.history.slice(Math.max(0, end - limit), end).reverse()
+        .map((row, i) => ({ ...row, id: String(end - i), height: "102" })) });
+    }
     if (q.purchase) return data({ purchase: null });
     throw new Error("Unexpected REST request");
   });
@@ -120,6 +135,80 @@ async function setup(linked = true) {
   const store = new SharedStore(profile, await readSharedProfile(file));
   return { invoke, card, signatures, state, status, review, unlock, execute, store, writeText, fetch };
 }
+
+it("rechecks the sole issuer's 32 invitation limit before signing and still permits cancellation", async () => {
+  const { state, status, review, unlock, execute, signatures } = await setup();
+  state.invitations = invitees(31);
+  await status();
+  const reviewed = await review(invite);
+  expect(reviewed.details).toContainEqual({ label: "Pending invitation limit", value: "32 per card" });
+  await unlock();
+  state.invitations = invitees(32);
+  await expect(execute(reviewed)).rejects.toThrow("32 pending invitations");
+  await expect(review(invite)).rejects.toThrow("32 pending invitations");
+  await expect(review({ kind: "cancelInvite", address: state.invitations[0] })).resolves.toMatchObject({ action: "cancelInvite" });
+  expect(state.historyPages).toBe(0);
+  expect(signatures).toHaveLength(0);
+  expect(state.posts).toHaveLength(0);
+});
+
+it("checks multiple member, invitation and history pages per issuer, without applying a global limit", async () => {
+  const { state, card, status, review, signatures } = await setup();
+  const third = account(5, 20);
+  const additional = Array.from({ length: 97 }, (_, n) => account(n + 111, 20));
+  state.members = [card, other, seller, third, ...additional].sort();
+  state.invitations = invitees(101);
+  const populate = (count: number) => {
+    state.history = state.invitations.map((address, i) =>
+      invitation(i < count ? card : [other, seller, third][i % 3], address));
+  };
+  populate(31);
+  await expect(status()).resolves.toMatchObject({ members: state.members, invitations: state.invitations });
+  expect(state.historyPages).toBe(0);
+  await expect(review(invite)).resolves.toMatchObject({ action: "invite" });
+  expect(state.historyPages).toBe(7);
+  populate(32);
+  await expect(review(invite)).rejects.toThrow("32 pending invitations");
+  expect(state.historyPages).toBe(18);
+  expect(signatures).toHaveLength(0);
+  expect(state.posts).toHaveLength(0);
+});
+
+it("uses the latest issuer after cancellation and refuses incomplete or contradictory history", async () => {
+  const { state, card, status, review, signatures } = await setup();
+  state.members = [card, other].sort();
+  state.invitations = invitees(32);
+  await status();
+  await expect(review(invite)).rejects.toThrow("Cannot verify");
+  const target = state.invitations[31];
+  state.history = [
+    ...state.invitations.map(address => invitation(card, address)),
+    invitation(card, target, "cancel_invitation"),
+  ];
+  await expect(review(invite)).rejects.toThrow("Invitation history changed");
+  state.history.push(invitation(other, target));
+  await expect(review(invite)).resolves.toMatchObject({ action: "invite" });
+  state.history.push(invitation(card, other, "remove_card"), invitation(card, other), invitation(other, other, "accept_invitation"));
+  await expect(review(invite)).rejects.toThrow("Invitation history changed");
+  expect(signatures).toHaveLength(0);
+  expect(state.posts).toHaveLength(0);
+});
+
+it("bounds history reads without blocking cancellation or the full roster", async () => {
+  const { state, card, status, review, signatures } = await setup();
+  state.members = [card, other].sort();
+  state.invitations = invitees(32);
+  state.history = [
+    ...state.invitations.map(address => invitation(other, address)),
+    ...Array.from({ length: 300 }, () => invitation(card, seller, "transfer")),
+  ];
+  await expect(status()).resolves.toMatchObject({ members: state.members, invitations: state.invitations });
+  await expect(review(invite)).rejects.toThrow("Cannot verify");
+  await expect(review({ kind: "cancelInvite", address: state.invitations[0] })).resolves.toMatchObject({ action: "cancelInvite" });
+  expect(state.historyPages).toBe(30);
+  expect(signatures).toHaveLength(0);
+  expect(state.posts).toHaveLength(0);
+});
 
 it("discovers verified access on another device without linking it, signing or trusting old events", async () => {
   const { card, invoke, signatures, state, store, fetch } = await setup(false);

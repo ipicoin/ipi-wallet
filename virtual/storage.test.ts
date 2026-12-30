@@ -1,17 +1,23 @@
+import { constants } from "node:fs";
 import { mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { loadBundle, loadCard, saveBundle, saveCard } from "./storage.js";
+import { loadBundle, loadCard, publishFile, saveBundle, saveCard } from "./storage.js";
 
 // Inject a late failure after the private token and mint have been written.
-const fail = vi.hoisted(() => ({ metadata: false }));
+const fail = vi.hoisted(() => ({ metadata: false, corrupt: "" }));
 vi.mock("node:fs/promises", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...fs,
-    open: (...args: Parameters<typeof fs.open>) => {
+    link: async (from: string, to: string) => {
+      await fs.link(from, to);
+      if (fail.corrupt === "published") await fs.writeFile(to, "bad!");
+    },
+    open: async (...args: Parameters<typeof fs.open>) => {
       if (fail.metadata && String(args[0]).endsWith("/metadata.json")) throw new Error("Synthetic storage failure");
+      if (fail.corrupt && typeof args[1] === "number" && !(args[1] & constants.O_WRONLY) && String(args[0]).endsWith(fail.corrupt)) await fs.writeFile(args[0], "bad!");
       return fs.open(...args);
     },
   };
@@ -22,6 +28,7 @@ let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "ipi-virtual-storage-")); });
 afterEach(async () => {
   fail.metadata = false;
+  fail.corrupt = "";
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -112,4 +119,25 @@ it("removes a partial bundle without touching an earlier one", async () => {
   fail.metadata = false;
   expect(await readdir(dir)).toEqual(before);
   expect(await loadBundle(earlier)).toEqual(sample);
+});
+
+it("never publishes an interrupted export and removes its staging file", async () => {
+  const file = join(dir, "pending.ipibackup");
+  await expect(publishFile(file, Buffer.from("data"), async () => {
+    const names = await readdir(dir);
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/^\.stage-/);
+    throw new Error("History changed");
+  })).rejects.toThrow("History changed");
+  expect(await readdir(dir)).toEqual([]);
+});
+
+it("checks bundle members and the published card even on same-size corruption", async () => {
+  fail.corrupt = "/token.ipi";
+  await expect(saveBundle(dir, { ...sample, key: "good" })).rejects.toThrow("readback");
+  expect(await readdir(dir)).toEqual([]);
+  fail.corrupt = "published";
+  await expect(saveCard(join(dir, "card.ipicard"), "good")).rejects.toThrow("readback");
+  // Never delete a published name on a late failure. It may have been replaced.
+  expect(await readdir(dir)).toEqual(["card.ipicard"]);
 });

@@ -15,6 +15,12 @@ creation and store it as a password-encrypted `.ipicard`. It SHALL
 authenticate the stored public identity and verify a local signature
 before displaying a selected address.
 
+#### Scenario: A newly generated key fails its local signature check
+
+- **WHEN** a fresh local signature fails verification against the new public point
+- **THEN** creation fails before returning any encrypted file
+- **AND** Wallet clears the generated secret buffer
+
 #### Scenario: An existing card is reopened
 
 - **WHEN** a user selects their file and supplies its password
@@ -124,3 +130,58 @@ temporary account indices to the history and ownership actions.
 - **WHEN** two cards replay 64 signed actions comprising creation, invitation, acceptance and 61 further invitations
 - **THEN** the ROM replay and the local Vault V2 contract return the same two members and the same 61 pending invitations
 - **AND** the 33rd outstanding invitation from a single controller is rejected
+
+### Requirement: Verified local exports
+
+Wallet SHALL check saved bytes of virtual cards, bundle members, backups
+and history exports before reporting success. Standalone exports SHALL
+preserve an existing destination and publish only after staging succeeds.
+
+#### Scenario: An export fails before publication
+
+- **WHEN** a staged file fails readback or its transfer history changes before linking
+- **THEN** the destination remains untouched and the failed attempt removes its staging file
+
+#### Scenario: The published file differs
+
+- **WHEN** the final file fails readback
+- **THEN** the export reports failure without deleting an existing destination
+
+### Requirement: Local invitation review
+
+Wallet SHALL display the current invitation issuer during acceptance
+and count the reviewing member's own open invitations. A new invitation
+SHALL require at least two free actions in the local journal.
+
+#### Scenario: An invitation was revoked and reissued
+
+- **WHEN** another member invites the same address after the previous invitation ended
+- **THEN** the recipient sees the latest issuer and only that issuer's count includes this address
+
+#### Scenario: One history slot remains
+
+- **WHEN** a member reviews a new invitation at 63 recorded actions
+- **THEN** Wallet prevents the review before signing and still allows cancellation
+- **AND** existing valid 64-action histories can be imported and exported
+
+### Requirement: Review an incoming Vault journal
+
+Wallet SHALL show the verified histories, common prefix, file checksum
+and effect on the selected card before importing a group. Confirmation
+SHALL be single-use and bound to the reviewed inputs and review deadline.
+
+#### Scenario: An update removes the selected card
+
+- **WHEN** a signed extension removes this member
+- **THEN** the preview shows the loss of access before any append
+- **AND** cancellation leaves the previous local history intact
+
+#### Scenario: The local profile advances during review
+
+- **WHEN** another session updates the group before confirmation
+- **THEN** confirmation fails and the user must compare the histories again
+
+#### Scenario: Histories diverge
+
+- **WHEN** both histories contain different signed actions at the same position
+- **THEN** both branches are visible and import is unavailable
