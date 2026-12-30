@@ -25,7 +25,7 @@ operation. A missing host stops the operation.
 | Calculate amounts, fees, reserves and coin selection | [amounts](amounts.rs), [EVM](evm.rs), [UTXO](utxo.rs), [XRP, Cosmos and TRON](native.rs) |
 | Check a purchase, replay indicators, receipt cardinality and settlement time | [Checkout](checkout.rs) |
 | Advance payment state, expire old receipts and plan recovery after restart | [payments](payments.rs), [recovery](recovery.rs) |
-| Verify the local history prefix, ownership and export or restore eligibility | [history rules](lab.rs) |
+| Verify the local history prefix, ownership and export or restore eligibility | [virtual lab](lab.rs) |
 
 The shared host also includes Multicards rules for controller access and
 inventory, NFT deployment checks, and Pokédex relay checks. For example,
@@ -37,7 +37,9 @@ The renderer uses rom-ui and typed preload methods. It keeps presentation,
 form interaction and checks on data received from the main process. The
 desktop adapter owns the current card handle, keyring, network transport,
 wire formats, signature checks and cancellation of stale responses. Credentials,
-raw signed records and private keys stay outside the decision calls.
+raw signed records and private keys stay outside the decision calls. The lab
+uses a separate preload and an isolated copy of the same host. Its custody
+history is local to the selected profile.
 
 ## Shared wallet recovery
 

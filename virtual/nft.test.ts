@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { bech32 } from "@scure/base";
 import { beforeAll, expect, it } from "vitest";
-import { hashHex, ntagProof, rawCid } from "../../ipi-nft-pokedex/electron/nft-sdk/core.js";
-import { inspectVirtualKey, openVirtualKey } from "../../ipi-nft-pokedex/electron/virtual-nft-key.js";
+import { hashHex, ntagProof, rawCid } from "../../ipi-nft-studio/electron/nft-sdk/core.js";
+import { inspectVirtualKey, openVirtualKey } from "../../ipi-nft-studio/electron/virtual-nft-key.js";
 import { generateCard, inspectCard } from "./card.js";
 import { prepareNft, verifyNft, virtualNftProfile } from "./nft.js";
 
@@ -25,7 +25,7 @@ beforeAll(async () => {
   nft = await prepareNft(owner, tokenId, name, image, password);
 });
 
-it("reopens the encrypted .ipi in Pokédex and verifies its mint proof for a virtual card", async () => {
+it("reopens the encrypted .ipi in NFT Studio and verifies its mint proof for a virtual card", async () => {
   const { key, mint, metadata, tokenUri } = nft;
   expect(JSON.stringify(nft)).not.toContain(password);
   expect(mint + metadata).not.toContain(JSON.parse(key).ciphertext);

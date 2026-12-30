@@ -1,14 +1,14 @@
-// Offline drafts only. Pokédex authenticates the token binding in the .ipi
+// Offline drafts only. NFT Studio authenticates the token binding in the .ipi
 // and binds the initial owner and issuer in the separate v2 mint proof.
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { bech32 } from "@scure/base";
 import {
   address, base64Bytes, metadata as buildMetadata, ntagProof, record, tokenId as validateTokenId,
-} from "../../ipi-nft-pokedex/electron/nft-sdk/core.js";
+} from "../../ipi-nft-studio/electron/nft-sdk/core.js";
 import {
   createVirtualKey, inspectVirtualKey, openVirtualKey, VIRTUAL_KEY_MAX_BYTES,
-} from "../../ipi-nft-pokedex/electron/virtual-nft-key.js";
+} from "../../ipi-nft-studio/electron/virtual-nft-key.js";
 
 const chainId = "ipi-virtual-lab-1";
 function labAddress(label: string, size: number) {

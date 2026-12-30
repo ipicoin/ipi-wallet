@@ -109,7 +109,7 @@
           <form class="authorize-payment" onsubmit={authorize}>
             <p>Review expires at {new Date(pending.review.expiresAt).toLocaleTimeString()}.</p>
             {#if !error}
-              <label class="risk-check"><Input type="checkbox" required /> I checked the network, asset, address and amount. This sends real funds on Mainnet.</label>
+              <label class="risk-check"><input type="checkbox" required /> I checked the network, asset, address and amount. This sends real funds on Mainnet.</label>
               <label for="authorize-password">Card Password<Input id="authorize-password" type="password" minlength={10} maxlength={128} autocomplete="off" disabled={busy} required /></label>
             {/if}
             <div class="inline-actions">

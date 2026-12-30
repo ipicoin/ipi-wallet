@@ -103,7 +103,7 @@
     {/each}
     <div class="notice warning"><span>!</span><div><strong>Keep the Recovery Password offline</strong><p>Each password has 10 attempts per isolated profile. Recovery resets only card access; private keys never leave the card.</p></div></div>
     <div id="resume-confirmation" hidden>
-      <label><Input id="original-recovery" type="checkbox" /> I entered the original Recovery Password for the remaining profiles.</label>
+      <label><input id="original-recovery" type="checkbox" /> I entered the original Recovery Password for the remaining profiles.</label>
     </div>
     <div class="dialog-error" id="dialog-error" role="alert"></div>
     <Button type="submit" class="button primary wide" id="dialog-submit" value="default">Initialize all profiles</Button>

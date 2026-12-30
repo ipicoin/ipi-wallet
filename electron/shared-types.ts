@@ -10,7 +10,7 @@ export type SharedAction =
   | { kind: "cancel"; tokenId: string; listingId: string }
   | { kind: "transfer"; tokenId: string; listingId: string | null; recipient: string }
   | { kind: "migrate"; tokenIds: string[] }
-  | { kind: "physical"; message: string }; // JSON exported by NFT Pokédex
+  | { kind: "physical"; message: string }; // JSON exported by NFT Studio
 export type SharedStatus = {
   budget: { create: string; standard: string; reserve: string; deposit: string; funded: boolean };
   pendingHash?: string; canAcknowledge?: boolean; notice?: string; chainId: string; card: string; cardBalance: string; height: string;

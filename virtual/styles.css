@@ -1,0 +1,135 @@
+:root {
+  color-scheme: dark;
+  font: 15px/1.48 system-ui, sans-serif;
+  color: #f7f6fc;
+  background: #111118;
+  --line: #333241;
+  --muted: #b2b1c2;
+  --accent: #c4abff;
+  --mint: #7ee8c7;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; min-height: 100vh; color: inherit; background: inherit; font: inherit }
+header, main { padding-inline: clamp(24px, 5vw, 72px); max-width: 1180px; margin: auto }
+header, .brand, .row, .offline, .safety strong, .primary, .preview, #identity strong {
+  display: flex; align-items: center; gap: 10px;
+}
+header, .row { justify-content: space-between }
+header { height: 82px; border-bottom: 1px solid #ffffff0f }
+.brand { font-size: 19px; font-weight: 680; letter-spacing: -.5px }
+.divider { width: 1px; height: 23px; background: var(--line); margin: 0 5px }
+.label { color: var(--muted); font-weight: 460; font-size: 16px }
+.offline { color: var(--mint); font-weight: 520; font-size: 13px }
+.offline::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px #7ee8c766 }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: clamp(34px, 6vw, 84px); padding-block: 34px 16px }
+.card {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; isolation: isolate;
+  aspect-ratio: 1.67; border-radius: 20px; overflow: hidden; padding: 5.5% 6%;
+  box-shadow: inset 0 0 0 1px #fff3, 0 18px 35px #0f001f65;
+  background: radial-gradient(ellipse at 75% -30%, #cdaaed, transparent 62%),
+    radial-gradient(ellipse at 5% 10%, #8761e6, transparent 68%), linear-gradient(125deg,#5136a9,#362381 58%,#6638b9);
+}
+.row strong { font-size: 21px; letter-spacing: -.4px }
+.card .row span { font: 12px monospace; letter-spacing: 1.4px; color: #ece5ff }
+.card b { font-size: 17px; font-weight: 520; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.bottom { align-items: baseline }
+.card-traces, .card-traces svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1 }
+.card-traces svg { color: #dfcfff; opacity: .63; transform: translateX(-4.55%) scale(1.12) }
+.card-emblem { position: absolute; width: 19%; aspect-ratio: 1; left: 40.5%; top: 50%; transform: translateY(-50%) }
+.ipi-mark { display: block; width: 100%; height: 100%; background: currentColor; mask: url("./ipi-logo.svg") center/contain no-repeat }
+.brand .ipi-mark { color: var(--accent); width: 29px; height: 29px }
+.glyph { width: 19px; height: 19px; display: block }
+.safety { margin-top: 30px; padding-top: 23px; border-top: 1px solid var(--line); font-size: 14px }
+.safety strong { color: #efc589; font-weight: 560 }
+p { color: var(--muted); margin: 10px 0 }
+#identity { margin-top: 21px; font-size: 13px }
+#identity strong { color: var(--mint); font-size: 14px; font-weight: 530; letter-spacing: 0 }
+#close { color: var(--accent); font-size: 13px; padding: 5px; background: transparent }
+#close:hover { text-decoration: underline }
+code { display: block; font-size: 13px; overflow-wrap: anywhere }
+#identity p, #result p { margin: 15px 0 4px; font-size: 14px }
+button, input { font: inherit; color: inherit; border-radius: 9px }
+button { height: auto; cursor: pointer; background: none; border: 0; font-size: 14px; font-weight: 550; padding: 10px }
+button:disabled { opacity: .65; cursor: wait }
+button:focus-visible, input:focus { outline: 2px solid var(--accent); outline-offset: 2px }
+nav { display: flex; background: #1d1d28; border-radius: 12px; padding: 4px }
+nav button { flex: 1; color: var(--muted) }
+nav button[aria-pressed=true] { background: #39324f; color: #e6deff; box-shadow: inset 0 0 0 1px #d4b8ff16 }
+nav button:hover { color: white }
+h1 { margin: 24px 0 0; font-size: 29px; font-weight: 620; letter-spacing: -1px }
+.lead { margin: 6px 0 21px }
+label { display: block; font-size: 14px; font-weight: 500; margin: 14px 0 0 }
+input {
+  display: block; width: 100%; margin-top: 7px; padding: 12px 13px; background: #191922;
+  font-weight: 400; border: 1px solid #3c3b4b; font-size: 15px;
+}
+input:hover { border-color: #67647d }
+input::placeholder { color: #9695a9 }
+.upload { position: relative; display: flex; gap: 12px; align-items: center; margin-top: 7px; padding: 8px; border-radius: 9px; border: 1px solid #3c3b4b; background: #191922; font-size: 13px }
+.upload span:first-child { flex: none; background: #353146; padding: 6px 11px; border-radius: 6px; color: #e9e3ff }
+.upload:focus-within { outline: 2px solid var(--accent) }
+.upload:hover { border-color: #67647d }
+#fileName { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-weight: 400 }
+input[type=file] { position: absolute; inset: 0; margin: 0; opacity: 0; padding: 0; cursor: pointer }
+small { color: var(--muted); font-size: 13px; font-weight: 400 }
+#passwords, .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 12px }
+.primary { justify-content: center; background: var(--accent); color: #211535; width: 100%; padding: 14px; font-size: 15px; font-weight: 650; margin-top: 24px }
+.primary:hover { background: #d3bfff }
+#status { margin-top: 13px; font-size: 14px; color: var(--mint); overflow-wrap: anywhere }
+#status.warning { color: #ffb0ac }
+.preview { gap: 16px; overflow-wrap: anywhere }
+.preview img { object-fit: contain; width: 100px; height: 100px; border-radius: 12px; background: #201d29 }
+.preview strong { font-size: 20px }
+.preview code { color: var(--muted); margin-top: 5px }
+@media (max-height: 730px) {
+  header { height: 60px }
+  main { padding-block: 22px }
+  h1 { margin-top: 14px }
+  .lead { margin-bottom: 12px; font-size: 14px }
+  label { margin-top: 9px }
+  input { padding: 9px 10px }
+  .primary { margin-top: 16px; padding: 12px }
+}
+@media (max-width: 740px) {
+  main { grid-template-columns: 1fr }
+  .card { max-width: 385px; margin-inline: auto }
+}
+.secondary { display: block; width: 100%; color: var(--accent); margin-top: 6px }
+.secondary:hover { background: #282337 }
+#result details { margin-top: 11px; font-size: 14px; color: var(--muted) }
+#result summary { cursor: pointer; color: var(--accent); padding: 3px 0 }
+#result details code { color: #ece5ff }
+#owners { list-style: none; padding: 0 0 0 13px; border-left: 2px solid #735ba2; max-height: 160px; overflow-y: auto }
+#owners li + li { margin-top: 10px }
+#count { padding-top: 10px }
+#result #limits { font-size: 13px }
+#limits.notice { color: #efc589 }
+#result .primary { margin-top: 16px }
+.party { margin-top: 15px; padding-left: 14px; border-left: 2px solid var(--accent); overflow-wrap: anywhere }
+.party + .party { border-color: var(--mint) }
+.party strong { display: block; font-size: 14px; font-weight: 580; color: var(--accent); margin-bottom: 4px }
+.party + .party strong { color: var(--mint) }
+#destination small { display: block; margin-top: 8px }
+#review .pair { margin-top: 6px }
+nav:has(#vault:not([hidden])) button { padding: 10px 3px; white-space: nowrap; font-size: clamp(12px, 1.35vw, 14px) }
+#pilotPanel h2 { margin: 22px 0 10px; font-size: 15px; font-weight: 600 }
+#pilotPanel p { font-size: 14px }
+#pilotPanel .notice { color: #efc589 }
+#pilotPanel .choice {
+  display: grid; width: 100%; gap: 13px; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  background: #1d1d28; border: 1px solid var(--line); margin-bottom: 10px; padding: 16px 14px; text-align: left;
+}
+#pilotPanel .choice:hover { background: #252332; border-color: #67647d }
+.choice i { color: var(--accent) }
+.choice i:first-child { padding: 10px; border-radius: 12px; background: #382e50 }
+.choice strong, .choice small { display: block; overflow-wrap: anywhere }
+.choice strong { font-size: 15px; font-weight: 580; margin-bottom: 3px }
+.pilot-field { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; gap: 4px; grid-template-columns: 1fr auto }
+.pilot-field code { grid-column: 1 / -1; overflow-wrap: anywhere; min-width: 0 }
+.pilot-field .minor { grid-column: 2; grid-row: 1; color: #efc589; font-size: 13px; padding: 0 4px }
+.pilot-field .minor:hover { text-decoration: underline }
+#pilotPanel details { font-size: 14px; color: var(--muted); margin-top: 15px; max-height: 220px; overflow-y: auto }
+#pilotPanel summary { color: var(--accent); cursor: pointer; padding: 3px 0 }
+#pilotPanel .primary { margin-top: 15px }
+#pilotPanel #inviteAddress { margin-top: 17px }

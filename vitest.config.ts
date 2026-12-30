@@ -11,8 +11,11 @@ export default defineConfig({
     maxWorkers: 4,
     exclude: [
       ...configDefaults.exclude, "out/**",
-      // The NFT fixture exercises modules from the sibling Pokédex checkout.
-      ...(existsSync("../ipi-nft-pokedex/node_modules/@noble/curves") ? [] : ["virtual/nft.test.ts"]),
+      // The opt-in desktop lab builds against the sibling NFT Studio checkout.
+      ...(existsSync("../ipi-nft-studio/node_modules/@noble/curves") ? [] : [
+        "virtual/nft.test.ts", "virtual/transfer.test.ts", "virtual/session.test.ts",
+        "virtual/groups.test.ts", "virtual/backup.test.ts",
+      ]),
     ],
   },
 });

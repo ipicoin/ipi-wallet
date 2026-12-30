@@ -135,7 +135,7 @@
         {:else if physical}
           <form data-physical onsubmit={transfer}>
             <h3>{fromCard ? "Move an item into this wallet" : "Send an item from this wallet"}</h3>
-            <p>Scan the chip in NFT Pokédex and prepare a transfer to {fromCard ? "the wallet address above" : "the recipient"}. Paste the exported transfer_nft message, then verify the item and recipient.</p>
+            <p>Scan the chip in NFT Studio and prepare a transfer to {fromCard ? "the wallet address above" : "the recipient"}. Paste the exported transfer_nft message, then verify the item and recipient.</p>
             <label for="physical-message">Transfer message (JSON)<Textarea id="physical-message" name="message" rows={4} required autocomplete="off" spellcheck="false" bind:value={message} /></label>
             <Button class="button primary" type="submit" {disabled}>Review physical transfer</Button>
           </form>

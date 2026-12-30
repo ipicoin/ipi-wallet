@@ -14,7 +14,8 @@ The physical-card Wallet uses four local components.
    applets. It receives arguments on stdin.
 
 The physical-card application never generates or exports a card private
-key. The three physical
+key. The separate [offline lab](VIRTUAL-CARDS.md) generates software keys
+for disposable fixtures and uses its own preload. The three physical
 applets hold separate keys for IPI, Ethereum and Bitcoin. All supported
 EVM networks use the Ethereum profile and its public address. The IPI
 R1 Finance adapter builds and broadcasts `SIGN_MODE_DIRECT` transfers.

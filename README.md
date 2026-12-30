@@ -15,6 +15,23 @@ for the separate Ethereum and Bitcoin profiles.
 > Read [SECURITY.md](SECURITY.md) before connecting a
 > card. Never enter private keys or recovery words into the wallet.
 
+### Virtual cards and NFTs
+
+The [offline virtual lab](docs/VIRTUAL-CARDS.md) can generate encrypted
+`.ipicard` files, open an existing card and create a virtual NFT with
+its own NFT Studio `.ipi` key. The workspace launcher `../start-ipi-virtual.sh`
+also rehearses issuance and transfers between two test cards on the local
+V2 contract. The lab keeps a signed transfer history per desktop profile and has its own
+window in Polish and no broadcast feature. Keep the files private and
+never send funds to a test address.
+
+The [Polish pilot guide](docs/PILOT-PL.md) covers the **Vault** and **Kopie**
+tabs, file-based updates between two profiles and the offline Linux archive.
+For the file-only desktop test, install the adjacent `ipi-nft-studio`
+dependencies and run `npm run test:virtual`. The contract-enabled
+`npm run test:pilot` also builds the lab helper. It needs the local Wasm
+artifacts and the Go environment described in
+`../ipi-ecosystem-integration/tests/nft-wallet/lab/README.md`.
 The separate [read-only Finance check](docs/PILOT-PREFLIGHT.md) verifies
 the public deployment prerequisites without submitting transactions.
 
@@ -376,10 +393,11 @@ screenshots to `out/preview`. It requires Chromium at `/usr/bin/chromium`
 or the path in `CHROMIUM`. `npm start` launches the built app in production mode.
 
 Run `openspec validate --all --strict --no-interactive` from the Wallet root.
-The four specifications cover the [card portfolio](openspec/specs/card-portfolio/spec.md),
+The five specifications cover the [card portfolio](openspec/specs/card-portfolio/spec.md),
 [personal payments](openspec/specs/ipi-finance/spec.md),
-[NFT inventory](openspec/specs/nft-inventory/spec.md) and
-[shared custody](openspec/specs/shared-wallet/spec.md).
+[NFT inventory](openspec/specs/nft-inventory/spec.md),
+[shared custody](openspec/specs/shared-wallet/spec.md) and
+[virtual cards](openspec/specs/virtual-cards/spec.md).
 
 With the full source workspace installed, run
 `npm --prefix ../ipi-ecosystem-integration run verify:rom`. It reopens

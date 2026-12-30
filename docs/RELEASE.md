@@ -8,7 +8,7 @@ from the Wallet root. The CI and package workflows accept
 Use a credential-free HTTPS URL and an archive cleared for the job's
 audience. Without a download, the builder needs the sibling files in place.
 Verify that `resources/ipi-rom` in the extracted package matches the
-approved executable.
+approved executable. The virtual lab is a separate build.
 
 1. Run `npm ci`, `npm run validate:repo`, `npm run check`, `npm test`, `npm audit --audit-level=high` and `npm run package:linux` on a clean Linux builder.
 2. Save `npm run sbom` output next to `out/release-manifest.json`.

@@ -153,7 +153,7 @@
             <summary>Review an expired transaction</summary>
             <p>Only continue after checking the original transaction and balances. This does not cancel it.</p>
             <form data-action="acknowledge">
-              <label><Input type="checkbox" required /> I checked the transaction and balances.</label>
+              <label><input type="checkbox" required /> I checked the transaction and balances.</label>
               <Button type="submit" class="button" size="content">Acknowledge and clear pending status</Button>
             </form>
           </details>
